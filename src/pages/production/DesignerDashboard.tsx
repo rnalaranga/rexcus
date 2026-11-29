@@ -935,189 +935,149 @@ export const DesignerDashboard: React.FC = () => {
         </div>
       </div>
 
-      {/* ── KPI STATS RIBBON (Exact Quotations.tsx style) ─────────────────────── */}
+      {/* ── KPI STATS RIBBON ─────────────────────────────────────────────────── */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div
           onClick={() => setBomStatusFilter('all')}
-          className="p-3 bg-surface border border-theme-subtle hover:border-rex-500/50 rounded-none flex items-center justify-between cursor-pointer transition-colors shadow-xs"
+          className={`p-4 bg-surface border rounded-xl flex items-center justify-between cursor-pointer transition-all shadow-xs hover:shadow-sm ${
+            bomStatusFilter === 'all' ? 'border-rex-500/60 ring-1 ring-rex-500/20' : 'border-theme-subtle hover:border-rex-500/40'
+          }`}
         >
           <div>
-            <span className="text-[10px] font-bold text-muted uppercase tracking-wider block">
-              Sales Order Quotations
+            <span className="text-[11px] font-semibold text-muted uppercase tracking-wider block">
+              Sales Order Quotes
             </span>
-            <span className="text-base lg:text-lg font-bold font-mono text-primary mt-0.5 block">
+            <span className="text-xl font-bold font-mono text-primary mt-1 block">
               {kpiStats.totalQuotes}
             </span>
-            <span className="text-[11px] text-muted font-mono">
+            <span className="text-[11px] text-muted">
               Converted to Orders
             </span>
           </div>
-          <div className="w-9 h-9 rounded-none bg-rex-500/10 text-rex-600 dark:text-rex-400 flex items-center justify-center border border-rex-500/20">
+          <div className="w-10 h-10 rounded-xl bg-rex-500/10 text-rex-600 dark:text-rex-400 flex items-center justify-center border border-rex-500/20">
             <FileText size={18} />
           </div>
         </div>
 
         <div
           onClick={() => setBomStatusFilter('all')}
-          className="p-3 bg-surface border border-theme-subtle hover:border-indigo-500/50 rounded-none flex items-center justify-between cursor-pointer transition-colors shadow-xs"
+          className="p-4 bg-surface border border-theme-subtle hover:border-indigo-500/40 rounded-xl flex items-center justify-between cursor-pointer transition-all shadow-xs hover:shadow-sm"
         >
           <div>
-            <span className="text-[10px] font-bold text-muted uppercase tracking-wider block">
+            <span className="text-[11px] font-semibold text-muted uppercase tracking-wider block">
               Linked Work Orders
             </span>
-            <span className="text-base lg:text-lg font-bold font-mono text-indigo-600 dark:text-indigo-400 mt-0.5 block">
+            <span className="text-xl font-bold font-mono text-indigo-600 dark:text-indigo-400 mt-1 block">
               {kpiStats.totalWOs}
             </span>
             <span className="text-[11px] text-muted">
               Sub-lines under quotes
             </span>
           </div>
-          <div className="w-9 h-9 rounded-none bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 flex items-center justify-center border border-indigo-500/20">
+          <div className="w-10 h-10 rounded-xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 flex items-center justify-center border border-indigo-500/20">
             <Factory size={18} />
           </div>
         </div>
 
         <div
           onClick={() => setBomStatusFilter('pending_bom')}
-          className="p-3 bg-surface border border-theme-subtle hover:border-amber-500/50 rounded-none flex items-center justify-between cursor-pointer transition-colors shadow-xs"
+          className={`p-4 bg-surface border rounded-xl flex items-center justify-between cursor-pointer transition-all shadow-xs hover:shadow-sm ${
+            bomStatusFilter === 'pending_bom' ? 'border-amber-500/60 ring-1 ring-amber-500/20' : 'border-theme-subtle hover:border-amber-500/40'
+          }`}
           title="Click to filter quotations with Pending BOM planning"
         >
           <div>
-            <span className="text-[10px] font-bold text-muted uppercase tracking-wider block">
-              Pending BOM Adjustment
+            <span className="text-[11px] font-semibold text-muted uppercase tracking-wider block">
+              Pending BOM
             </span>
-            <span className="text-base lg:text-lg font-bold font-mono text-amber-600 dark:text-amber-400 mt-0.5 block">
+            <span className="text-xl font-bold font-mono text-amber-600 dark:text-amber-400 mt-1 block">
               {kpiStats.pendingWOs}
             </span>
             <span className="text-[11px] text-amber-600 dark:text-amber-400 font-medium">
               Needs BOM &amp; Routes &rarr;
             </span>
           </div>
-          <div className="w-9 h-9 rounded-none bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center border border-amber-500/20">
+          <div className="w-10 h-10 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center border border-amber-500/20">
             <Clock size={18} />
           </div>
         </div>
 
         <div
           onClick={() => setBomStatusFilter('bom_planned')}
-          className="p-3 bg-surface border border-theme-subtle hover:border-emerald-500/50 rounded-none flex items-center justify-between cursor-pointer transition-colors shadow-xs"
+          className={`p-4 bg-surface border rounded-xl flex items-center justify-between cursor-pointer transition-all shadow-xs hover:shadow-sm ${
+            bomStatusFilter === 'bom_planned' ? 'border-emerald-500/60 ring-1 ring-emerald-500/20' : 'border-theme-subtle hover:border-emerald-500/40'
+          }`}
           title="Click to filter quotations with BOM & Routes Planned"
         >
           <div>
-            <span className="text-[10px] font-bold text-muted uppercase tracking-wider block">
-              BOM &amp; Routes Planned
+            <span className="text-[11px] font-semibold text-muted uppercase tracking-wider block">
+              BOM Planned
             </span>
-            <span className="text-base lg:text-lg font-bold font-mono text-emerald-600 dark:text-emerald-400 mt-0.5 block">
+            <span className="text-xl font-bold font-mono text-emerald-600 dark:text-emerald-400 mt-1 block">
               {kpiStats.plannedWOs}
             </span>
             <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
               Ready for Workshop
             </span>
           </div>
-          <div className="w-9 h-9 rounded-none bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center border border-emerald-500/20">
+          <div className="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center border border-emerald-500/20">
             <CheckCircle2 size={18} />
           </div>
         </div>
       </div>
 
-      {/* ── COMPREHENSIVE FILTER TOOLBAR (Exact Quotations.tsx style) ─────────── */}
-      <GlassCard className="p-3 space-y-3 rounded-none">
-        {/* Row 1: Category & Status Filter Tabs + Search */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
-            {/* Category Filter Toggle */}
-            <div className="flex items-center gap-1 pr-2 border-r border-theme-subtle shrink-0">
-              <button
-                type="button"
-                onClick={() => setCategoryFilter('custom')}
-                className={`px-2.5 py-1 text-[11px] font-bold rounded-none transition-all uppercase tracking-wider ${
-                  categoryFilter === 'custom'
-                    ? 'bg-blue-600 text-white shadow-xs'
-                    : 'bg-surface border border-theme-subtle text-muted hover:text-primary'
-                }`}
-              >
-                Custom Fabrication
-              </button>
-              <button
-                type="button"
-                onClick={() => setCategoryFilter('all')}
-                className={`px-2.5 py-1 text-[11px] font-bold rounded-none transition-all uppercase tracking-wider ${
-                  categoryFilter === 'all'
-                    ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-xs'
-                    : 'bg-surface border border-theme-subtle text-muted hover:text-primary'
-                }`}
-              >
-                All Types
-              </button>
-              <button
-                type="button"
-                onClick={() => setCategoryFilter('product')}
-                className={`px-2.5 py-1 text-[11px] font-bold rounded-none transition-all uppercase tracking-wider ${
-                  categoryFilter === 'product'
-                    ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'bg-surface border border-theme-subtle text-muted hover:text-primary'
-                }`}
-              >
-                Product Quotes
-              </button>
-            </div>
-
-            {(
-              [
-                { id: 'all', label: 'All Orders', count: statusCounts.all },
-                {
-                  id: 'pending_bom',
-                  label: 'Pending BOM',
-                  count: statusCounts.pending_bom,
-                },
-                {
-                  id: 'bom_planned',
-                  label: 'BOM Planned',
-                  count: statusCounts.bom_planned,
-                },
-                {
-                  id: 'in_production',
-                  label: 'In Production',
-                  count: statusCounts.in_production,
-                },
-                { id: 'completed', label: 'Completed', count: statusCounts.completed },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                onClick={() => setBomStatusFilter(tab.id)}
-                className={`px-2.5 py-1 text-xs font-semibold rounded-none transition-all uppercase tracking-wider shrink-0 flex items-center gap-1.5 ${
-                  bomStatusFilter === tab.id
-                    ? 'bg-rex-600 text-white font-bold shadow-xs'
-                    : 'bg-surface border border-theme-subtle text-muted hover:text-secondary hover:border-theme'
-                }`}
-              >
-                <span>{tab.label}</span>
-                <span
-                  className={`text-xs font-mono font-medium px-1.5 py-0.5 rounded-none ${
-                    bomStatusFilter === tab.id
-                      ? 'bg-black/20 text-white'
-                      : 'bg-surface2 text-muted'
-                  }`}
-                >
-                  {tab.count || 0}
-                </span>
-              </button>
-            ))}
-          </div>
-
-          <div className="flex items-center gap-2 w-full sm:w-auto shrink-0">
+      {/* ── CLEAN FILTER TOOLBAR ─────────────────────────────────────────────── */}
+      <GlassCard className="p-3.5 space-y-3 rounded-xl">
+        {/* Row 1: Prominent Search + Status Pills + View Mode */}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex items-center gap-2 w-full lg:w-96 shrink-0">
             <SearchBar
               placeholder="Search quote #, SO #, WO #, customer, part..."
               value={search}
               onChange={setSearch}
-              className="w-full sm:w-80 shrink-0"
+              className="w-full"
             />
-            <div className="flex items-center bg-surface border border-theme-subtle p-0.5 rounded-none shrink-0">
+          </div>
+
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
+              {(
+                [
+                  { id: 'all', label: 'All', count: statusCounts.all },
+                  { id: 'pending_bom', label: 'Pending BOM', count: statusCounts.pending_bom },
+                  { id: 'bom_planned', label: 'BOM Planned', count: statusCounts.bom_planned },
+                  { id: 'in_production', label: 'In Production', count: statusCounts.in_production },
+                  { id: 'completed', label: 'Completed', count: statusCounts.completed },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  onClick={() => setBomStatusFilter(tab.id)}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all shrink-0 flex items-center gap-1.5 ${
+                    bomStatusFilter === tab.id
+                      ? 'bg-rex-600 text-white shadow-xs'
+                      : 'bg-surface border border-theme-subtle text-muted hover:text-primary hover:border-theme'
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  <span
+                    className={`text-[11px] font-mono px-1.5 py-0.5 rounded-md ${
+                      bomStatusFilter === tab.id
+                        ? 'bg-black/20 text-white'
+                        : 'bg-surface2 text-muted'
+                    }`}
+                  >
+                    {tab.count || 0}
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center bg-surface border border-theme-subtle p-0.5 rounded-lg shrink-0">
               <button
                 type="button"
                 onClick={() => setViewMode('table')}
-                className={`p-1.5 rounded-none transition-colors cursor-pointer ${
+                className={`p-1.5 rounded-md transition-colors cursor-pointer ${
                   viewMode === 'table'
                     ? 'bg-surface2 text-primary font-bold shadow-xs'
                     : 'text-muted hover:text-primary'
@@ -1129,7 +1089,7 @@ export const DesignerDashboard: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setViewMode('cards')}
-                className={`p-1.5 rounded-none transition-colors cursor-pointer ${
+                className={`p-1.5 rounded-md transition-colors cursor-pointer ${
                   viewMode === 'cards'
                     ? 'bg-surface2 text-primary font-bold shadow-xs'
                     : 'text-muted hover:text-primary'
@@ -1142,11 +1102,24 @@ export const DesignerDashboard: React.FC = () => {
           </div>
         </div>
 
-        {/* Row 2: Customer Filter, Date Range & Clear Filters */}
-        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-theme-subtle text-xs">
+        {/* Row 2: Compact Type, Customer & Date Filters */}
+        <div className="flex flex-wrap items-center gap-3 pt-2.5 border-t border-theme-subtle text-xs">
           <div className="flex items-center gap-1.5">
             <Filter size={13} className="text-muted shrink-0" />
-            <span className="text-muted font-semibold uppercase tracking-wider text-xs">
+            <span className="text-muted font-semibold text-xs">Type:</span>
+            <select
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value as 'all' | 'custom' | 'product')}
+              className="bg-surface border border-theme-subtle rounded-lg px-2.5 py-1 text-xs font-medium text-primary focus:outline-none focus:border-rex-500"
+            >
+              <option value="all">All Order Types</option>
+              <option value="custom">Custom Fabrication</option>
+              <option value="product">Product Quotes</option>
+            </select>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <span className="text-muted font-semibold text-xs">
               Customer:
             </span>
             <div className="w-52">
@@ -1157,12 +1130,10 @@ export const DesignerDashboard: React.FC = () => {
                 leads={leads}
                 placeholder="Filter customer..."
                 allOptionLabel={`All Customers (${customers.length + leads.length})`}
-                className="py-1 text-xs rounded-none"
+                className="py-1 text-xs rounded-lg"
               />
             </div>
           </div>
-
-          <div className="w-px h-4 bg-theme-subtle mx-1 hidden sm:block" />
 
           <div className="flex items-center gap-1.5 flex-wrap">
             <span className="text-muted font-semibold uppercase tracking-wider text-xs">
@@ -1242,7 +1213,7 @@ export const DesignerDashboard: React.FC = () => {
           </p>
         </div>
       ) : viewMode === 'table' ? (
-        <div className="border border-theme-subtle bg-surface shadow-xs overflow-hidden">
+        <div className="border border-theme-subtle bg-surface rounded-xl shadow-xs overflow-hidden">
           <div className="overflow-x-auto min-h-[380px] pb-16 custom-scrollbar">
             <table className="w-full text-left min-w-[1020px]">
               <thead className="bg-surface2/60 border-b border-theme-subtle text-xs font-semibold text-muted uppercase tracking-wider select-none">
