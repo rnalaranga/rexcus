@@ -547,6 +547,7 @@ export const WorkOrderAdjustPage: React.FC = () => {
   const [activeStepTab, setActiveStepTab] = useState<'bom' | 'routes'>('bom');
   const [flowViewMode, setFlowViewMode] = useState<'3d' | '2d'>('2d');
   const [selectedFlowStepId, setSelectedFlowStepId] = useState<string | null>(null);
+  const [draggedRouteIdx, setDraggedRouteIdx] = useState<number | null>(null);
   const [toastMsg, setToastMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const [workOrder, setWorkOrder] = useState<any>(null);
@@ -1197,6 +1198,16 @@ export const WorkOrderAdjustPage: React.FC = () => {
       const temp = copy[rIdx];
       copy[rIdx] = copy[targetIdx];
       copy[targetIdx] = temp;
+      return copy.map((step, idx) => ({ ...step, stepNo: idx + 1 }));
+    });
+  };
+
+  const reorderRouteStep = (fromIdx: number, toIdx: number) => {
+    if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0 || fromIdx >= routes.length || toIdx >= routes.length) return;
+    setRoutes((prev) => {
+      const copy = [...prev];
+      const [moved] = copy.splice(fromIdx, 1);
+      copy.splice(toIdx, 0, moved);
       return copy.map((step, idx) => ({ ...step, stepNo: idx + 1 }));
     });
   };
@@ -2027,8 +2038,23 @@ export const WorkOrderAdjustPage: React.FC = () => {
                     <ArrowRight size={13} className="-ml-1" />
                   </div>
 
-                  {/* Process Flowchart Node */}
-                  <div className="p-2.5 rounded-xl bg-surface2/40 border border-theme-subtle border-t-2 border-t-rex-500 shrink-0 min-w-[180px] space-y-1 shadow-2xs">
+                  {/* Process Flowchart Node (Draggable Block) */}
+                  <div
+                    draggable
+                    onDragStart={() => setDraggedRouteIdx(idx)}
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={() => {
+                      if (draggedRouteIdx !== null) {
+                        reorderRouteStep(draggedRouteIdx, idx);
+                        setDraggedRouteIdx(null);
+                      }
+                    }}
+                    onDragEnd={() => setDraggedRouteIdx(null)}
+                    title="Drag & Drop to reorder workflow steps"
+                    className={`p-2.5 rounded-xl bg-surface2/40 border border-t-2 border-t-rex-500 shrink-0 min-w-[180px] space-y-1 shadow-2xs cursor-grab active:cursor-grabbing transition-all ${
+                      draggedRouteIdx === idx ? 'opacity-50 scale-95 border-rex-500' : 'border-theme-subtle hover:border-rex-500/60'
+                    }`}
+                  >
                     <div className="flex items-center justify-between gap-2">
                       <span className="px-2 py-0.5 rounded bg-rex-500/10 text-rex-600 dark:text-rex-400 border border-rex-500/20 font-mono font-bold text-[10px]">
                         STEP {idx + 1}

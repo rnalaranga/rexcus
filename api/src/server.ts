@@ -1959,6 +1959,9 @@ async function runDatabaseSync() {
     "ALTER TABLE work_orders ADD COLUMN bomSubmittedAt DATETIME DEFAULT NULL",
     "ALTER TABLE work_orders ADD COLUMN bomSubmittedBy VARCHAR(150) DEFAULT NULL",
     "ALTER TABLE work_orders ADD COLUMN originalBomSnapshot LONGTEXT DEFAULT NULL",
+    "ALTER TABLE work_orders ADD COLUMN qcReadyForFloor TINYINT(1) DEFAULT 0",
+    "ALTER TABLE work_orders ADD COLUMN qcReadyAt DATETIME DEFAULT NULL",
+    "ALTER TABLE work_orders ADD COLUMN qcReadyBy VARCHAR(150) DEFAULT NULL",
     "ALTER TABLE finished_goods_orders ADD COLUMN dispatchedQty INT DEFAULT 0",
     "ALTER TABLE finished_goods_orders ADD COLUMN dispatches LONGTEXT DEFAULT NULL",
     "ALTER TABLE finished_goods_orders ADD COLUMN soChangeInfo LONGTEXT DEFAULT NULL",
@@ -20228,6 +20231,9 @@ app.get('/api/production/work-orders', async (req, res) => {
       return {
         ...wo,
         bomSubmitted: Boolean(wo.bomSubmitted === 1 || wo.bomSubmitted === true),
+        qcReadyForFloor: Boolean(wo.qcReadyForFloor === 1 || wo.qcReadyForFloor === true),
+        qcReadyAt: wo.qcReadyAt || null,
+        qcReadyBy: wo.qcReadyBy || null,
         quotationNo: resolvedQuoNo,
         customerCompany: resolvedCompany || resolvedCust,
         customer: resolvedCompany || resolvedCust,
@@ -20479,6 +20485,9 @@ app.get('/api/production/work-orders/:id', async (req, res) => {
       bomSubmitted: Boolean(wo.bomSubmitted === 1 || wo.bomSubmitted === true),
       bomSubmittedAt: wo.bomSubmittedAt || null,
       bomSubmittedBy: wo.bomSubmittedBy || null,
+      qcReadyForFloor: Boolean(wo.qcReadyForFloor === 1 || wo.qcReadyForFloor === true),
+      qcReadyAt: wo.qcReadyAt || null,
+      qcReadyBy: wo.qcReadyBy || null,
       originalBomSnapshot: parsedOriginalBomSnapshot,
       customer: woCustomerCompany || woCustomerName || wo.customer,
       customerCompany: woCustomerCompany || woCustomerName || wo.customer,
@@ -22211,6 +22220,32 @@ app.put('/api/production/work-orders/:id/qc-checkpoints', async (req, res) => {
     res.json({ success: true, checkpoints: checkpoints || [] });
   } catch (error: any) {
     console.error('Error saving QC checkpoints:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// MARK WORK ORDER QC PLAN READY FOR FLOOR PLANNING
+app.post('/api/production/work-orders/:id/ready-for-floor', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { checkpoints, readyBy, ready } = req.body || {};
+    const flag = ready === false ? 0 : 1;
+    const byName = readyBy || 'QC Inspector';
+
+    if (Array.isArray(checkpoints)) {
+      await db.query(
+        'UPDATE work_orders SET qcCheckpoints = ?, qcReadyForFloor = ?, qcReadyAt = ?, qcReadyBy = ?, updatedAt = NOW() WHERE id = ?',
+        [JSON.stringify(checkpoints), flag, flag ? new Date().toISOString().slice(0, 19).replace('T', ' ') : null, flag ? byName : null, id]
+      );
+    } else {
+      await db.query(
+        'UPDATE work_orders SET qcReadyForFloor = ?, qcReadyAt = ?, qcReadyBy = ?, updatedAt = NOW() WHERE id = ?',
+        [flag, flag ? new Date().toISOString().slice(0, 19).replace('T', ' ') : null, flag ? byName : null, id]
+      );
+    }
+    res.json({ success: true, qcReadyForFloor: Boolean(flag) });
+  } catch (error: any) {
+    console.error('Error marking WO ready for floor:', error);
     res.status(500).json({ error: error.message });
   }
 });

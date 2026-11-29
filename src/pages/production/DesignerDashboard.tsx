@@ -27,6 +27,8 @@ import {
   Paperclip,
   AlertCircle,
   Plus,
+  ArrowRight,
+  Send,
 } from 'lucide-react';
 import { GlassCard } from '@/components/ui/GlassCard';
 import { Modal } from '@/components/ui/Modal';
@@ -172,6 +174,7 @@ export const DesignerDashboard: React.FC = () => {
   const [search, setSearch] = useState(
     () => searchParams.get('search') || searchParams.get('id') || ''
   );
+  const [workspaceTab, setWorkspaceTab] = useState<'planner' | 'submitted'>('planner');
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
   const [categoryFilter, setCategoryFilter] = useState<'all' | 'custom' | 'product'>('all');
   const [bomStatusFilter, setBomStatusFilter] = useState<
@@ -886,6 +889,56 @@ export const DesignerDashboard: React.FC = () => {
     return filtered.slice(start, start + pageSize);
   }, [filtered, safeCurrentPage, pageSize]);
 
+  // Dedicated Submitted List (BOM & Workflow finalized & sent to QC)
+  const submittedWorkOrders = useMemo(() => {
+    return workOrdersList
+      .filter((wo: any) => Boolean(wo.bomSubmitted))
+      .map((wo: any) => {
+        const enriched = enrichWorkOrder(wo);
+        let ops: any[] = [];
+        try {
+          ops = Array.isArray(wo.operations)
+            ? wo.operations
+            : typeof wo.routes === 'string'
+            ? JSON.parse(wo.routes || '[]')
+            : [];
+        } catch {
+          ops = [];
+        }
+        let checkpoints: any[] = [];
+        try {
+          checkpoints =
+            typeof wo.qcCheckpoints === 'string'
+              ? JSON.parse(wo.qcCheckpoints || '[]')
+              : Array.isArray(wo.qcCheckpoints)
+              ? wo.qcCheckpoints
+              : [];
+        } catch {
+          checkpoints = [];
+        }
+        return {
+          ...enriched,
+          ops,
+          checkpoints,
+        };
+      })
+      .filter((wo: any) => {
+        if (!search.trim()) return true;
+        const q = search.trim().toLowerCase();
+        return (
+          String(wo.orderNo || wo.id || '').toLowerCase().includes(q) ||
+          String(wo.title || wo.productName || '').toLowerCase().includes(q) ||
+          String(wo.customerName || wo.customerCompany || '').toLowerCase().includes(q) ||
+          String(wo.quotationNo || '').toLowerCase().includes(q)
+        );
+      })
+      .sort((a: any, b: any) => {
+        const da = new Date(a.bomSubmittedAt || a.updatedAt || 0).getTime();
+        const db = new Date(b.bomSubmittedAt || b.updatedAt || 0).getTime();
+        return db - da;
+      });
+  }, [workOrdersList, enrichWorkOrder, search]);
+
   return (
     <div className="space-y-4 animate-fade-in pb-10">
       {/* ── TOP HEADER (Exact Quotations.tsx style) ───────────────────────────── */}
@@ -917,7 +970,7 @@ export const DesignerDashboard: React.FC = () => {
             size="sm"
             icon={Factory}
             onClick={() => navigate('/production/work-orders')}
-            className="text-xs border border-theme-subtle rounded-none hover:bg-surface2 text-indigo-600 dark:text-indigo-400 h-8"
+            className="text-xs border border-theme-subtle rounded-lg hover:bg-surface2 text-indigo-600 dark:text-indigo-400 h-8"
           >
             All Work Orders
           </Button>
@@ -927,13 +980,170 @@ export const DesignerDashboard: React.FC = () => {
             icon={RefreshCw}
             onClick={handleRefreshAll}
             loading={loading}
-            className="border border-theme-subtle rounded-none hover:bg-surface2 text-xs h-8"
+            className="border border-theme-subtle rounded-lg hover:bg-surface2 text-xs h-8"
             title="Refresh Quotations & Work Orders"
           >
             Refresh
           </Button>
         </div>
       </div>
+
+      {/* ── WORKSPACE MODE SWITCHER: BOM PLANNER vs SUBMITTED LIST ─────────────── */}
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-surface border border-theme-subtle p-2 rounded-xl">
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => setWorkspaceTab('planner')}
+            className={`px-4 py-2 rounded-lg text-xs font-bold flex items-center gap-2 transition-all ${
+              workspaceTab === 'planner'
+                ? 'bg-rex-600 text-white shadow-sm'
+                : 'bg-surface2/60 text-secondary hover:text-primary'
+            }`}
+          >
+            <Wrench size={14} />
+            <span>BOM &amp; Workflow Planner</span>
+            <span className={`px-1.5 py-0.5 rounded-md font-mono text-[11px] ${workspaceTab === 'planner' ? 'bg-black/20 text-white' : 'bg-surface text-muted'}`}>
+              {filtered.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setWorkspaceTab('submitted')}
+            className={`px-4 py-2 rounded-lg text-xs font-bold flex items-center gap-2 transition-all ${
+              workspaceTab === 'submitted'
+                ? 'bg-emerald-600 text-white shadow-sm'
+                : 'bg-surface2/60 text-secondary hover:text-primary'
+            }`}
+          >
+            <Send size={14} />
+            <span>Submitted List (Sent to QC)</span>
+            <span className={`px-1.5 py-0.5 rounded-md font-mono text-[11px] ${workspaceTab === 'submitted' ? 'bg-black/20 text-white' : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'}`}>
+              {submittedWorkOrders.length}
+            </span>
+          </button>
+        </div>
+
+        {workspaceTab === 'submitted' && (
+          <div className="w-full sm:w-80">
+            <SearchBar
+              placeholder="Search submitted WO #, part, customer..."
+              value={search}
+              onChange={setSearch}
+              className="w-full"
+            />
+          </div>
+        )}
+      </div>
+
+      {workspaceTab === 'submitted' ? (
+        <div className="space-y-3">
+          {submittedWorkOrders.length === 0 ? (
+            <GlassCard className="p-12 text-center rounded-xl border border-theme-subtle">
+              <Send size={32} className="mx-auto mb-2 opacity-30 text-muted" />
+              <p className="text-sm font-semibold text-primary">No Submitted Work Orders Yet</p>
+              <p className="text-xs text-muted mt-1">
+                Adjust a Work Order&apos;s BOM &amp; Workflow Steps and submit it — all submitted jobs appear here and move directly to QC.
+              </p>
+            </GlassCard>
+          ) : (
+            <div className="grid grid-cols-1 gap-3">
+              {submittedWorkOrders.map((wo: any) => (
+                <GlassCard
+                  key={wo.id}
+                  className="p-4 rounded-xl border border-theme-subtle hover:border-emerald-500/40 transition-all shadow-xs"
+                >
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                    {/* Left Info Block */}
+                    <div className="space-y-2 flex-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="px-2.5 py-0.5 rounded-md bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20 font-mono font-bold text-xs">
+                          {wo.orderNo || wo.id}
+                        </span>
+                        {wo.quotationNo && (
+                          <span className="px-2 py-0.5 rounded-md bg-surface2 text-muted font-mono text-[11px] border border-theme-subtle">
+                            Quote: {wo.quotationNo}
+                          </span>
+                        )}
+                        {wo.qcReadyForFloor ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 text-[11px] font-bold">
+                            <CheckCircle2 size={12} /> Ready for Floor Planning
+                          </span>
+                        ) : wo.checkpoints.length > 0 ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-500/30 text-[11px] font-bold">
+                            <ShieldCheck size={12} /> {wo.checkpoints.length} QC Point(s) Added
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 text-[11px] font-bold">
+                            <Clock size={12} /> Awaiting QC Review
+                          </span>
+                        )}
+                      </div>
+
+                      <div>
+                        <h3 className="text-sm font-bold text-primary truncate">
+                          {wo.title || wo.productName || 'Custom Production Job'}
+                        </h3>
+                        <p className="text-xs text-secondary mt-0.5">
+                          {wo.customerCompany || wo.customerName || 'Customer'} &middot; Qty: <strong className="font-mono text-primary">{wo.jobQty || 1}</strong> &middot; BOM: <strong className="font-mono text-primary">{wo.matCount}</strong> material(s)
+                          {wo.bomSubmittedAt && (
+                            <span className="text-muted"> &middot; Submitted {formatDate(wo.bomSubmittedAt)} by {wo.bomSubmittedBy || 'Designer'}</span>
+                          )}
+                        </p>
+                      </div>
+
+                      {/* Workflow Steps Block Strip */}
+                      {wo.ops.length > 0 && (
+                        <div className="flex items-center gap-1.5 flex-wrap pt-1">
+                          {wo.ops.map((op: any, idx: number) => (
+                            <React.Fragment key={op.id || idx}>
+                              {idx > 0 && <ArrowRight size={12} className="text-muted shrink-0" />}
+                              <span className="px-2.5 py-1 rounded-lg bg-surface2/80 border border-theme-subtle text-[11px] font-semibold text-primary">
+                                {op.operationName || op.procName || op.displayOpName || `Step ${idx + 1}`}
+                              </span>
+                            </React.Fragment>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Right Actions */}
+                    <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        icon={Wrench}
+                        onClick={() => navigate(`/production/work-orders/${wo.id}/adjust`)}
+                        className="text-xs"
+                      >
+                        Edit BOM &amp; Flow
+                      </Button>
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        icon={ShieldCheck}
+                        onClick={() => navigate(`/production/qc?wo=${encodeURIComponent(wo.orderNo || wo.id)}`)}
+                        className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs"
+                      >
+                        View in QC
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        icon={Printer}
+                        onClick={() => setPrintWorkOrder(wo)}
+                        className="text-xs border border-theme-subtle"
+                        title="Print Work Order"
+                      />
+                    </div>
+                  </div>
+                </GlassCard>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
 
       {/* ── KPI STATS RIBBON ─────────────────────────────────────────────────── */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -2007,6 +2217,8 @@ export const DesignerDashboard: React.FC = () => {
             itemLabel="quotations"
           />
         </div>
+      )}
+        </>
       )}
 
       {/* ── MODAL 1: OFFICIAL QUOTATION DOCUMENT PREVIEW (PRICE-FREE) ─────────── */}

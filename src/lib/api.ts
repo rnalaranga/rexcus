@@ -1357,6 +1357,20 @@ export const saveWorkOrderQcCheckpoints = async (workOrderId: string, checkpoint
   return res.json();
 };
 
+export const markWorkOrderReadyForFloor = async (
+  workOrderId: string,
+  payload: { checkpoints?: any[]; readyBy?: string; ready?: boolean } = {}
+) => {
+  const res = await fetch(`${API_URL}/production/work-orders/${workOrderId}/ready-for-floor`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(json.error || 'Failed to mark ready for floor');
+  return json;
+};
+
 export const logWorkOrderQcMeasurement = async (workOrderId: string, data: any) => {
   const res = await fetch(`${API_URL}/production/work-orders/${workOrderId}/qc-measurement`, {
     method: 'POST',
