@@ -627,7 +627,7 @@ export const ProductionQCHub: React.FC = () => {
             ? `QC Workflow Planner — ${activeWo.orderNo || activeWo.id}`
             : 'Loading QC Workflow...'
         }
-        size="xl"
+        size="5xl"
       >
         {loadingDetail || !activeWo ? (
           <div className="p-12 text-center text-xs text-muted animate-pulse">
