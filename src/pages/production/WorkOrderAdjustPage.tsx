@@ -36,8 +36,10 @@ import {
   fetchWorkOrders,
   fetchQuotations,
   fetchInventory,
+  createInventoryItem,
   adjustWorkOrderFullBom,
 } from '@/lib/api';
+import { Flow3DVisualizer } from '@/components/production/Flow3DVisualizer';
 import { useMachiningOperations } from '@/hooks/useData';
 
 const API_URL = import.meta.env.VITE_API_URL || '/api';
@@ -114,6 +116,7 @@ interface MaterialAutocompleteInputProps {
   inventory: any[];
   onChangeText: (text: string) => void;
   onSelectInventoryItem: (item: any) => void;
+  onCreateNewMaterial?: (name: string) => Promise<void>;
   placeholder?: string;
 }
 
@@ -122,10 +125,12 @@ const MaterialAutocompleteInput: React.FC<MaterialAutocompleteInputProps> = ({
   inventory,
   onChangeText,
   onSelectInventoryItem,
+  onCreateNewMaterial,
   placeholder = 'Search inventory or type custom material...',
 }) => {
   const [open, setOpen] = useState(false);
   const [highlightIdx, setHighlightIdx] = useState(0);
+  const [isCreating, setIsCreating] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
 
   const filtered = useMemo(() => {
@@ -193,7 +198,7 @@ const MaterialAutocompleteInput: React.FC<MaterialAutocompleteInputProps> = ({
       </div>
 
       {open &&
-        filtered.length > 0 &&
+        (filtered.length > 0 || (value.trim().length > 1 && onCreateNewMaterial)) &&
         rect &&
         createPortal(
           <div
@@ -204,10 +209,12 @@ const MaterialAutocompleteInput: React.FC<MaterialAutocompleteInputProps> = ({
             }}
             className="fixed z-[99999] bg-surface border border-theme-subtle shadow-2xl rounded-xl py-1.5 max-h-64 overflow-y-auto"
           >
-            <div className="px-3 py-1 text-[10px] font-mono uppercase tracking-wider text-muted border-b border-theme-subtle/50 flex justify-between">
-              <span>Inventory Material</span>
-              <span>Available Stock</span>
-            </div>
+            {filtered.length > 0 && (
+              <div className="px-3 py-1 text-[10px] font-mono uppercase tracking-wider text-muted border-b border-theme-subtle/50 flex justify-between">
+                <span>Inventory Material</span>
+                <span>Available Stock</span>
+              </div>
+            )}
             {filtered.map((item, idx) => {
               const stock = Number(item.quantity ?? item.stock ?? 0);
               const isHighlighted = idx === highlightIdx;
@@ -248,6 +255,29 @@ const MaterialAutocompleteInput: React.FC<MaterialAutocompleteInputProps> = ({
                 </div>
               );
             })}
+            {onCreateNewMaterial &&
+              value.trim().length > 1 &&
+              !inventory.some((it) => (it.name || '').trim().toLowerCase() === value.trim().toLowerCase()) && (
+                <div
+                  onMouseDown={async (e) => {
+                    e.preventDefault();
+                    if (isCreating) return;
+                    setIsCreating(true);
+                    try {
+                      await onCreateNewMaterial(value.trim());
+                      setOpen(false);
+                    } finally {
+                      setIsCreating(false);
+                    }
+                  }}
+                  className="mx-1.5 mt-1 px-3 py-2 text-xs cursor-pointer rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 font-bold flex items-center gap-2 transition-colors"
+                >
+                  <Plus size={13} className="shrink-0" />
+                  <span className="truncate">
+                    {isCreating ? 'Adding to Inventory...' : `Add "${value.trim()}" as New Inventory Material`}
+                  </span>
+                </div>
+              )}
           </div>,
           document.body
         )}
@@ -515,6 +545,8 @@ export const WorkOrderAdjustPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [activeStepTab, setActiveStepTab] = useState<'bom' | 'routes'>('bom');
+  const [flowViewMode, setFlowViewMode] = useState<'3d' | '2d'>('3d');
+  const [selectedFlowStepId, setSelectedFlowStepId] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const [workOrder, setWorkOrder] = useState<any>(null);
@@ -1724,6 +1756,21 @@ export const WorkOrderAdjustPage: React.FC = () => {
                                     onSelectInventoryItem={(item) =>
                                       handleSelectInventoryForMaterial(pIdx, mIdx, item)
                                     }
+                                    onCreateNewMaterial={async (name) => {
+                                      const created = await createInventoryItem({
+                                        name,
+                                        category: 'Raw Material',
+                                        type: 'raw_material',
+                                        unit: m.unit || 'Nos',
+                                        quantity: 0,
+                                        unitPrice: 0,
+                                      });
+                                      const newItem = created?.item || created;
+                                      if (newItem && newItem.id) {
+                                        setInventory((prev) => [newItem, ...prev]);
+                                        handleSelectInventoryForMaterial(pIdx, mIdx, newItem);
+                                      }
+                                    }}
                                   />
                                 </td>
 
@@ -1914,9 +1961,35 @@ export const WorkOrderAdjustPage: React.FC = () => {
           {/* ── HORIZONTAL VISUAL FLOWCHART DIAGRAM OVERVIEW ────────────────────────── */}
           <GlassCard className="p-4 rounded-xl border-theme-subtle bg-surface space-y-3 shadow-2xs">
             <div className="flex items-center justify-between flex-wrap gap-2">
-              <div className="text-xs font-extrabold uppercase tracking-wider text-primary flex items-center gap-2">
-                <Sparkles size={14} className="text-rex-500" />
-                <span>Process Flowchart Overview</span>
+              <div className="flex items-center gap-3">
+                <div className="text-xs font-extrabold uppercase tracking-wider text-primary flex items-center gap-2">
+                  <Sparkles size={14} className="text-rex-500" />
+                  <span>Process Flowchart Overview</span>
+                </div>
+                <div className="inline-flex rounded-lg bg-surface2 p-0.5 border border-theme-subtle">
+                  <button
+                    type="button"
+                    onClick={() => setFlowViewMode('3d')}
+                    className={`px-2.5 py-0.5 rounded-md text-[11px] font-bold transition-all ${
+                      flowViewMode === '3d'
+                        ? 'bg-rex-600 text-white shadow-xs'
+                        : 'text-muted hover:text-primary'
+                    }`}
+                  >
+                    3D Flow
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFlowViewMode('2d')}
+                    className={`px-2.5 py-0.5 rounded-md text-[11px] font-bold transition-all ${
+                      flowViewMode === '2d'
+                        ? 'bg-rex-600 text-white shadow-xs'
+                        : 'text-muted hover:text-primary'
+                    }`}
+                  >
+                    2D Flow
+                  </button>
+                </div>
               </div>
               <span className="text-xs font-mono text-muted">
                 Total Planned: <strong className="text-emerald-600 dark:text-emerald-400">{Math.round(totalRouteMins)} mins ({totalRouteHours.toFixed(2)} hrs)</strong>
@@ -1929,6 +2002,16 @@ export const WorkOrderAdjustPage: React.FC = () => {
               </span>
             </div>
 
+            {flowViewMode === '3d' ? (
+              <Flow3DVisualizer
+                materials={numberedMaterials}
+                routes={routes}
+                partName={parts[0]?.partName || 'Finished Part'}
+                selectedStepId={selectedFlowStepId}
+                onSelectStep={(stepId) => setSelectedFlowStepId(stepId)}
+              />
+            ) : (
+            <>
             {/* Connected Horizontal Flowchart Nodes */}
             <div className="flex items-center gap-2 overflow-x-auto pb-2 pt-1">
               {/* Start Node */}
@@ -1989,6 +2072,8 @@ export const WorkOrderAdjustPage: React.FC = () => {
                 <span>FINISHED PART</span>
               </div>
             </div>
+            </>
+            )}
           </GlassCard>
 
           {/* ── INTERACTIVE VERTICAL FLOWCHART BUILDER ─────────────────────────────── */}

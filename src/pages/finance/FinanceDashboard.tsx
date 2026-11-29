@@ -17,8 +17,8 @@ import {
   FileText,
   Landmark,
   ArrowRight,
+  Clock,
   ShieldCheck,
-  Clock
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -36,14 +36,16 @@ import {
   CartesianGrid,
   Tooltip,
   Legend,
-  ReferenceLine
+  ReferenceLine,
+  ReferenceArea,
 } from 'recharts';
 import { GlassCard } from '@/components/ui/GlassCard';
 import { Button } from '@/components/ui/Button';
 import { useFinanceDashboard, useAccounts } from '@/hooks/useFinance';
 import { formatCurrency } from '@/lib/utils';
+import { Finance3DVisualizer } from '@/components/finance/Finance3DVisualizer';
 
-const PIE_COLORS = ['#10b981', '#3b82f6', '#f59e0b', '#ef4444', '#8b5cf6', '#06b6d4'];
+const BAR_COLORS = ['#10b981', '#3b82f6', '#f59e0b', '#ef4444', '#8b5cf6', '#06b6d4'];
 
 type ForecastScenario = 'base' | 'collections' | 'cost_cut';
 
@@ -59,6 +61,14 @@ export const FinanceDashboard: React.FC = () => {
   const { data: dashboard, loading, refetch } = useFinanceDashboard();
   const { data: accounts = [] } = useAccounts();
   const [scenario, setScenario] = useState<ForecastScenario>('base');
+  const [currencies, setCurrencies] = useState<any[]>([]);
+
+  React.useEffect(() => {
+    fetch(`${import.meta.env.VITE_API_URL || '/api'}/currencies`)
+      .then((res) => res.json())
+      .then((data) => setCurrencies(Array.isArray(data) ? data : []))
+      .catch(console.error);
+  }, []);
 
   const topCoaData = useMemo(() => {
     const rev = (accounts || [])
@@ -85,14 +95,6 @@ export const FinanceDashboard: React.FC = () => {
 
     return [...rev, ...exp];
   }, [accounts]);
-  const [currencies, setCurrencies] = useState<any[]>([]);
-
-  React.useEffect(() => {
-    fetch(`${import.meta.env.VITE_API_URL || '/api'}/currencies`)
-      .then(res => res.json())
-      .then(data => setCurrencies(Array.isArray(data) ? data : []))
-      .catch(console.error);
-  }, []);
 
   const trendData = useMemo(() => {
     const raw = Array.isArray(dashboard?.monthlyTrend) ? dashboard.monthlyTrend : [];
@@ -118,25 +120,32 @@ export const FinanceDashboard: React.FC = () => {
         expenses: exp,
         netProfit: rev - exp,
         cashIn,
-        cashOut
+        cashOut,
       };
     });
   }, [dashboard, scenario]);
 
-  const firstForecastLabel = useMemo(() => {
-    const found = trendData.find((m: any) => m.isForecast);
-    return found?.label;
+  const forecastMonths = useMemo(() => {
+    return trendData.filter((m: any) => m.isForecast);
   }, [trendData]);
+
+  const firstForecastLabel = useMemo(() => {
+    return forecastMonths[0]?.label;
+  }, [forecastMonths]);
+
+  const lastForecastLabel = useMemo(() => {
+    return forecastMonths[forecastMonths.length - 1]?.label;
+  }, [forecastMonths]);
 
   const agingComparisonData = useMemo(() => {
     const ar = dashboard?.arAgingSummary || {};
     const ap = dashboard?.apAgingSummary || {};
     return [
-      { bucket: 'Current', receivables: Math.round(ar.current || 0), payables: Math.round(ap.current || 0) },
-      { bucket: '1-30d', receivables: Math.round(ar.days1_30 || 0), payables: Math.round(ap.days1_30 || 0) },
-      { bucket: '31-60d', receivables: Math.round(ar.days31_60 || 0), payables: Math.round(ap.days31_60 || 0) },
-      { bucket: '61-90d', receivables: Math.round(ar.days61_90 || 0), payables: Math.round(ap.days61_90 || 0) },
-      { bucket: '90d+', receivables: Math.round(ar.days90plus || 0), payables: Math.round(ap.days90plus || 0) }
+      { bucket: 'Not Due', receivables: Math.round(ar.current || 0), payables: Math.round(ap.current || 0) },
+      { bucket: '1-30 Days', receivables: Math.round(ar.days1_30 || 0), payables: Math.round(ap.days1_30 || 0) },
+      { bucket: '31-60 Days', receivables: Math.round(ar.days31_60 || 0), payables: Math.round(ap.days31_60 || 0) },
+      { bucket: '61-90 Days', receivables: Math.round(ar.days61_90 || 0), payables: Math.round(ap.days61_90 || 0) },
+      { bucket: '90+ Days', receivables: Math.round(ar.days90plus || 0), payables: Math.round(ap.days90plus || 0) },
     ];
   }, [dashboard]);
 
@@ -144,43 +153,52 @@ export const FinanceDashboard: React.FC = () => {
     return Array.isArray(dashboard?.expenseBreakdown) ? dashboard.expenseBreakdown : [];
   }, [dashboard]);
 
+  const totalExpenseBreakdown = useMemo(() => {
+    return expenseBreakdown.reduce((sum: number, item: any) => sum + Number(item.value || 0), 0) || 1;
+  }, [expenseBreakdown]);
+
   const ai = dashboard?.aiInsights || {};
   const healthScore = Number(ai.healthScore ?? 65);
   const healthBadge =
     healthScore >= 75
-      ? { label: 'Strong Liquidity', color: 'text-emerald-500', ring: 'border-emerald-500', bg: 'bg-emerald-500/10' }
+      ? { label: 'Very Healthy', color: 'text-emerald-600 dark:text-emerald-400', ring: 'border-emerald-500', bg: 'bg-emerald-500/10' }
       : healthScore >= 55
-      ? { label: 'Healthy', color: 'text-blue-500', ring: 'border-blue-500', bg: 'bg-blue-500/10' }
+      ? { label: 'Good Condition', color: 'text-blue-600 dark:text-blue-400', ring: 'border-blue-500', bg: 'bg-blue-500/10' }
       : healthScore >= 40
-      ? { label: 'Watch Cashflow', color: 'text-amber-500', ring: 'border-amber-500', bg: 'bg-amber-500/10' }
-      : { label: 'Action Needed', color: 'text-rose-500', ring: 'border-rose-500', bg: 'bg-rose-500/10' };
+      ? { label: 'Needs Attention', color: 'text-amber-600 dark:text-amber-400', ring: 'border-amber-500', bg: 'bg-amber-500/10' }
+      : { label: 'Take Action Soon', color: 'text-rose-600 dark:text-rose-400', ring: 'border-rose-500', bg: 'bg-rose-500/10' };
 
   const scenarioNextMonthProfit = useMemo(() => {
-    const firstEst = trendData.find((m: any) => m.isForecast);
+    const firstEst = forecastMonths[0];
     return firstEst ? firstEst.netProfit : (ai.projectedNextMonthProfit || 0);
-  }, [trendData, ai]);
+  }, [forecastMonths, ai]);
 
   if (loading) {
     return (
       <div className="p-12 text-center text-muted animate-pulse text-xs font-semibold">
-        Analyzing ledgers, cashflow trends &amp; generating AI financial forecasts...
+        Loading your financial summary, AI forecasts, and 3D charts...
       </div>
     );
   }
 
+  const cashNow = Number(dashboard?.cash || 0);
+  const moneyIn = Number(dashboard?.ar || 0);
+  const moneyOut = Number(dashboard?.ap || 0);
+  const netPosition = cashNow + moneyIn - moneyOut;
+
   return (
     <div className="space-y-5 animate-fade-in pb-10 w-full">
-      {/* Header */}
+      {/* 1. Simple Plain-English Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-theme-subtle">
         <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-xl font-bold text-primary tracking-tight">Finance Executive Dashboard</h1>
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-full bg-indigo-500/10 text-indigo-500 border border-indigo-500/20">
-              <Sparkles size={11} /> AI Insights Live
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-xl font-black text-primary tracking-tight">Business Money Overview &amp; AI Forecast</h1>
+            <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-bold rounded-full ${healthBadge.bg} ${healthBadge.color}`}>
+              <Sparkles size={12} /> {healthBadge.label} ({healthScore}/100)
             </span>
           </div>
-          <p className="text-xs text-muted mt-1">
-            Real-time liquidity, AR/AP aging analytics, cashflow trends &amp; 3-month predictive outlook
+          <p className="text-xs text-secondary mt-1">
+            Easy-to-understand summary of your cash in bank, money customers owe you, supplier bills to pay, and 3-month future forecast.
           </p>
         </div>
 
@@ -189,7 +207,7 @@ export const FinanceDashboard: React.FC = () => {
             Refresh
           </Button>
           <Button variant="ghost" size="sm" icon={Download} className="text-xs" onClick={() => window.print()}>
-            Export Summary
+            Print / PDF
           </Button>
           <Button
             variant="outline"
@@ -198,7 +216,7 @@ export const FinanceDashboard: React.FC = () => {
             onClick={() => navigate('/finance/reports')}
             className="text-xs"
           >
-            Reports &amp; Aging
+            All Reports
           </Button>
           <Button
             variant="primary"
@@ -207,102 +225,160 @@ export const FinanceDashboard: React.FC = () => {
             onClick={() => navigate('/finance/expense-builder')}
             className="bg-rex-600 hover:bg-rex-700 text-xs"
           >
-            Record Expense
+            + Record Expense
           </Button>
         </div>
       </div>
 
-      {/* Top KPI Cards */}
+      {/* 2. Plain-English Story Banner & What-If Simulator */}
+      {dashboard && (
+        <GlassCard className="p-4 border border-indigo-500/20 bg-gradient-to-r from-indigo-500/5 via-surface to-emerald-500/5">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400 flex items-center gap-1.5">
+                <Sparkles size={13} /> Quick Summary in Plain Words
+              </div>
+              <p className="text-xs sm:text-sm text-primary leading-relaxed">
+                You have <strong className="text-emerald-600 dark:text-emerald-400 font-mono">{formatCurrency(cashNow)}</strong> in Cash &amp; Bank.
+                Customers owe you <strong className="text-blue-600 dark:text-blue-400 font-mono">{formatCurrency(moneyIn)}</strong>, and you owe suppliers{' '}
+                <strong className="text-amber-600 dark:text-amber-400 font-mono">{formatCurrency(moneyOut)}</strong>.
+                {' '}After collecting all invoices and paying all bills, your net balance is{' '}
+                <strong className={`font-mono ${netPosition >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                  {formatCurrency(netPosition)}
+                </strong>.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-1.5 bg-surface2/80 p-1 rounded-xl border border-theme-subtle shrink-0 print:hidden">
+              <span className="text-[10px] font-bold uppercase text-muted px-2">Forecast Scenario:</span>
+              {[
+                { id: 'base', label: 'Normal Trend' },
+                { id: 'collections', label: '+15% Collect Overdue' },
+                { id: 'cost_cut', label: '-10% Cut Expenses' },
+              ].map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setScenario(opt.id as ForecastScenario)}
+                  className={`px-2.5 py-1 text-[11px] font-bold rounded-lg transition-all ${
+                    scenario === opt.id
+                      ? 'bg-indigo-600 text-white shadow-xs'
+                      : 'text-secondary hover:text-primary'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </GlassCard>
+      )}
+
+      {/* 3. Four Big, Plain-English KPI Cards */}
       {dashboard && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {/* CASH */}
-          <GlassCard className="p-5 flex flex-col justify-between border-l-4 border-l-emerald-500">
-            <div className="flex justify-between items-start mb-3">
-              <span className="text-[10px] font-bold uppercase text-muted tracking-widest">Total Cash &amp; Bank</span>
-              <div className="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-500">
-                <Wallet size={15} />
+          <GlassCard className="p-5 flex flex-col justify-between border-t-4 border-t-emerald-500">
+            <div className="flex justify-between items-start mb-2">
+              <div>
+                <span className="text-xs font-extrabold text-primary block">1. Money We Have</span>
+                <span className="text-[11px] text-muted">Cash &amp; Bank balances right now</span>
+              </div>
+              <div className="p-2 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                <Wallet size={16} />
               </div>
             </div>
-            <div className="text-2xl font-black text-primary tracking-tight">{formatCurrency(dashboard.cash || 0)}</div>
-            <div className="flex items-center justify-between mt-2 text-[11px] text-muted">
-              <span>{(dashboard.cashAccounts || []).length} liquid account(s)</span>
+            <div className="text-2xl font-black text-primary tracking-tight my-1 font-mono">
+              {formatCurrency(cashNow)}
+            </div>
+            <div className="flex items-center justify-between pt-2 border-t border-theme-subtle/60 text-[11px]">
+              <span className="text-secondary">{(dashboard.cashAccounts || []).length} Bank / Cash accounts</span>
               <button
                 type="button"
                 onClick={() => navigate('/finance/daily-cashflow')}
-                className="text-emerald-600 dark:text-emerald-400 font-semibold hover:underline flex items-center gap-0.5"
+                className="text-emerald-600 dark:text-emerald-400 font-bold hover:underline flex items-center gap-0.5"
               >
-                Cashbook <ArrowRight size={10} />
+                Open Cashbook <ArrowRight size={11} />
               </button>
             </div>
           </GlassCard>
 
-          {/* AR */}
-          <GlassCard className="p-5 flex flex-col justify-between border-l-4 border-l-blue-500">
-            <div className="flex justify-between items-start mb-3">
-              <span className="text-[10px] font-bold uppercase text-muted tracking-widest">Receivables (AR)</span>
-              <div className="p-1.5 rounded-lg bg-blue-500/10 text-blue-500">
-                <ArrowUpRight size={15} />
+          <GlassCard className="p-5 flex flex-col justify-between border-t-4 border-t-blue-500">
+            <div className="flex justify-between items-start mb-2">
+              <div>
+                <span className="text-xs font-extrabold text-primary block">2. Customers Owe Us</span>
+                <span className="text-[11px] text-muted">Unpaid sales invoices (Money coming in)</span>
+              </div>
+              <div className="p-2 rounded-xl bg-blue-500/10 text-blue-600 dark:text-blue-400">
+                <ArrowUpRight size={16} />
               </div>
             </div>
-            <div className="text-2xl font-black text-primary tracking-tight">{formatCurrency(dashboard.ar || 0)}</div>
-            <div className="flex items-center justify-between mt-2 text-[11px]">
+            <div className="text-2xl font-black text-primary tracking-tight my-1 font-mono">
+              {formatCurrency(moneyIn)}
+            </div>
+            <div className="flex items-center justify-between pt-2 border-t border-theme-subtle/60 text-[11px]">
               <span className="text-rose-500 font-semibold">
-                Overdue: {formatCurrency(dashboard.arAgingSummary?.totalOverdue || 0)}
+                Late / Overdue: {formatCurrency(dashboard.arAgingSummary?.totalOverdue || 0)}
               </span>
               <button
                 type="button"
                 onClick={() => navigate('/finance/receivables')}
-                className="text-blue-600 dark:text-blue-400 font-semibold hover:underline flex items-center gap-0.5"
+                className="text-blue-600 dark:text-blue-400 font-bold hover:underline flex items-center gap-0.5"
               >
-                Collect <ArrowRight size={10} />
+                Collect <ArrowRight size={11} />
               </button>
             </div>
           </GlassCard>
 
-          {/* AP */}
-          <GlassCard className="p-5 flex flex-col justify-between border-l-4 border-l-amber-500">
-            <div className="flex justify-between items-start mb-3">
-              <span className="text-[10px] font-bold uppercase text-muted tracking-widest">Payables (AP)</span>
-              <div className="p-1.5 rounded-lg bg-amber-500/10 text-amber-500">
-                <ArrowDownRight size={15} />
+          <GlassCard className="p-5 flex flex-col justify-between border-t-4 border-t-amber-500">
+            <div className="flex justify-between items-start mb-2">
+              <div>
+                <span className="text-xs font-extrabold text-primary block">3. We Owe Suppliers</span>
+                <span className="text-[11px] text-muted">Unpaid vendor bills (Money going out)</span>
+              </div>
+              <div className="p-2 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400">
+                <ArrowDownRight size={16} />
               </div>
             </div>
-            <div className="text-2xl font-black text-primary tracking-tight">{formatCurrency(dashboard.ap || 0)}</div>
-            <div className="flex items-center justify-between mt-2 text-[11px]">
+            <div className="text-2xl font-black text-primary tracking-tight my-1 font-mono">
+              {formatCurrency(moneyOut)}
+            </div>
+            <div className="flex items-center justify-between pt-2 border-t border-theme-subtle/60 text-[11px]">
               <span className="text-amber-600 dark:text-amber-400 font-semibold">
-                Overdue: {formatCurrency(dashboard.apAgingSummary?.totalOverdue || 0)}
+                Late / Overdue: {formatCurrency(dashboard.apAgingSummary?.totalOverdue || 0)}
               </span>
               <button
                 type="button"
                 onClick={() => navigate('/finance/payables')}
-                className="text-amber-600 dark:text-amber-400 font-semibold hover:underline flex items-center gap-0.5"
+                className="text-amber-600 dark:text-amber-400 font-bold hover:underline flex items-center gap-0.5"
               >
-                Settle <ArrowRight size={10} />
+                Pay Bills <ArrowRight size={11} />
               </button>
             </div>
           </GlassCard>
 
-          {/* NET PROFIT */}
-          <GlassCard className="p-5 flex flex-col justify-between border-l-4 border-l-indigo-500">
-            <div className="flex justify-between items-start mb-3">
-              <span className="text-[10px] font-bold uppercase text-muted tracking-widest">Net Profit &amp; Margin</span>
-              <div className="p-1.5 rounded-lg bg-indigo-500/10 text-indigo-500">
-                <Activity size={15} />
+          <GlassCard className="p-5 flex flex-col justify-between border-t-4 border-t-indigo-500">
+            <div className="flex justify-between items-start mb-2">
+              <div>
+                <span className="text-xs font-extrabold text-primary block">4. Net Profit Earned</span>
+                <span className="text-[11px] text-muted">Total sales minus total expenses</span>
+              </div>
+              <div className="p-2 rounded-xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400">
+                <Activity size={16} />
               </div>
             </div>
             <div
-              className={`text-2xl font-black tracking-tight ${
+              className={`text-2xl font-black tracking-tight my-1 font-mono ${
                 (dashboard.profit || 0) >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
               }`}
             >
               {formatCurrency(dashboard.profit || 0)}
             </div>
-            <div className="mt-2">
-              <div className="flex justify-between text-[10px] text-muted mb-1">
-                <span>Margin: {ai.profitMarginPct ?? 0}%</span>
-                <span>Rev vs Exp</span>
+            <div className="pt-2 border-t border-theme-subtle/60">
+              <div className="flex justify-between text-[11px] text-secondary mb-1">
+                <span>Profit Margin: <strong>{ai.profitMarginPct ?? 0}%</strong></span>
+                <span>Next Month Est: <strong>{formatCurrency(scenarioNextMonthProfit)}</strong></span>
               </div>
-              <div className="w-full h-1.5 bg-theme rounded-full overflow-hidden flex">
+              <div className="w-full h-1.5 bg-surface2 rounded-full overflow-hidden flex">
                 <div
                   className="h-full bg-emerald-500"
                   style={{ width: `${((dashboard.revenue || 0) / (((dashboard.revenue || 0) + (dashboard.expenses || 0)) || 1)) * 100}%` }}
@@ -317,163 +393,145 @@ export const FinanceDashboard: React.FC = () => {
         </div>
       )}
 
-      {/* AI Financial Advisor & Future Suggestions Panel */}
-      <GlassCard className="p-5 border border-indigo-500/25 bg-gradient-to-br from-indigo-500/5 via-surface to-emerald-500/5">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-theme-subtle">
-          <div className="flex items-center gap-3">
-            <div className={`w-14 h-14 rounded-full border-4 ${healthBadge.ring} ${healthBadge.bg} flex flex-col items-center justify-center shrink-0`}>
-              <span className={`text-base font-black leading-none ${healthBadge.color}`}>{healthScore}</span>
-              <span className="text-[8px] uppercase font-bold text-muted mt-0.5">Score</span>
-            </div>
+      {/* 4. Interactive 3D Financial Graphs Studio (All-in-One: Top Receivables -> Liquid Cash -> Top Payables) */}
+      {dashboard && (
+        <div className="print:hidden">
+          <Finance3DVisualizer
+            cashBalance={cashNow}
+            totalReceivables={moneyIn}
+            totalPayables={moneyOut}
+            topDebtors={dashboard.topDebtors || []}
+            topCreditors={dashboard.topCreditors || []}
+            cashAccounts={dashboard.cashAccounts || []}
+            monthlyData={trendData}
+            agingData={agingComparisonData}
+          />
+        </div>
+      )}
+
+      {/* 5. Dedicated 3-Month AI Forecast Cards Strip */}
+      {forecastMonths.length > 0 && (
+        <GlassCard className="p-5 border border-indigo-500/25 bg-gradient-to-br from-indigo-500/5 via-surface to-purple-500/5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
             <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-sm font-bold text-primary flex items-center gap-1.5">
-                  <Sparkles size={15} className="text-indigo-500" />
-                  AI Financial Forecast &amp; Strategic Suggestions
-                </h2>
-                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${healthBadge.bg} ${healthBadge.color}`}>
-                  {healthBadge.label}
-                </span>
-              </div>
-              <p className="text-xs text-muted mt-1">
-                Next-Month Projected Revenue:{' '}
-                <strong className="text-primary">{formatCurrency(ai.projectedNextMonthRevenue || 0)}</strong>
-                {' '}• Projected Net Margin:{' '}
-                <strong className={scenarioNextMonthProfit >= 0 ? 'text-emerald-500' : 'text-rose-500'}>
-                  {formatCurrency(scenarioNextMonthProfit)}
-                </strong>
-                {' '}• Cash/AP Coverage:{' '}
-                <strong className="text-primary">{ai.cashToApRatio ?? 1}x</strong>
+              <h2 className="text-sm font-black text-primary flex items-center gap-2">
+                <Sparkles size={15} className="text-indigo-500" />
+                Next 3 Months AI Financial Forecast ({scenario === 'base' ? 'Normal Trend' : scenario === 'collections' ? 'With +15% Overdue Collection' : 'With -10% Expense Reduction'})
+              </h2>
+              <p className="text-xs text-secondary">
+                Month-by-month expected sales, expenses, and net profit for the upcoming 3 months.
               </p>
             </div>
+            <span className="text-xs font-mono font-bold px-3 py-1 rounded-full bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20">
+              Cash / Payables Coverage: {ai.cashToApRatio ?? 1}x
+            </span>
           </div>
 
-          {/* Interactive What-If Scenario Simulator */}
-          <div className="flex items-center gap-1.5 bg-surface2/70 p-1 rounded-lg border border-theme-subtle shrink-0 print:hidden">
-            <span className="text-[10px] font-bold uppercase text-muted px-2">What-If:</span>
-            {[
-              { id: 'base', label: 'Base AI' },
-              { id: 'collections', label: '+15% AR Collect' },
-              { id: 'cost_cut', label: '-10% Costs' }
-            ].map(opt => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setScenario(opt.id as ForecastScenario)}
-                className={`px-2.5 py-1 text-[11px] font-bold rounded transition-colors ${
-                  scenario === opt.id
-                    ? 'bg-indigo-600 text-white shadow-sm'
-                    : 'text-secondary hover:text-primary'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* AI Suggestion Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-4">
-          {(ai.suggestions || []).map((s: any) => {
-            const style =
-              s.severity === 'critical'
-                ? { border: 'border-l-rose-500', badge: 'bg-rose-500/10 text-rose-500', Icon: AlertTriangle }
-                : s.severity === 'warning'
-                ? { border: 'border-l-amber-500', badge: 'bg-amber-500/10 text-amber-500', Icon: Clock }
-                : s.severity === 'opportunity'
-                ? { border: 'border-l-emerald-500', badge: 'bg-emerald-500/10 text-emerald-500', Icon: Lightbulb }
-                : { border: 'border-l-indigo-500', badge: 'bg-indigo-500/10 text-indigo-500', Icon: TrendingUp };
-            const Icon = style.Icon;
-            return (
-              <div
-                key={s.id}
-                className={`p-3.5 bg-surface/70 rounded-lg border border-theme-subtle border-l-4 ${style.border} flex flex-col justify-between gap-2`}
-              >
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-1">
-                    <span className={`inline-flex items-center gap-1 text-[10px] font-bold uppercase px-2 py-0.5 rounded ${style.badge}`}>
-                      <Icon size={11} /> {s.category}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {forecastMonths.map((fm: any, idx: number) => {
+              const profit = Number(fm.netProfit ?? (Number(fm.revenue || 0) - Number(fm.expenses || 0)));
+              return (
+                <div
+                  key={fm.label || idx}
+                  className="p-4 rounded-xl bg-surface/90 border border-indigo-500/25 shadow-xs space-y-2.5"
+                >
+                  <div className="flex items-center justify-between border-b border-theme-subtle pb-2">
+                    <span className="text-xs font-black text-primary">{fm.label || `Forecast Month ${idx + 1}`}</span>
+                    <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-600 dark:text-indigo-400">
+                      Month +{idx + 1} Forecast
                     </span>
-                    {s.impactAmount ? (
-                      <span className="text-[10px] font-mono font-bold text-muted">
-                        Impact: {formatCurrency(Math.abs(s.impactAmount))}
-                      </span>
-                    ) : null}
                   </div>
-                  <h3 className="text-xs font-bold text-primary">{s.title}</h3>
-                  <p className="text-[11px] text-secondary mt-1 leading-relaxed">{s.detail}</p>
+                  <div className="flex justify-between text-xs">
+                    <span className="text-secondary">Expected Money In (Sales):</span>
+                    <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                      {formatCurrency(fm.revenue || 0)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-xs">
+                    <span className="text-secondary">Expected Money Out (Costs):</span>
+                    <span className="font-mono font-bold text-rose-600 dark:text-rose-400">
+                      {formatCurrency(fm.expenses || 0)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-xs pt-2 border-t border-theme-subtle font-black">
+                    <span className="text-primary">Projected Net Profit:</span>
+                    <span className={`font-mono ${profit >= 0 ? 'text-indigo-600 dark:text-indigo-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                      {formatCurrency(profit)}
+                    </span>
+                  </div>
                 </div>
-                {s.actionPath && (
-                  <div className="flex justify-end pt-1">
-                    <button
-                      type="button"
-                      onClick={() => navigate(s.actionPath)}
-                      className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1"
-                    >
-                      {s.actionLabel || 'Open'} <ArrowRight size={11} />
-                    </button>
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </GlassCard>
+              );
+            })}
+          </div>
+        </GlassCard>
+      )}
 
-      {/* Main Charts Grid (Row 1) */}
+      {/* 6. Rich 2D Interactive Forecast & Cashflow Graphs Grid (Row 1) */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* 1. Revenue vs Expenses & AI 3-Month Forecast */}
+        {/* Graph 1: Sales, Expenses & 3-Month AI Profit Forecast */}
         <GlassCard className="p-5">
           <div className="flex items-center justify-between mb-4">
             <div>
-              <h2 className="text-sm font-bold text-primary flex items-center gap-2">
+              <h2 className="text-sm font-black text-primary flex items-center gap-2">
                 <TrendingUp size={15} className="text-indigo-500" />
-                Revenue, Expenses &amp; 3-Month AI Forecast
+                Sales vs Expenses &amp; 3-Month AI Forecast
               </h2>
-              <p className="text-[11px] text-muted">6-month actuals + predictive projection ({scenario === 'base' ? 'Base Trend' : scenario === 'collections' ? '+15% Collection Boost' : '-10% Cost Cut'})</p>
+              <p className="text-xs text-secondary">
+                Past 6 months actual performance + shaded 3-month future forecast
+              </p>
             </div>
           </div>
           <div className="h-72 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart data={trendData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
+              <ComposedChart data={trendData} margin={{ top: 12, right: 12, left: 0, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" />
-                <XAxis dataKey="label" tick={{ fontSize: 10 }} />
-                <YAxis tickFormatter={compactLkr} tick={{ fontSize: 10 }} width={48} />
+                <XAxis dataKey="label" tick={{ fontSize: 11 }} />
+                <YAxis tickFormatter={compactLkr} tick={{ fontSize: 11 }} width={50} />
                 <Tooltip
                   formatter={(value: any, name: string) => [formatCurrency(Number(value || 0)), name]}
-                  contentStyle={{ fontSize: '11px', borderRadius: '8px' }}
+                  contentStyle={{ fontSize: '12px', borderRadius: '10px' }}
                 />
                 <Legend wrapperStyle={{ fontSize: '11px' }} />
+                {firstForecastLabel && lastForecastLabel && (
+                  <ReferenceArea
+                    x1={firstForecastLabel}
+                    x2={lastForecastLabel}
+                    fill="#6366f1"
+                    fillOpacity={0.08}
+                  />
+                )}
                 {firstForecastLabel && (
                   <ReferenceLine
                     x={firstForecastLabel}
                     stroke="#6366f1"
                     strokeDasharray="4 4"
-                    label={{ value: 'AI Forecast →', position: 'top', fontSize: 10, fill: '#6366f1' }}
+                    label={{ value: '3-Month Forecast →', position: 'top', fontSize: 10, fill: '#6366f1' }}
                   />
                 )}
-                <Bar dataKey="revenue" name="Revenue" fill="#10b981" radius={[4, 4, 0, 0]} maxBarSize={28} />
-                <Bar dataKey="expenses" name="Expenses" fill="#f59e0b" radius={[4, 4, 0, 0]} maxBarSize={28} />
-                <Line type="monotone" dataKey="netProfit" name="Net Profit" stroke="#6366f1" strokeWidth={2.5} dot={{ r: 3 }} />
+                <Bar dataKey="revenue" name="Money In (Sales)" fill="#10b981" radius={[4, 4, 0, 0]} maxBarSize={26} />
+                <Bar dataKey="expenses" name="Money Out (Expenses)" fill="#f43f5e" radius={[4, 4, 0, 0]} maxBarSize={26} />
+                <Line type="monotone" dataKey="netProfit" name="Net Profit" stroke="#6366f1" strokeWidth={3} dot={{ r: 4 }} />
               </ComposedChart>
             </ResponsiveContainer>
           </div>
         </GlassCard>
 
-        {/* 2. Cash Inflow vs Cash Outflow */}
+        {/* Graph 2: Monthly Cash Inflow vs Cash Outflow Trend */}
         <GlassCard className="p-5">
           <div className="flex items-center justify-between mb-4">
             <div>
-              <h2 className="text-sm font-bold text-primary flex items-center gap-2">
+              <h2 className="text-sm font-black text-primary flex items-center gap-2">
                 <Wallet size={15} className="text-emerald-500" />
-                Cash Inflow vs Outflow Trend
+                Cash Coming In vs Cash Going Out (Liquidity Forecast)
               </h2>
-              <p className="text-[11px] text-muted">Actual cashbook movements &amp; projected liquidity flow</p>
+              <p className="text-xs text-secondary">
+                Actual bank/cash movements and projected 3-month cash flow
+              </p>
             </div>
           </div>
           <div className="h-72 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={trendData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
+              <AreaChart data={trendData} margin={{ top: 12, right: 12, left: 0, bottom: 0 }}>
                 <defs>
                   <linearGradient id="cashInGrad" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="5%" stopColor="#10b981" stopOpacity={0.35} />
@@ -485,80 +543,98 @@ export const FinanceDashboard: React.FC = () => {
                   </linearGradient>
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" />
-                <XAxis dataKey="label" tick={{ fontSize: 10 }} />
-                <YAxis tickFormatter={compactLkr} tick={{ fontSize: 10 }} width={48} />
+                <XAxis dataKey="label" tick={{ fontSize: 11 }} />
+                <YAxis tickFormatter={compactLkr} tick={{ fontSize: 11 }} width={50} />
                 <Tooltip
                   formatter={(value: any, name: string) => [formatCurrency(Number(value || 0)), name]}
-                  contentStyle={{ fontSize: '11px', borderRadius: '8px' }}
+                  contentStyle={{ fontSize: '12px', borderRadius: '10px' }}
                 />
                 <Legend wrapperStyle={{ fontSize: '11px' }} />
-                {firstForecastLabel && (
-                  <ReferenceLine x={firstForecastLabel} stroke="#6366f1" strokeDasharray="4 4" />
+                {firstForecastLabel && lastForecastLabel && (
+                  <ReferenceArea
+                    x1={firstForecastLabel}
+                    x2={lastForecastLabel}
+                    fill="#6366f1"
+                    fillOpacity={0.08}
+                  />
                 )}
-                <Area type="monotone" dataKey="cashIn" name="Cash In" stroke="#10b981" fill="url(#cashInGrad)" strokeWidth={2} />
-                <Area type="monotone" dataKey="cashOut" name="Cash Out" stroke="#ef4444" fill="url(#cashOutGrad)" strokeWidth={2} />
+                {firstForecastLabel && (
+                  <ReferenceLine
+                    x={firstForecastLabel}
+                    stroke="#6366f1"
+                    strokeDasharray="4 4"
+                    label={{ value: 'Forecast →', position: 'top', fontSize: 10, fill: '#6366f1' }}
+                  />
+                )}
+                <Area type="monotone" dataKey="cashIn" name="Cash Received" stroke="#10b981" fill="url(#cashInGrad)" strokeWidth={2.5} />
+                <Area type="monotone" dataKey="cashOut" name="Cash Paid Out" stroke="#ef4444" fill="url(#cashOutGrad)" strokeWidth={2.5} />
               </AreaChart>
             </ResponsiveContainer>
           </div>
         </GlassCard>
       </div>
 
-      {/* Main Charts Grid (Row 2) */}
+      {/* 7. Rich 2D Interactive Graphs Grid (Row 2: Aging Comparison & Where Money Was Spent) */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* 3. AR vs AP Aging Comparison */}
+        {/* Graph 3: Customers Owe Us vs We Owe Suppliers by Overdue Days */}
         <GlassCard className="p-5">
           <div className="flex items-center justify-between mb-4">
             <div>
-              <h2 className="text-sm font-bold text-primary flex items-center gap-2">
+              <h2 className="text-sm font-black text-primary flex items-center gap-2">
                 <ShieldCheck size={15} className="text-blue-500" />
-                AR vs AP Aging Profile
+                Overdue Money: Customers Owe Us vs We Owe Suppliers
               </h2>
-              <p className="text-[11px] text-muted">Customer Receivables vs Vendor Payables by overdue bucket</p>
+              <p className="text-xs text-secondary">
+                Comparison of unpaid customer invoices vs unpaid vendor bills by age
+              </p>
             </div>
             <button
               type="button"
               onClick={() => navigate('/finance/reports')}
-              className="text-[11px] font-bold text-rex-600 dark:text-rex-400 hover:underline"
+              className="text-xs font-bold text-rex-600 dark:text-rex-400 hover:underline"
             >
-              Full Aging Report →
+              Aging Report →
             </button>
           </div>
           <div className="h-64 w-full">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={agingComparisonData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" />
-                <XAxis dataKey="bucket" tick={{ fontSize: 10 }} />
-                <YAxis tickFormatter={compactLkr} tick={{ fontSize: 10 }} width={48} />
+                <XAxis dataKey="bucket" tick={{ fontSize: 11 }} />
+                <YAxis tickFormatter={compactLkr} tick={{ fontSize: 11 }} width={50} />
                 <Tooltip
                   formatter={(value: any, name: string) => [formatCurrency(Number(value || 0)), name]}
-                  contentStyle={{ fontSize: '11px', borderRadius: '8px' }}
+                  contentStyle={{ fontSize: '12px', borderRadius: '10px' }}
                 />
                 <Legend wrapperStyle={{ fontSize: '11px' }} />
-                <Bar dataKey="receivables" name="Customer Receivables (AR)" fill="#3b82f6" radius={[4, 4, 0, 0]} maxBarSize={26} />
-                <Bar dataKey="payables" name="Vendor Payables (AP)" fill="#f59e0b" radius={[4, 4, 0, 0]} maxBarSize={26} />
+                <Bar dataKey="receivables" name="Customers Owe Us" fill="#3b82f6" radius={[4, 4, 0, 0]} maxBarSize={28} />
+                <Bar dataKey="payables" name="We Owe Suppliers" fill="#f59e0b" radius={[4, 4, 0, 0]} maxBarSize={28} />
               </BarChart>
             </ResponsiveContainer>
           </div>
         </GlassCard>
 
-        {/* 4. Expense Category Breakdown */}
+        {/* Graph 4: Where Money Was Spent (Donut Chart + Progress Bars) */}
         <GlassCard className="p-5">
-          <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center justify-between mb-3">
             <div>
-              <h2 className="text-sm font-bold text-primary flex items-center gap-2">
+              <h2 className="text-sm font-black text-primary flex items-center gap-2">
                 <Receipt size={15} className="text-amber-500" />
-                Expense Category Breakdown
+                Where Money Was Spent (Top Expense Categories)
               </h2>
-              <p className="text-[11px] text-muted">Top cost drivers across vendor bills &amp; operating expenses</p>
+              <p className="text-xs text-secondary">
+                Visual breakdown of your biggest cost drivers
+              </p>
             </div>
           </div>
+
           {expenseBreakdown.length === 0 ? (
             <div className="h-64 flex items-center justify-center text-xs text-muted">
-              No categorized vendor bills recorded yet.
+              No categorized expenses recorded yet.
             </div>
           ) : (
-            <div className="h-64 w-full flex flex-col sm:flex-row items-center">
-              <div className="w-full sm:w-1/2 h-full">
+            <div className="h-64 w-full flex flex-col sm:flex-row items-center gap-4">
+              <div className="w-full sm:w-5/12 h-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
                     <Pie
@@ -567,59 +643,175 @@ export const FinanceDashboard: React.FC = () => {
                       nameKey="name"
                       cx="50%"
                       cy="50%"
-                      innerRadius={48}
-                      outerRadius={78}
+                      innerRadius={45}
+                      outerRadius={75}
                       paddingAngle={3}
                     >
                       {expenseBreakdown.map((_: any, idx: number) => (
-                        <Cell key={idx} fill={PIE_COLORS[idx % PIE_COLORS.length]} />
+                        <Cell key={idx} fill={BAR_COLORS[idx % BAR_COLORS.length]} />
                       ))}
                     </Pie>
                     <Tooltip formatter={(value: any) => formatCurrency(Number(value || 0))} />
                   </PieChart>
                 </ResponsiveContainer>
               </div>
-              <div className="w-full sm:w-1/2 space-y-2 pl-2">
-                {expenseBreakdown.map((item: any, idx: number) => (
-                  <div key={item.name} className="flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span
-                        className="w-2.5 h-2.5 rounded-full shrink-0"
-                        style={{ backgroundColor: PIE_COLORS[idx % PIE_COLORS.length] }}
-                      />
-                      <span className="truncate text-secondary font-medium">{item.name}</span>
+              <div className="w-full sm:w-7/12 space-y-2.5 overflow-y-auto max-h-60 pr-1">
+                {expenseBreakdown.map((item: any, idx: number) => {
+                  const val = Number(item.value || 0);
+                  const pct = Math.round((val / totalExpenseBreakdown) * 100);
+                  const color = BAR_COLORS[idx % BAR_COLORS.length];
+                  return (
+                    <div key={item.name} className="space-y-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-semibold text-primary truncate pr-2">{item.name}</span>
+                        <span className="font-mono font-bold text-primary shrink-0">
+                          {formatCurrency(val)} <span className="text-muted font-normal">({pct}%)</span>
+                        </span>
+                      </div>
+                      <div className="w-full h-1.5 rounded-full bg-surface2 overflow-hidden">
+                        <div
+                          className="h-full rounded-full"
+                          style={{ width: `${Math.max(pct, 4)}%`, backgroundColor: color }}
+                        />
+                      </div>
                     </div>
-                    <span className="font-mono font-bold text-primary ml-2 shrink-0">
-                      {formatCurrency(item.value)}
-                    </span>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
         </GlassCard>
       </div>
 
-      {/* Bottom Row: Top Debtors, Top Creditors, Bank Accounts & FX */}
+      {/* 8. Row 3: Top Income vs Expense Accounts Graph & Recommended Next Steps */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        {/* Graph 5: Top Accounts (6 cols) */}
+        <GlassCard className="lg:col-span-6 p-5">
+          <div className="flex items-center justify-between mb-3">
+            <div>
+              <h2 className="text-sm font-black text-primary flex items-center gap-2">
+                <Landmark size={15} className="text-emerald-500" />
+                Top Income Sources vs Biggest Expense Accounts
+              </h2>
+              <p className="text-xs text-secondary">
+                Highest-balance income accounts compared against top expense accounts
+              </p>
+            </div>
+          </div>
+          {topCoaData.length === 0 ? (
+            <div className="h-60 flex items-center justify-center text-xs text-muted">
+              No Income or Expense account balances recorded yet.
+            </div>
+          ) : (
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={topCoaData} layout="vertical" margin={{ top: 5, right: 20, left: 10, bottom: 5 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(148, 163, 184, 0.15)" horizontal={false} />
+                  <XAxis type="number" tickFormatter={compactLkr} tick={{ fontSize: 11 }} />
+                  <YAxis type="category" dataKey="name" width={155} tick={{ fontSize: 11 }} />
+                  <Tooltip formatter={(value: any) => [formatCurrency(Number(value || 0)), 'Balance']} />
+                  <Bar dataKey="amount" radius={[0, 4, 4, 0]} barSize={16}>
+                    {topCoaData.map((entry: any, index: number) => (
+                      <Cell key={`coa-${index}`} fill={entry.category === 'Income' ? '#10b981' : '#f43f5e'} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </GlassCard>
+
+        {/* Smart Action Guide in Plain English (6 cols) */}
+        <GlassCard className="lg:col-span-6 p-5">
+          <div className="flex items-center justify-between mb-1">
+            <h2 className="text-sm font-black text-primary flex items-center gap-2">
+              <Lightbulb size={15} className="text-indigo-500" />
+              Recommended Next Steps
+            </h2>
+            <span className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
+              AI Financial Assistant
+            </span>
+          </div>
+          <p className="text-xs text-secondary mb-4">
+            Practical actions you can take today to improve your cash balance and profit.
+          </p>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {(ai.suggestions || []).map((s: any) => {
+              const style =
+                s.severity === 'critical'
+                  ? { border: 'border-l-rose-500', badge: 'bg-rose-500/10 text-rose-600 dark:text-rose-400', Icon: AlertTriangle }
+                  : s.severity === 'warning'
+                  ? { border: 'border-l-amber-500', badge: 'bg-amber-500/10 text-amber-600 dark:text-amber-400', Icon: Clock }
+                  : s.severity === 'opportunity'
+                  ? { border: 'border-l-emerald-500', badge: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400', Icon: Lightbulb }
+                  : { border: 'border-l-indigo-500', badge: 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400', Icon: TrendingUp };
+              const Icon = style.Icon;
+              return (
+                <div
+                  key={s.id}
+                  className={`p-3.5 bg-surface2/35 rounded-xl border border-theme-subtle border-l-4 ${style.border} flex flex-col justify-between gap-2`}
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <span className={`inline-flex items-center gap-1 text-[10px] font-bold uppercase px-2 py-0.5 rounded-md ${style.badge}`}>
+                        <Icon size={11} /> {s.category}
+                      </span>
+                      {s.impactAmount ? (
+                        <span className="text-[10px] font-mono font-bold text-secondary">
+                          {formatCurrency(Math.abs(s.impactAmount))}
+                        </span>
+                      ) : null}
+                    </div>
+                    <h3 className="text-xs font-bold text-primary">{s.title}</h3>
+                    <p className="text-[11px] text-secondary mt-1 leading-relaxed">{s.detail}</p>
+                  </div>
+                  {s.actionPath && (
+                    <div className="flex justify-end pt-1">
+                      <button
+                        type="button"
+                        onClick={() => navigate(s.actionPath)}
+                        className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1"
+                      >
+                        {s.actionLabel || 'Take Action'} <ArrowRight size={11} />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </GlassCard>
+      </div>
+
+      {/* 9. Bottom Row: Customers Who Owe Us, Suppliers to Pay, Bank Accounts & Exchange Rates */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        {/* Top Pending Customer Receivables */}
         <GlassCard className="p-5">
           <div className="flex items-center justify-between mb-3">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-primary">Top Pending Receivables</h2>
-            <span className="text-[10px] font-semibold text-blue-500">Customers</span>
+            <div>
+              <h2 className="text-xs font-black uppercase tracking-wider text-primary">Customers Who Owe Us</h2>
+              <span className="text-[11px] text-muted">Top unpaid customer balances</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate('/finance/receivables')}
+              className="text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline"
+            >
+              View All →
+            </button>
           </div>
           <div className="space-y-2.5">
             {(dashboard?.topDebtors || []).length === 0 ? (
               <div className="text-xs text-muted py-4 flex items-center gap-1.5">
-                <CheckCircle2 size={14} className="text-emerald-500" /> All customer invoices settled.
+                <CheckCircle2 size={14} className="text-emerald-500" /> All customer invoices are paid!
               </div>
             ) : (
               (dashboard.topDebtors || []).map((d: any) => (
-                <div key={d.name} className="flex items-center justify-between p-2 rounded bg-surface2/40 border border-theme-subtle text-xs">
+                <div key={d.name} className="flex items-center justify-between p-2.5 rounded-xl bg-surface2/40 border border-theme-subtle text-xs">
                   <div className="min-w-0 pr-2">
-                    <div className="font-semibold text-primary truncate">{d.name}</div>
-                    <div className="text-[10px] text-muted">
-                      {d.count} invoice(s) {d.overdue > 0 ? `• ${formatCurrency(d.overdue)} overdue` : ''}
+                    <div className="font-bold text-primary truncate">{d.name}</div>
+                    <div className="text-[10.5px] text-muted">
+                      {d.count} unpaid invoice(s) {d.overdue > 0 ? `• ${formatCurrency(d.overdue)} late` : ''}
                     </div>
                   </div>
                   <div className="font-mono font-bold text-blue-600 dark:text-blue-400 shrink-0">
@@ -631,24 +823,32 @@ export const FinanceDashboard: React.FC = () => {
           </div>
         </GlassCard>
 
-        {/* Top Pending Vendor Payables */}
         <GlassCard className="p-5">
           <div className="flex items-center justify-between mb-3">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-primary">Top Pending Payables</h2>
-            <span className="text-[10px] font-semibold text-amber-500">Vendors</span>
+            <div>
+              <h2 className="text-xs font-black uppercase tracking-wider text-primary">Suppliers to Pay</h2>
+              <span className="text-[11px] text-muted">Top unpaid supplier bills</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate('/finance/payables')}
+              className="text-[11px] font-bold text-amber-600 dark:text-amber-400 hover:underline"
+            >
+              View All →
+            </button>
           </div>
           <div className="space-y-2.5">
             {(dashboard?.topCreditors || []).length === 0 ? (
               <div className="text-xs text-muted py-4 flex items-center gap-1.5">
-                <CheckCircle2 size={14} className="text-emerald-500" /> No pending vendor bills.
+                <CheckCircle2 size={14} className="text-emerald-500" /> No unpaid supplier bills!
               </div>
             ) : (
               (dashboard.topCreditors || []).map((c: any) => (
-                <div key={c.name} className="flex items-center justify-between p-2 rounded bg-surface2/40 border border-theme-subtle text-xs">
+                <div key={c.name} className="flex items-center justify-between p-2.5 rounded-xl bg-surface2/40 border border-theme-subtle text-xs">
                   <div className="min-w-0 pr-2">
-                    <div className="font-semibold text-primary truncate">{c.name}</div>
-                    <div className="text-[10px] text-muted">
-                      {c.count} bill(s) {c.overdue > 0 ? `• ${formatCurrency(c.overdue)} overdue` : ''}
+                    <div className="font-bold text-primary truncate">{c.name}</div>
+                    <div className="text-[10.5px] text-muted">
+                      {c.count} unpaid bill(s) {c.overdue > 0 ? `• ${formatCurrency(c.overdue)} late` : ''}
                     </div>
                   </div>
                   <div className="font-mono font-bold text-amber-600 dark:text-amber-400 shrink-0">
@@ -660,18 +860,20 @@ export const FinanceDashboard: React.FC = () => {
           </div>
         </GlassCard>
 
-        {/* Liquid Accounts + FX */}
         <GlassCard className="p-5 flex flex-col justify-between gap-4">
           <div>
             <div className="flex items-center justify-between mb-3">
-              <h2 className="text-xs font-bold uppercase tracking-wider text-primary flex items-center gap-1.5">
-                <Landmark size={13} className="text-emerald-500" /> Bank &amp; Cash Accounts
-              </h2>
+              <div>
+                <h2 className="text-xs font-black uppercase tracking-wider text-primary flex items-center gap-1.5">
+                  <Landmark size={13} className="text-emerald-500" /> Our Bank &amp; Cash Accounts
+                </h2>
+                <span className="text-[11px] text-muted">Where our cash is held</span>
+              </div>
             </div>
             <div className="space-y-2 max-h-40 overflow-y-auto custom-scrollbar">
               {(dashboard?.cashAccounts || []).slice(0, 5).map((acc: any) => (
-                <div key={acc.id} className="flex items-center justify-between text-xs py-1 border-b border-theme-subtle/50 last:border-0">
-                  <span className="text-secondary truncate pr-2">{acc.name}</span>
+                <div key={acc.id} className="flex items-center justify-between text-xs py-1.5 border-b border-theme-subtle/50 last:border-0">
+                  <span className="text-secondary font-medium truncate pr-2">{acc.name}</span>
                   <span className="font-mono font-bold text-primary shrink-0">{formatCurrency(acc.balance)}</span>
                 </div>
               ))}
@@ -683,78 +885,25 @@ export const FinanceDashboard: React.FC = () => {
 
           <div className="pt-3 border-t border-theme-subtle">
             <h3 className="text-[11px] font-bold uppercase tracking-wider text-muted mb-2 flex items-center gap-1.5">
-              <DollarSign size={12} className="text-emerald-500" /> Live Exchange Rates (Base: LKR)
+              <DollarSign size={12} className="text-emerald-500" /> Exchange Rates (LKR)
             </h3>
             <div className="grid grid-cols-3 gap-2">
-              {currencies.filter(c => c.code !== 'LKR').slice(0, 6).map(c => (
-                <div key={c.code} className="p-2 bg-surface/40 rounded border border-theme-subtle text-center">
-                  <div className="text-[10px] font-bold text-muted">{c.code}</div>
-                  <div className="text-xs font-mono font-bold text-primary mt-0.5">{Number(c.exchangeRate).toFixed(2)}</div>
-                </div>
-              ))}
-              {currencies.filter(c => c.code !== 'LKR').length === 0 && (
+              {currencies
+                .filter((c) => c.code !== 'LKR')
+                .slice(0, 6)
+                .map((c) => (
+                  <div key={c.code} className="p-2 bg-surface2/40 rounded-lg border border-theme-subtle text-center">
+                    <div className="text-[10px] font-bold text-muted">{c.code}</div>
+                    <div className="text-xs font-mono font-bold text-primary mt-0.5">{Number(c.exchangeRate).toFixed(2)}</div>
+                  </div>
+                ))}
+              {currencies.filter((c) => c.code !== 'LKR').length === 0 && (
                 <div className="col-span-3 text-[11px] text-muted">No foreign currencies configured.</div>
               )}
             </div>
           </div>
         </GlassCard>
       </div>
-
-      {/* Top Chart of Accounts: Income vs Expenses */}
-      <GlassCard className="p-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
-          <div>
-            <h2 className="text-sm font-bold text-primary flex items-center gap-2">
-              <Landmark size={16} className="text-amber-500" />
-              Top Chart of Accounts: Income vs Expenses
-            </h2>
-            <p className="text-xs text-muted">
-              Highest-balance Revenue/Income accounts compared against top Expense accounts
-            </p>
-          </div>
-          <div className="flex items-center gap-4 text-xs font-semibold">
-            <span className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
-              <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500 inline-block" /> Income
-            </span>
-            <span className="flex items-center gap-1.5 text-rose-600 dark:text-rose-400">
-              <span className="w-2.5 h-2.5 rounded-sm bg-rose-500 inline-block" /> Expenses
-            </span>
-          </div>
-        </div>
-        {topCoaData.length === 0 ? (
-          <div className="h-56 flex items-center justify-center text-xs text-muted">
-            No Income or Expense account balances recorded yet.
-          </div>
-        ) : (
-          <div className="h-72 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={topCoaData} layout="vertical" margin={{ top: 5, right: 24, left: 10, bottom: 5 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(148, 163, 184, 0.15)" horizontal={false} />
-                <XAxis type="number" tickFormatter={compactLkr} tick={{ fontSize: 11, fill: '#94a3b8' }} />
-                <YAxis type="category" dataKey="name" width={170} tick={{ fontSize: 11, fill: '#94a3b8' }} />
-                <Tooltip
-                  cursor={{ fill: 'rgba(148, 163, 184, 0.08)' }}
-                  formatter={(value: any) => [formatCurrency(Number(value || 0)), 'Balance']}
-                  contentStyle={{
-                    backgroundColor: 'rgba(255, 255, 255, 0.88)',
-                    backdropFilter: 'blur(12px)',
-                    borderColor: 'rgba(226, 232, 240, 0.9)',
-                    borderRadius: '10px',
-                    boxShadow: '0 8px 24px rgba(15, 23, 42, 0.08)',
-                    fontSize: '12px',
-                    color: '#0f172a',
-                  }}
-                />
-                <Bar dataKey="amount" radius={[0, 4, 4, 0]} barSize={18}>
-                  {topCoaData.map((entry: any, index: number) => (
-                    <Cell key={`coa-cell-${index}`} fill={entry.category === 'Income' ? '#10b981' : '#f43f5e'} />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        )}
-      </GlassCard>
     </div>
   );
 };
