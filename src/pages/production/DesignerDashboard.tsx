@@ -298,7 +298,7 @@ export const DesignerDashboard: React.FC = () => {
     }
 
     const routeCount = Array.isArray(routeList) ? routeList.length : 0;
-    const isBomPlanned = Boolean(wo.bomAdjusted || matCount > 0 || routeCount > 0);
+    const isBomPlanned = Boolean(wo.bomSubmitted || wo.bomAdjusted || routeCount > 0);
 
     return {
       ...wo,
@@ -602,7 +602,45 @@ export const DesignerDashboard: React.FC = () => {
       });
     });
 
-    return result;
+    const isOrderFullyDispatched = (so: any): boolean => {
+      if (!so) return false;
+      const st = String(so.status || '').trim().toLowerCase();
+      if (['dispatched', 'fully dispatched', 'delivered', 'closed'].includes(st)) {
+        return true;
+      }
+      let totalOrdered = Number(so.qty ?? so.quantity ?? 0);
+      if (totalOrdered <= 0) {
+        try {
+          const itemsArr =
+            typeof so.items === 'string'
+              ? JSON.parse(so.items || '[]')
+              : Array.isArray(so.items)
+              ? so.items
+              : [];
+          if (Array.isArray(itemsArr) && itemsArr.length > 0) {
+            totalOrdered = itemsArr.reduce(
+              (sum: number, it: any) => sum + Number(it.qty ?? it.quantity ?? 0),
+              0
+            );
+          }
+        } catch {}
+      }
+      const dispQty = Number(so.dispatchedQty ?? 0);
+      if (totalOrdered > 0 && dispQty >= totalOrdered) {
+        return true;
+      }
+      return false;
+    };
+
+    // Only show quotations that:
+    // 1. Have at least one linked Sales Order
+    // 2. Are NOT fully dispatched
+    return result.filter((group) => {
+      const orders = group.linkedOrders || [];
+      if (orders.length === 0) return false;
+      if (orders.every((so: any) => isOrderFullyDispatched(so))) return false;
+      return true;
+    });
   }, [quotations, leads, customers, allOrders, workOrdersList, enrichWorkOrder]);
 
   // Quick Create Work Order directly from Designer Dashboard if a Sales Order quotation has no WO yet

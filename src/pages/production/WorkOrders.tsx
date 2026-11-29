@@ -722,7 +722,19 @@ export const WorkOrders: React.FC = () => {
               className="text-xs font-bold text-indigo-600 dark:text-indigo-400 border border-indigo-500/40 hover:bg-indigo-500/10 rounded-none h-7 px-2.5"
               title="Adjust Work Order BOM (Mat #1, #2) & Production Routes"
             >
-              <Wrench size={12} className="mr-1" /> Adjust WO & Routes
+              <Wrench size={12} className="mr-1" /> Adjust WO &amp; Routes
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={(e) => {
+                e.stopPropagation()
+                navigate(`/production/work-orders/${row.id}?tab=qc_rework`)
+              }}
+              title="Open Quality Control (QC) & Inspection"
+              className="h-7 px-2.5 text-[11px] font-bold border-emerald-500/40 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10"
+            >
+              <ShieldCheck size={12} className="mr-1" /> QC
             </Button>
 
             {/* Separate Assign Button */}

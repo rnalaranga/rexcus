@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import { 
   ArrowLeft, Factory, Plus, Search, Layers, Wrench, Clock, CheckCircle2, 
   AlertTriangle, RotateCcw, DollarSign, Package, ClipboardList, Play, 
@@ -58,7 +58,13 @@ export const WorkOrderDetail: React.FC = () => {
   const [inventory, setInventory] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
-  const [activeTab, setActiveTab] = useState<DetailTab>('bom')
+  const [searchParams] = useSearchParams()
+  const initialTab = (searchParams.get('tab') as DetailTab) || 'bom'
+  const [activeTab, setActiveTab] = useState<DetailTab>(initialTab)
+  useEffect(() => {
+    const t = searchParams.get('tab') as DetailTab
+    if (t) setActiveTab(t)
+  }, [searchParams])
   const [substituteModalMat, setSubstituteModalMat] = useState<any | null>(null)
   const [targetQcOp, setTargetQcOp] = useState<{ partTitle?: string; opName?: string } | null>(null)
   const [toastMsg, setToastMsg] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null)

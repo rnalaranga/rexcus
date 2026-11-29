@@ -68,6 +68,7 @@ const WorkshopPlanning = lazy(() => import('@/pages/production/WorkshopPlanning'
 const WorkOrders = lazy(() => import('@/pages/production/WorkOrders').then(m => ({ default: m.WorkOrders })))
 const WorkOrderDetail = lazy(() => import('@/pages/production/WorkOrderDetail').then(m => ({ default: m.WorkOrderDetail })))
 const WorkOrderAdjustPage = lazy(() => import('@/pages/production/WorkOrderAdjustPage').then(m => ({ default: m.WorkOrderAdjustPage })))
+const ProductionQCHub = lazy(() => import('@/pages/production/ProductionQCHub').then(m => ({ default: m.ProductionQCHub })))
 const ServiceInspectionHub = lazy(() => import('@/pages/production/ServiceInspectionHub').then(m => ({ default: m.ServiceInspectionHub })))
 
 // Lazy-loaded HR Pages
@@ -234,6 +235,7 @@ function AppRoutes() {
             <Route path="/production/:id" element={<WorkOrderDetail />} />
             <Route path="/production/service-jobs" element={<ServiceInspectionHub />} />
             <Route path="/production/service-inspection" element={<ServiceInspectionHub />} />
+            <Route path="/production/qc" element={<ProductionQCHub />} />
             <Route path="/production/planning" element={<WorkshopPlanning />} />
             <Route path="/production/machinery" element={<Machinery />} />
               
