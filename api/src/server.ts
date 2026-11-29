@@ -21490,13 +21490,36 @@ app.post('/api/production/work-orders/:id/adjust-full-bom', async (req, res) => 
     const finalSubmittedBy = submittedBy || 'Production User';
 
     // Save to database and mark Manual BOM as submitted to release required materials to Stores
-    await db.query(
-      `UPDATE work_orders
-       SET bom = ?, estimatedCost = ?, overheadPct = ?, bomSubmitted = 1, bomSubmittedAt = NOW(),
-           bomSubmittedBy = ?, originalBomSnapshot = COALESCE(originalBomSnapshot, ?), updatedAt = NOW()
-       WHERE id = ?`,
-      [JSON.stringify(processedBoms), totalEstimatedCost, numOverheadPct, finalSubmittedBy, snapshotToStore, id]
-    );
+    const bomJson = JSON.stringify(processedBoms);
+    try {
+      await db.query(
+        `UPDATE work_orders
+         SET bom = ?, estimatedCost = ?, overheadPct = ?, bomSubmitted = 1, bomSubmittedAt = NOW(),
+             bomSubmittedBy = ?, originalBomSnapshot = COALESCE(originalBomSnapshot, ?), updatedAt = NOW()
+         WHERE id = ?`,
+        [bomJson, totalEstimatedCost, numOverheadPct, finalSubmittedBy, snapshotToStore, id]
+      );
+    } catch (woUpdErr: any) {
+      console.warn('Primary work_orders update failed, running self-heal migrations:', woUpdErr?.sqlMessage || woUpdErr?.message);
+      const healQueries = [
+        "ALTER TABLE work_orders MODIFY COLUMN bom LONGTEXT DEFAULT NULL",
+        "ALTER TABLE work_orders ADD COLUMN overheadPct DECIMAL(5,2) DEFAULT 15.00",
+        "ALTER TABLE work_orders ADD COLUMN bomSubmitted TINYINT(1) DEFAULT 0",
+        "ALTER TABLE work_orders ADD COLUMN bomSubmittedAt DATETIME DEFAULT NULL",
+        "ALTER TABLE work_orders ADD COLUMN bomSubmittedBy VARCHAR(150) DEFAULT NULL",
+        "ALTER TABLE work_orders ADD COLUMN originalBomSnapshot LONGTEXT DEFAULT NULL",
+      ];
+      for (const hq of healQueries) {
+        try { await db.query(hq); } catch {}
+      }
+      await db.query(
+        `UPDATE work_orders
+         SET bom = ?, estimatedCost = ?, overheadPct = ?, bomSubmitted = 1, bomSubmittedAt = NOW(),
+             bomSubmittedBy = ?, originalBomSnapshot = COALESCE(originalBomSnapshot, ?), updatedAt = NOW()
+         WHERE id = ?`,
+        [bomJson, totalEstimatedCost, numOverheadPct, finalSubmittedBy, snapshotToStore, id]
+      );
+    }
 
     // Sync operations to floor table if requested
     if (syncRouting) {
@@ -21514,6 +21537,12 @@ app.post('/api/production/work-orders/:id/adjust-full-bom', async (req, res) => 
         'SELECT * FROM work_order_operations WHERE workOrderId = ? ORDER BY stepNumber ASC',
         [id]
       );
+
+      let validMachineIds = new Set<string>();
+      try {
+        const [machRows]: any = await db.query('SELECT id FROM machineries');
+        validMachineIds = new Set((machRows || []).map((m: any) => String(m.id)));
+      } catch {}
 
       const activeOpIds: string[] = [];
 
@@ -21535,44 +21564,78 @@ app.post('/api/production/work-orders/:id/adjust-full-bom', async (req, res) => 
         const plannedHrs = safeNum(op.estHr > 0 ? op.estHr : op.quoHr, 0.25) || 0.25;
         const cleanHrRate = safeNum(op.hrRate, 750) || 750;
         const cleanMachRate = safeNum(op.machineRate, 1200) || 1200;
-        const cleanMachineId = op.machineId && String(op.machineId).trim() ? String(op.machineId).trim() : null;
+        const rawMachineId = op.machineId && String(op.machineId).trim() ? String(op.machineId).trim() : null;
+        const cleanMachineId = rawMachineId && (validMachineIds.size === 0 || validMachineIds.has(rawMachineId)) ? rawMachineId : null;
 
-        if (matched) {
-          activeOpIds.push(matched.id);
-          await db.query(
-            `UPDATE work_order_operations 
-             SET stepNumber = ?, operationName = ?, plannedHours = ?, hourlyLaborRate = ?, hourlyMachineRate = ?, machineId = COALESCE(?, machineId), notes = ? 
-             WHERE id = ?`,
-            [
-              stepNo,
-              opName,
-              plannedHrs,
-              cleanHrRate,
-              cleanMachRate,
-              cleanMachineId,
-              routeNotes,
-              matched.id
-            ]
-          );
-        } else {
-          const newOpId = `op-${Date.now()}-${stepNo}-${Math.random().toString(36).slice(2, 5)}`;
-          activeOpIds.push(newOpId);
-          await db.query(
-            `INSERT INTO work_order_operations 
-             (id, workOrderId, stepNumber, operationName, machineId, plannedHours, actualHours, status, hourlyLaborRate, hourlyMachineRate, notes)
-             VALUES (?, ?, ?, ?, ?, ?, 0, 'Pending', ?, ?, ?)`,
-            [
-              newOpId,
-              id,
-              stepNo,
-              opName,
-              cleanMachineId,
-              plannedHrs,
-              cleanHrRate,
-              cleanMachRate,
-              routeNotes
-            ]
-          );
+        try {
+          if (matched) {
+            activeOpIds.push(matched.id);
+            await db.query(
+              `UPDATE work_order_operations 
+               SET stepNumber = ?, operationName = ?, plannedHours = ?, hourlyLaborRate = ?, hourlyMachineRate = ?, machineId = COALESCE(?, machineId), notes = ? 
+               WHERE id = ?`,
+              [
+                stepNo,
+                opName,
+                plannedHrs,
+                cleanHrRate,
+                cleanMachRate,
+                cleanMachineId,
+                routeNotes,
+                matched.id
+              ]
+            );
+          } else {
+            const newOpId = `op-${Date.now()}-${stepNo}-${Math.random().toString(36).slice(2, 5)}`;
+            activeOpIds.push(newOpId);
+            await db.query(
+              `INSERT INTO work_order_operations 
+               (id, workOrderId, stepNumber, operationName, machineId, plannedHours, actualHours, status, hourlyLaborRate, hourlyMachineRate, notes)
+               VALUES (?, ?, ?, ?, ?, ?, 0, 'Pending', ?, ?, ?)`,
+              [
+                newOpId,
+                id,
+                stepNo,
+                opName,
+                cleanMachineId,
+                plannedHrs,
+                cleanHrRate,
+                cleanMachRate,
+                routeNotes
+              ]
+            );
+          }
+        } catch (opErr: any) {
+          console.warn('Operation sync failed, attempting self-heal on work_order_operations:', opErr?.sqlMessage || opErr?.message);
+          const opHeal = [
+            "ALTER TABLE work_order_operations ADD COLUMN stepNumber INT DEFAULT 1",
+            "ALTER TABLE work_order_operations ADD COLUMN machineId VARCHAR(50) DEFAULT NULL",
+            "ALTER TABLE work_order_operations ADD COLUMN plannedHours DECIMAL(10,2) DEFAULT 0.00",
+            "ALTER TABLE work_order_operations ADD COLUMN hourlyLaborRate DECIMAL(10,2) DEFAULT 0.00",
+            "ALTER TABLE work_order_operations ADD COLUMN hourlyMachineRate DECIMAL(10,2) DEFAULT 0.00",
+            "ALTER TABLE work_order_operations ADD COLUMN notes TEXT DEFAULT NULL",
+            "ALTER TABLE work_order_operations MODIFY COLUMN operationName VARCHAR(255) DEFAULT NULL",
+          ];
+          for (const hq of opHeal) {
+            try { await db.query(hq); } catch {}
+          }
+          if (matched) {
+            await db.query(
+              `UPDATE work_order_operations 
+               SET stepNumber = ?, operationName = ?, plannedHours = ?, hourlyLaborRate = ?, hourlyMachineRate = ?, machineId = COALESCE(?, machineId), notes = ? 
+               WHERE id = ?`,
+              [stepNo, opName, plannedHrs, cleanHrRate, cleanMachRate, cleanMachineId, routeNotes, matched.id]
+            );
+          } else {
+            const retryOpId = `op-${Date.now()}-${stepNo}-${Math.random().toString(36).slice(2, 5)}`;
+            activeOpIds.push(retryOpId);
+            await db.query(
+              `INSERT INTO work_order_operations 
+               (id, workOrderId, stepNumber, operationName, machineId, plannedHours, actualHours, status, hourlyLaborRate, hourlyMachineRate, notes)
+               VALUES (?, ?, ?, ?, ?, ?, 0, 'Pending', ?, ?, ?)`,
+              [retryOpId, id, stepNo, opName, cleanMachineId, plannedHrs, cleanHrRate, cleanMachRate, routeNotes]
+            );
+          }
         }
       }
 

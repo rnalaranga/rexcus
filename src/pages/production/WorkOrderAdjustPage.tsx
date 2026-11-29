@@ -1393,6 +1393,7 @@ export const WorkOrderAdjustPage: React.FC = () => {
         navigate('/production/designer?tab=submitted');
       }, 600);
     } catch (err: any) {
+      console.error('adjust-full-bom error:', err);
       notify('error', err?.message || 'Failed to save Work Order BOM & Routes');
     } finally {
       setSaving(false);
@@ -1423,7 +1424,7 @@ export const WorkOrderAdjustPage: React.FC = () => {
       {/* Toast Notification */}
       {toastMsg && (
         <div
-          className={`fixed top-4 right-4 z-50 px-4 py-3 rounded-xl shadow-xl border text-xs font-bold flex items-center gap-2 ${
+          className={`fixed top-16 right-4 z-[9999] px-4 py-3 rounded-xl shadow-xl border text-xs font-bold flex items-center gap-2 ${
             toastMsg.type === 'success'
               ? 'bg-emerald-600 text-white border-emerald-500'
               : 'bg-rose-600 text-white border-rose-500'
