@@ -1862,6 +1862,9 @@ async function runDatabaseSync() {
     "ALTER TABLE work_orders ADD COLUMN overheadPct DECIMAL(5,2) DEFAULT 15.00",
     "ALTER TABLE work_order_operations ADD COLUMN hourlyLaborRate DECIMAL(10,2) DEFAULT 0.00",
     "ALTER TABLE work_order_operations ADD COLUMN hourlyMachineRate DECIMAL(10,2) DEFAULT 0.00",
+    "ALTER TABLE work_order_operations ADD COLUMN notes TEXT DEFAULT NULL",
+    "ALTER TABLE work_order_operations MODIFY COLUMN operationName VARCHAR(255) DEFAULT NULL",
+    "ALTER TABLE work_orders MODIFY COLUMN bom LONGTEXT DEFAULT NULL",
     "ALTER TABLE employees ADD COLUMN hourlyRate DECIMAL(10,2) DEFAULT 750.00",
     "ALTER TABLE machineries ADD COLUMN hourlyCost DECIMAL(10,2) DEFAULT 1200.00",
     "ALTER TABLE qc_inspections ADD COLUMN workOrderId VARCHAR(50) DEFAULT NULL",
@@ -21321,6 +21324,12 @@ app.post('/api/production/work-orders/:id/adjust-full-bom', async (req, res) => 
       return res.status(400).json({ error: 'BOMs array is required' });
     }
 
+    const safeNum = (v: any, fallback = 0): number => {
+      if (v === null || v === undefined || v === '') return fallback;
+      const parsed = typeof v === 'string' ? parseFloat(v.replace(/[^0-9.-]/g, '')) : Number(v);
+      return Number.isFinite(parsed) ? parsed : fallback;
+    };
+
     let grandMaterialCost = 0;
     let grandMachiningLaborCost = 0;
     let grandQuotedHours = 0;
@@ -21328,11 +21337,11 @@ app.post('/api/production/work-orders/:id/adjust-full-bom', async (req, res) => 
     // Process and enrich each BOM part (QuotationBuilder parity)
     const processedBoms = boms.map((b: any, bIdx: number) => {
       const autoMats = (b.autoMats || []).map((m: any, mIdx: number) => {
-        const qty = Number(m.qty || 0);
-        const unitPrice = Number(m.unitPrice !== undefined ? m.unitPrice : (m.unitCost || 0));
-        const matName = m.material || 'Raw Stock Material';
+        const qty = safeNum(m.qty, 0);
+        const unitPrice = safeNum(m.unitPrice !== undefined ? m.unitPrice : m.unitCost, 0);
+        const matName = String(m.material || 'Raw Stock Material');
         const isRod = matName.toLowerCase().includes('rod') || matName.toLowerCase().includes('shaft') || Boolean(m.dia);
-        const existingMatTotal = Number(m.platePrice || 0) + Number(m.shaftPrice || 0);
+        const existingMatTotal = safeNum(m.platePrice, 0) + safeNum(m.shaftPrice, 0);
         const lineTotal = Number((existingMatTotal > 0 ? existingMatTotal : (qty * unitPrice)).toFixed(2));
         const shaftPrice = isRod ? lineTotal : 0;
         const platePrice = !isRod ? lineTotal : 0;
@@ -21364,8 +21373,8 @@ app.post('/api/production/work-orders/:id/adjust-full-bom', async (req, res) => 
       });
 
       const manualMats = (b.manualMats || []).map((m: any, mIdx: number) => {
-        const qty = Number(m.qty || 0);
-        const unitPrice = Number(m.unitPrice !== undefined ? m.unitPrice : (m.unitCost || 0));
+        const qty = safeNum(m.qty, 0);
+        const unitPrice = safeNum(m.unitPrice !== undefined ? m.unitPrice : m.unitCost, 0);
         const totalPrice = Number((qty * unitPrice).toFixed(2));
         return {
           ...m,
@@ -21408,14 +21417,14 @@ app.post('/api/production/work-orders/:id/adjust-full-bom', async (req, res) => 
       }
 
       const machiningOps = rawOps.map((op: any, oIdx: number) => {
-        const quoHr = Number(op.quoHr || op.plannedHours || 0);
-        const estHr = Number(op.estHr !== undefined ? op.estHr : quoHr);
-        const setTime = Number(op.setTime || 0);
-        const hrRate = Number(op.hrRate !== undefined ? op.hrRate : (op.rate !== undefined ? op.rate : (op.hourlyLaborRate || 0)));
-        const machineRate = Number(op.machineRate !== undefined ? op.machineRate : (op.hourlyMachineRate !== undefined ? op.hourlyMachineRate : 0));
-        const setTimeRate = Number(op.setTimeRate || 0);
+        const quoHr = safeNum(op.quoHr ?? op.plannedHours, 0);
+        const estHr = safeNum(op.estHr !== undefined ? op.estHr : quoHr, quoHr);
+        const setTime = safeNum(op.setTime, 0);
+        const hrRate = safeNum(op.hrRate !== undefined ? op.hrRate : (op.rate !== undefined ? op.rate : op.hourlyLaborRate), 0);
+        const machineRate = safeNum(op.machineRate !== undefined ? op.machineRate : op.hourlyMachineRate, 0);
+        const setTimeRate = safeNum(op.setTimeRate, 0);
         const effectiveHours = quoHr > 0 ? quoHr : estHr;
-        const opCost = Number(op.cost !== undefined ? op.cost : ((effectiveHours * (hrRate + machineRate)) + (setTime * setTimeRate)));
+        const opCost = safeNum(op.cost !== undefined ? op.cost : ((effectiveHours * (hrRate + machineRate)) + (setTime * setTimeRate)), 0);
 
         return {
           ...op,
@@ -21464,7 +21473,7 @@ app.post('/api/production/work-orders/:id/adjust-full-bom', async (req, res) => 
       };
     });
 
-    const numOverheadPct = Number(overheadPct !== undefined ? overheadPct : (wo.overheadPct || 15));
+    const numOverheadPct = safeNum(overheadPct !== undefined ? overheadPct : wo.overheadPct, 15);
     const overheadCost = Math.round((grandMaterialCost + grandMachiningLaborCost) * (numOverheadPct / 100));
     const totalEstimatedCost = Math.round(grandMaterialCost + grandMachiningLaborCost + overheadCost);
 
@@ -21510,19 +21519,23 @@ app.post('/api/production/work-orders/:id/adjust-full-bom', async (req, res) => 
 
       for (let idx = 0; idx < allOps.length; idx++) {
         const op = allOps[idx];
-        const stepNo = Number(op.stepNo || idx + 1);
-        const opName = op.displayOpName || (processedBoms.length > 1 && op.partTitle ? `${op.partTitle}: ${op.procName}` : op.procName);
+        const stepNo = safeNum(op.stepNo, idx + 1);
+        const rawOpName = op.displayOpName || (processedBoms.length > 1 && op.partTitle ? `${op.partTitle}: ${op.procName}` : op.procName) || `Operation ${stepNo}`;
+        const opName = String(rawOpName).slice(0, 250);
         const routeNotes = op.notes || op.instruction || `Step ${stepNo}: ${op.partTitle || ''}`;
 
         const matched = existingOps.find((ex: any) =>
           !activeOpIds.includes(ex.id) &&
           ((op.id && ex.id === op.id) ||
            (op.matchedOpId && ex.id === op.matchedOpId) ||
-           ex.operationName.toLowerCase() === String(opName || '').toLowerCase() ||
-           ex.operationName.toLowerCase() === String(op.procName || '').toLowerCase())
+           String(ex.operationName || '').toLowerCase() === opName.toLowerCase() ||
+           String(ex.operationName || '').toLowerCase() === String(op.procName || '').toLowerCase())
         );
 
-        const plannedHrs = Number(op.estHr > 0 ? op.estHr : (op.quoHr || 0.25));
+        const plannedHrs = safeNum(op.estHr > 0 ? op.estHr : op.quoHr, 0.25) || 0.25;
+        const cleanHrRate = safeNum(op.hrRate, 750) || 750;
+        const cleanMachRate = safeNum(op.machineRate, 1200) || 1200;
+        const cleanMachineId = op.machineId && String(op.machineId).trim() ? String(op.machineId).trim() : null;
 
         if (matched) {
           activeOpIds.push(matched.id);
@@ -21534,9 +21547,9 @@ app.post('/api/production/work-orders/:id/adjust-full-bom', async (req, res) => 
               stepNo,
               opName,
               plannedHrs,
-              op.hrRate || 750,
-              op.machineRate || 1200,
-              op.machineId || null,
+              cleanHrRate,
+              cleanMachRate,
+              cleanMachineId,
               routeNotes,
               matched.id
             ]
@@ -21553,10 +21566,10 @@ app.post('/api/production/work-orders/:id/adjust-full-bom', async (req, res) => 
               id,
               stepNo,
               opName,
-              op.machineId || null,
+              cleanMachineId,
               plannedHrs,
-              op.hrRate || 750,
-              op.machineRate || 1200,
+              cleanHrRate,
+              cleanMachRate,
               routeNotes
             ]
           );
@@ -21571,11 +21584,15 @@ app.post('/api/production/work-orders/:id/adjust-full-bom', async (req, res) => 
           !activeOpIds.includes(ex.id)
       );
       if (staleOps.length > 0) {
-        const staleIds = staleOps.map((s: any) => s.id);
-        await db.query(
-          `DELETE FROM work_order_operations WHERE workOrderId = ? AND id IN (?) AND status = 'Pending' AND IFNULL(actualHours, 0) = 0`,
-          [id, staleIds]
-        );
+        try {
+          const staleIds = staleOps.map((s: any) => s.id);
+          await db.query(
+            `DELETE FROM work_order_operations WHERE workOrderId = ? AND id IN (?) AND status = 'Pending' AND IFNULL(actualHours, 0) = 0`,
+            [id, staleIds]
+          );
+        } catch (delErr) {
+          console.warn('Could not delete stale work_order_operations:', delErr);
+        }
       }
     }
 
@@ -21596,7 +21613,7 @@ app.post('/api/production/work-orders/:id/adjust-full-bom', async (req, res) => 
     });
   } catch (error: any) {
     console.error('Error adjusting full BOM:', error);
-    res.status(500).json({ error: error.message });
+    res.status(500).json({ error: error?.sqlMessage || error?.message || 'Internal Server Error' });
   }
 });
 
