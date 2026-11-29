@@ -64,46 +64,81 @@ export const ProductionQCHub: React.FC = () => {
   };
 
   const enrichedWOs = useMemo(() => {
-    return workOrders.map((wo) => {
-      let checkpoints: any[] = [];
-      try {
-        checkpoints =
-          typeof wo.qcCheckpoints === 'string'
-            ? JSON.parse(wo.qcCheckpoints || '[]')
-            : Array.isArray(wo.qcCheckpoints)
-            ? wo.qcCheckpoints
-            : [];
-      } catch {
-        checkpoints = [];
-      }
+    return workOrders
+      .map((wo) => {
+        let routes: any[] = [];
+        try {
+          routes =
+            typeof wo.routes === 'string'
+              ? JSON.parse(wo.routes || '[]')
+              : Array.isArray(wo.routes)
+              ? wo.routes
+              : Array.isArray(wo.operations)
+              ? wo.operations
+              : [];
+        } catch {
+          routes = [];
+        }
 
-      const reworkLogs = Array.isArray(wo.reworkLogs) ? wo.reworkLogs : [];
-      const openReworks = reworkLogs.filter((r: any) => r.status !== 'Resolved').length;
-      const passedCount = checkpoints.filter((c: any) => c.status === 'Pass').length;
-      const failedCount = checkpoints.filter((c: any) => c.status === 'Fail').length;
-      const pendingCount = checkpoints.filter((c: any) => !c.status || c.status === 'Pending').length;
+        let bomItems: any[] = [];
+        try {
+          bomItems =
+            typeof wo.bom === 'string'
+              ? JSON.parse(wo.bom || '[]')
+              : Array.isArray(wo.bom)
+              ? wo.bom
+              : Array.isArray(wo.materials)
+              ? wo.materials
+              : [];
+        } catch {
+          bomItems = [];
+        }
 
-      const st = String(wo.status || '').toLowerCase();
-      const isRework = st.includes('rework') || openReworks > 0 || failedCount > 0;
-      const isPassed =
-        !isRework &&
-        ((checkpoints.length > 0 && pendingCount === 0 && failedCount === 0) ||
-          st === 'completed' ||
-          st === 'closed' ||
-          st === 'qc passed');
+        const isBomPlanned = Boolean(wo.bomSubmitted || wo.bomAdjusted || routes.length > 0);
+        if (!isBomPlanned) return null;
 
-      return {
-        ...wo,
-        checkpoints,
-        reworkLogs,
-        openReworks,
-        passedCount,
-        failedCount,
-        pendingCount,
-        isRework,
-        isPassed,
-      };
-    });
+        let checkpoints: any[] = [];
+        try {
+          checkpoints =
+            typeof wo.qcCheckpoints === 'string'
+              ? JSON.parse(wo.qcCheckpoints || '[]')
+              : Array.isArray(wo.qcCheckpoints)
+              ? wo.qcCheckpoints
+              : [];
+        } catch {
+          checkpoints = [];
+        }
+
+        const reworkLogs = Array.isArray(wo.reworkLogs) ? wo.reworkLogs : [];
+        const openReworks = reworkLogs.filter((r: any) => r.status !== 'Resolved').length;
+        const passedCount = checkpoints.filter((c: any) => c.status === 'Pass').length;
+        const failedCount = checkpoints.filter((c: any) => c.status === 'Fail').length;
+        const pendingCount = checkpoints.filter((c: any) => !c.status || c.status === 'Pending').length;
+
+        const st = String(wo.status || '').toLowerCase();
+        const isRework = st.includes('rework') || openReworks > 0 || failedCount > 0;
+        const isPassed =
+          !isRework &&
+          ((checkpoints.length > 0 && pendingCount === 0 && failedCount === 0) ||
+            st === 'completed' ||
+            st === 'closed' ||
+            st === 'qc passed');
+
+        return {
+          ...wo,
+          routes,
+          bomItems,
+          checkpoints,
+          reworkLogs,
+          openReworks,
+          passedCount,
+          failedCount,
+          pendingCount,
+          isRework,
+          isPassed,
+        };
+      })
+      .filter(Boolean) as any[];
   }, [workOrders]);
 
   const stats = useMemo(() => {
