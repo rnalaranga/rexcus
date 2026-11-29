@@ -844,24 +844,74 @@ export const WorkOrderAdjustPage: React.FC = () => {
         };
       });
     } else if (Array.isArray(directBom) && directBom.length > 0) {
-      builtParts = [
-        {
-          partId: 1,
-          partName: workOrder.title || 'Main Job Assembly',
-          qty: Number(workOrder.jobQty || 1),
-          materials: directBom.map((m: any, mIdx: number) => ({
-            id: m.id || `wo-flat-${mIdx}`,
+      const isPlaceholderLineItem =
+        !workOrder.bomSubmitted &&
+        directBom.every((m: any) => {
+          const matText = String(m.material || m.name || '').trim();
+          const hasNoInventoryOrSpec = !m.inventoryId && !m.itemId && !m.spec && !m.rawSpec;
+          return hasNoInventoryOrSpec && (quoted.length > 0 || /qty[-:\s]*\d+/i.test(matText));
+        });
+
+      const cleanSoPartName = String(directBom[0]?.material || directBom[0]?.name || '')
+        .replace(/\s*Qty[-:\s]*\d+.*$/i, '')
+        .trim();
+
+      if (isPlaceholderLineItem && quoted.length > 0) {
+        builtParts = quoted.map((qp, bIdx) => ({
+          ...qp,
+          partName:
+            bIdx === 0 &&
+            cleanSoPartName &&
+            (!qp.partName || /^bom part\s*\d*$|^part\s*\d*$/i.test(qp.partName.trim()))
+              ? cleanSoPartName
+              : qp.partName,
+          materials: qp.materials.map((m, mIdx) => ({
+            ...m,
+            id: `wo-from-q-${bIdx}-${mIdx}`,
             matNumber: `Mat #${matCounter++}`,
-            itemId: m.inventoryId || m.itemId || '',
-            material: m.material || m.name || '',
-            spec: m.spec || m.notes || '',
-            profile: m.profile || 'Raw Stock',
-            qty: Number(m.qty || 1),
-            unit: m.unit || 'pcs',
-            unitCost: Number(m.unitPrice ?? m.unitCost ?? 0),
           })),
-        },
-      ];
+        }));
+      } else if (isPlaceholderLineItem) {
+        builtParts = [
+          {
+            partId: 1,
+            partName: cleanSoPartName || workOrder.title || 'Main Job Assembly',
+            qty: Number(directBom[0]?.qty || workOrder.jobQty || 1),
+            materials: [
+              {
+                id: 'wo-mat-0-0',
+                matNumber: 'Mat #1',
+                itemId: '',
+                material: '',
+                spec: '',
+                profile: 'Raw Stock',
+                qty: 1,
+                unit: 'pcs',
+                unitCost: 0,
+              },
+            ],
+          },
+        ];
+      } else {
+        builtParts = [
+          {
+            partId: 1,
+            partName: cleanSoPartName || workOrder.title || 'Main Job Assembly',
+            qty: Number(workOrder.jobQty || 1),
+            materials: directBom.map((m: any, mIdx: number) => ({
+              id: m.id || `wo-flat-${mIdx}`,
+              matNumber: `Mat #${matCounter++}`,
+              itemId: m.inventoryId || m.itemId || '',
+              material: m.material || m.name || '',
+              spec: m.spec || m.notes || '',
+              profile: m.profile || 'Raw Stock',
+              qty: Number(m.qty || 1),
+              unit: m.unit || 'pcs',
+              unitCost: Number(m.unitPrice ?? m.unitCost ?? 0),
+            })),
+          },
+        ];
+      }
     } else if (quoted.length > 0) {
       builtParts = quoted.map((qp, bIdx) => ({
         ...qp,
