@@ -174,12 +174,14 @@ export const DesignerDashboard: React.FC = () => {
   const [search, setSearch] = useState(
     () => searchParams.get('search') || searchParams.get('id') || ''
   );
-  const [workspaceTab, setWorkspaceTab] = useState<'planner' | 'submitted'>('planner');
+  const [workspaceTab, setWorkspaceTab] = useState<'planner' | 'submitted'>(
+    () => (searchParams.get('tab') === 'submitted' ? 'submitted' : 'planner')
+  );
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
   const [categoryFilter, setCategoryFilter] = useState<'all' | 'custom' | 'product'>('all');
   const [bomStatusFilter, setBomStatusFilter] = useState<
     'all' | 'pending_bom' | 'bom_planned' | 'in_production' | 'completed'
-  >('all');
+  >('pending_bom');
   const [customerFilter, setCustomerFilter] = useState('all');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -1001,9 +1003,9 @@ export const DesignerDashboard: React.FC = () => {
             }`}
           >
             <Wrench size={14} />
-            <span>BOM &amp; Workflow Planner</span>
+            <span>Pending BOM &amp; Plan</span>
             <span className={`px-1.5 py-0.5 rounded-md font-mono text-[11px] ${workspaceTab === 'planner' ? 'bg-black/20 text-white' : 'bg-surface text-muted'}`}>
-              {filtered.length}
+              {statusCounts.pending_bom}
             </span>
           </button>
 
@@ -1017,7 +1019,7 @@ export const DesignerDashboard: React.FC = () => {
             }`}
           >
             <Send size={14} />
-            <span>Submitted List (Sent to QC)</span>
+            <span>Planned &amp; Submitted (Sent to QC)</span>
             <span className={`px-1.5 py-0.5 rounded-md font-mono text-[11px] ${workspaceTab === 'submitted' ? 'bg-black/20 text-white' : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'}`}>
               {submittedWorkOrders.length}
             </span>

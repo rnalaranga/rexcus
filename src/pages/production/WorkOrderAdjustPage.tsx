@@ -1388,9 +1388,9 @@ export const WorkOrderAdjustPage: React.FC = () => {
         syncRouting: true,
       });
 
-      notify('success', 'Work Order BOM & Production Routes saved and synced!');
+      notify('success', 'Work Order BOM & Workflow Planned & Submitted to QC!');
       setTimeout(() => {
-        navigate(`/production/work-orders/${workOrder.id}`);
+        navigate('/production/designer?tab=submitted');
       }, 600);
     } catch (err: any) {
       notify('error', err?.message || 'Failed to save Work Order BOM & Routes');
