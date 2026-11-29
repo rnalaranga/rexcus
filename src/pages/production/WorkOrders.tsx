@@ -18,6 +18,7 @@ import { TraceabilityDropdown, TraceNode } from '@/components/TraceabilityDropdo
 import { WorkOrderManualBomEditorModal } from '@/components/production/WorkOrderManualBomEditorModal'
 import { WorkOrderCreateModal } from '@/components/production/WorkOrderCreateModal'
 import { WorkOrderPrintModal } from '@/components/production/WorkOrderPrintModal'
+import { ActualBomModal } from '@/components/production/ActualBomModal'
 import { SalesOrderPrintModal } from '@/components/crm/SalesOrderPrintModal'
 import { GatePassPrintModal } from '@/components/GatePassPrintModal'
 import { ShoppingBag, Truck, ChevronDown, UserCheck } from 'lucide-react'
@@ -49,6 +50,7 @@ export const WorkOrders: React.FC = () => {
   const [workOrders, setWorkOrders] = useState<any[]>([])
   const [openActionWoId, setOpenActionWoId] = useState<string | null>(null)
   const [assignModalWo, setAssignModalWo] = useState<any | null>(null)
+  const [actualBomWo, setActualBomWo] = useState<any | null>(null)
   const [assigningRoute, setAssigningRoute] = useState(false)
 
   const getWoRoute = (notes?: string | null): 'Design Department' | 'Direct Production' | null => {
@@ -710,19 +712,35 @@ export const WorkOrders: React.FC = () => {
               </button>
             )}
 
-            {/* Direct Adjust Work Order & Routes Button */}
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setOpenActionWoId(null)
-                navigate(`/production/work-orders/${row.id}/adjust`)
-              }}
-              className="text-xs font-bold text-indigo-600 dark:text-indigo-400 border border-indigo-500/40 hover:bg-indigo-500/10 rounded-none h-7 px-2.5"
-              title="Adjust Work Order BOM (Mat #1, #2) & Production Routes"
-            >
-              <Wrench size={12} className="mr-1" /> Adjust WO &amp; Routes
-            </Button>
+            {/* Planned & Submitted -> View Actual BOM; Pending -> Adjust WO & Routes */}
+            {row.bomSubmitted || row.bomAdjusted ? (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setOpenActionWoId(null)
+                  setActualBomWo(row)
+                }}
+                className="text-xs font-bold text-indigo-600 dark:text-indigo-400 border border-indigo-500/40 hover:bg-indigo-500/10 rounded-none h-7 px-2.5"
+                title="View Actual BOM & Planned Workflow"
+              >
+                <Eye size={12} className="mr-1" /> View Actual BOM
+              </Button>
+            ) : (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setOpenActionWoId(null)
+                  navigate(`/production/work-orders/${row.id}/adjust`)
+                }}
+                className="text-xs font-bold text-indigo-600 dark:text-indigo-400 border border-indigo-500/40 hover:bg-indigo-500/10 rounded-none h-7 px-2.5"
+                title="Adjust Work Order BOM (Mat #1, #2) & Production Routes"
+              >
+                <Wrench size={12} className="mr-1" /> Adjust WO &amp; Routes
+              </Button>
+            )}
             <Button
               variant="outline"
               size="sm"
@@ -763,13 +781,23 @@ export const WorkOrders: React.FC = () => {
 
               {isOpen && (
                 <div className="absolute right-0 mt-1 w-52 bg-surface border border-theme-subtle shadow-xl z-50 py-1 text-left">
-                  <button
-                    type="button"
-                    onClick={() => { setOpenActionWoId(null); navigate(`/production/work-orders/${row.id}/adjust`) }}
-                    className="w-full px-3 py-1.5 text-xs flex items-center gap-2 hover:bg-surface2 text-indigo-600 dark:text-indigo-400 font-semibold"
-                  >
-                    <Wrench size={12} /> Adjust Work Order & Routes
-                  </button>
+                  {row.bomSubmitted || row.bomAdjusted ? (
+                    <button
+                      type="button"
+                      onClick={() => { setOpenActionWoId(null); setActualBomWo(row) }}
+                      className="w-full px-3 py-1.5 text-xs flex items-center gap-2 hover:bg-surface2 text-indigo-600 dark:text-indigo-400 font-semibold"
+                    >
+                      <Eye size={12} /> View Actual BOM
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => { setOpenActionWoId(null); navigate(`/production/work-orders/${row.id}/adjust`) }}
+                      className="w-full px-3 py-1.5 text-xs flex items-center gap-2 hover:bg-surface2 text-indigo-600 dark:text-indigo-400 font-semibold"
+                    >
+                      <Wrench size={12} /> Adjust Work Order & Routes
+                    </button>
+                  )}
 
                   {sPhotos.length > 0 && (
                     <button
@@ -1015,7 +1043,11 @@ export const WorkOrders: React.FC = () => {
               columns={columns}
               keyExtractor={(row: any) => row.id}
               emptyMessage="No work orders matching your filters. Click '+ Create Work Order' to begin a new job."
-              onRowClick={(row: any) => navigate(`/production/work-orders/${row.id}/adjust`)}
+              onRowClick={(row: any) =>
+                row.bomSubmitted || row.bomAdjusted
+                  ? setActualBomWo(row)
+                  : navigate(`/production/work-orders/${row.id}/adjust`)
+              }
               pagination
               itemsPerPage={25}
               itemLabel="work orders"
@@ -1051,7 +1083,11 @@ export const WorkOrders: React.FC = () => {
                       return (
                         <GlassCard
                           key={wo.id}
-                          onClick={() => navigate(`/production/work-orders/${wo.id}/adjust`)}
+                          onClick={() =>
+                            wo.bomSubmitted || wo.bomAdjusted
+                              ? setActualBomWo(wo)
+                              : navigate(`/production/work-orders/${wo.id}/adjust`)
+                          }
                           className="p-4 border-theme-subtle hover:border-theme hover:shadow-md transition-all cursor-pointer space-y-3 rounded-none"
                         >
                           <div className="flex items-start justify-between gap-2">
@@ -1296,6 +1332,10 @@ export const WorkOrders: React.FC = () => {
           </div>
         </Modal>
       )}
+      <ActualBomModal
+        workOrder={actualBomWo}
+        onClose={() => setActualBomWo(null)}
+      />
     </div>
   )
 }

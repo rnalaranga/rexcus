@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import { GlassCard } from '@/components/ui/GlassCard';
 import { Modal } from '@/components/ui/Modal';
+import { ActualBomModal } from '@/components/production/ActualBomModal';
 import { useDialog } from '@/components/ui/DialogProvider';
 import { QuotationPrintView } from '@/components/QuotationPrintView';
 import { useSettings } from '@/contexts/SettingsContext';
@@ -235,6 +236,7 @@ export const DesignerDashboard: React.FC = () => {
     customerName?: string;
   } | null>(null);
   const [printWorkOrder, setPrintWorkOrder] = useState<any | null>(null);
+  const [actualBomWo, setActualBomWo] = useState<any | null>(null);
 
   const formatAutoMatDimensions = (m: any) => {
     if (!m) return '-';
@@ -1114,11 +1116,11 @@ export const DesignerDashboard: React.FC = () => {
                       <Button
                         variant="outline"
                         size="sm"
-                        icon={Wrench}
-                        onClick={() => navigate(`/production/work-orders/${wo.id}/adjust`)}
-                        className="text-xs"
+                        icon={Eye}
+                        onClick={() => setActualBomWo(wo)}
+                        className="text-xs font-bold text-indigo-600 dark:text-indigo-400 border-indigo-500/40 hover:bg-indigo-500/10"
                       >
-                        Edit BOM &amp; Flow
+                        View Actual BOM
                       </Button>
                       <Button
                         variant="primary"
@@ -1974,20 +1976,33 @@ export const DesignerDashboard: React.FC = () => {
                                           Traveler
                                         </Button>
 
-                                        <Button
-                                          variant="primary"
-                                          size="sm"
-                                          icon={Wrench}
-                                          onClick={() =>
-                                            navigate(
-                                              `/production/work-orders/${wo.id}/adjust`
-                                            )
-                                          }
-                                          className="h-7 px-3 text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white rounded-none shadow-xs"
-                                          title="Adjust Work Order BOM (Mat #1, #2) & Production Routes"
-                                        >
-                                          Adjust BOM
-                                        </Button>
+                                        {wo.bomSubmitted || wo.isBomPlanned ? (
+                                          <Button
+                                            variant="outline"
+                                            size="sm"
+                                            icon={Eye}
+                                            onClick={() => setActualBomWo(wo)}
+                                            className="h-7 px-3 text-xs font-bold text-indigo-600 dark:text-indigo-400 border-indigo-500/40 hover:bg-indigo-500/10 rounded-none"
+                                            title="View Finalized Actual BOM & Planned Workflow"
+                                          >
+                                            View Actual BOM
+                                          </Button>
+                                        ) : (
+                                          <Button
+                                            variant="primary"
+                                            size="sm"
+                                            icon={Wrench}
+                                            onClick={() =>
+                                              navigate(
+                                                `/production/work-orders/${wo.id}/adjust`
+                                              )
+                                            }
+                                            className="h-7 px-3 text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white rounded-none shadow-xs"
+                                            title="Adjust Work Order BOM (Mat #1, #2) & Production Routes"
+                                          >
+                                            Adjust BOM
+                                          </Button>
+                                        )}
                                       </div>
                                     </div>
                                   );
@@ -2943,6 +2958,13 @@ export const DesignerDashboard: React.FC = () => {
           workOrder={printWorkOrder}
         />
       )}
+
+      {/* ── MODAL 6: ACTUAL BOM & WORKFLOW VIEWER (FOR SUBMITTED WOs) ─────────── */}
+      <ActualBomModal
+        workOrder={actualBomWo}
+        onClose={() => setActualBomWo(null)}
+        onPrint={(wo) => setPrintWorkOrder(wo)}
+      />
     </div>
   );
 };
