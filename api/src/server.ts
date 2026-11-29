@@ -21502,12 +21502,12 @@ app.post('/api/production/work-orders/:id/adjust-full-bom', async (req, res) => 
     } catch (woUpdErr: any) {
       console.warn('Primary work_orders update failed, running self-heal migrations:', woUpdErr?.sqlMessage || woUpdErr?.message);
       const healQueries = [
-        "ALTER TABLE work_orders MODIFY COLUMN bom LONGTEXT DEFAULT NULL",
+        "ALTER TABLE work_orders MODIFY COLUMN bom LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL",
         "ALTER TABLE work_orders ADD COLUMN overheadPct DECIMAL(5,2) DEFAULT 15.00",
         "ALTER TABLE work_orders ADD COLUMN bomSubmitted TINYINT(1) DEFAULT 0",
         "ALTER TABLE work_orders ADD COLUMN bomSubmittedAt DATETIME DEFAULT NULL",
         "ALTER TABLE work_orders ADD COLUMN bomSubmittedBy VARCHAR(150) DEFAULT NULL",
-        "ALTER TABLE work_orders ADD COLUMN originalBomSnapshot LONGTEXT DEFAULT NULL",
+        "ALTER TABLE work_orders ADD COLUMN originalBomSnapshot LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL",
       ];
       for (const hq of healQueries) {
         try { await db.query(hq); } catch {}

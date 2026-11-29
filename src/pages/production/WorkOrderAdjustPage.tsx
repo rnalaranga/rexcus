@@ -1341,8 +1341,8 @@ export const WorkOrderAdjustPage: React.FC = () => {
           const refsLabel = r.materialRefs.length > 0 ? r.materialRefs.join(' + ') : 'Material';
           const durationLabel = `${r.durationValue} ${r.durationUnit}`;
           const pieceText = r.pieceNote ? ` (${r.pieceNote})` : '';
-          const instrText = r.instruction ? ` — ${r.instruction}` : '';
-          const fullNotes = `[${refsLabel}${pieceText}] → ${r.processName} (${durationLabel})${instrText}`;
+          const instrText = r.instruction ? ` - ${r.instruction}` : '';
+          const fullNotes = `[${refsLabel}${pieceText}] -> ${r.processName} (${durationLabel})${instrText}`;
           const displayOpName = `Step ${globalStepNo}: ${r.processName} [${refsLabel}]`;
 
           return {
