@@ -728,7 +728,7 @@ export const WorkOrders: React.FC = () => {
               size="sm"
               onClick={(e) => {
                 e.stopPropagation()
-                navigate(`/production/work-orders/${row.id}?tab=qc_rework`)
+                navigate(`/production/qc?wo=${encodeURIComponent(row.orderNo || row.id)}`)
               }}
               title="Open Quality Control (QC) & Inspection"
               className="h-7 px-2.5 text-[11px] font-bold border-emerald-500/40 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10"
@@ -763,14 +763,6 @@ export const WorkOrders: React.FC = () => {
 
               {isOpen && (
                 <div className="absolute right-0 mt-1 w-52 bg-surface border border-theme-subtle shadow-xl z-50 py-1 text-left">
-                  <button
-                    type="button"
-                    onClick={() => { setOpenActionWoId(null); navigate(`/production/work-orders/${row.id}`) }}
-                    className="w-full px-3 py-1.5 text-xs flex items-center gap-2 hover:bg-surface2 text-rex-600 dark:text-rex-400 font-semibold"
-                  >
-                    <Eye size={12} /> Open Studio
-                  </button>
-
                   <button
                     type="button"
                     onClick={() => { setOpenActionWoId(null); navigate(`/production/work-orders/${row.id}/adjust`) }}
@@ -1023,7 +1015,7 @@ export const WorkOrders: React.FC = () => {
               columns={columns}
               keyExtractor={(row: any) => row.id}
               emptyMessage="No work orders matching your filters. Click '+ Create Work Order' to begin a new job."
-              onRowClick={(row: any) => navigate(`/production/work-orders/${row.id}`)}
+              onRowClick={(row: any) => navigate(`/production/work-orders/${row.id}/adjust`)}
               pagination
               itemsPerPage={25}
               itemLabel="work orders"
@@ -1059,7 +1051,7 @@ export const WorkOrders: React.FC = () => {
                       return (
                         <GlassCard
                           key={wo.id}
-                          onClick={() => navigate(`/production/work-orders/${wo.id}`)}
+                          onClick={() => navigate(`/production/work-orders/${wo.id}/adjust`)}
                           className="p-4 border-theme-subtle hover:border-theme hover:shadow-md transition-all cursor-pointer space-y-3 rounded-none"
                         >
                           <div className="flex items-start justify-between gap-2">

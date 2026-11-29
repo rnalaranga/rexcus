@@ -762,10 +762,10 @@ export const WorkshopPlanning: React.FC = () => {
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={() => navigate(`/production/work-orders/${op.woId}`)}
+                                    onClick={() => navigate(`/production/work-orders/${op.woId}/adjust`)}
                                     className="text-[10.5px] font-semibold text-muted hover:text-primary flex items-center gap-0.5"
                                   >
-                                    <ExternalLink size={10} /> WO
+                                    <ExternalLink size={10} /> BOM
                                   </button>
                                 </div>
                                 <button

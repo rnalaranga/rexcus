@@ -1975,19 +1975,6 @@ export const DesignerDashboard: React.FC = () => {
                                         </Button>
 
                                         <Button
-                                          variant="ghost"
-                                          size="sm"
-                                          icon={Eye}
-                                          onClick={() =>
-                                            navigate(`/production/work-orders/${wo.id}`)
-                                          }
-                                          className="h-7 px-2 text-xs border border-theme-subtle rounded-none hover:bg-surface2 text-secondary"
-                                          title="Open Work Order Detail Studio"
-                                        >
-                                          WO Studio
-                                        </Button>
-
-                                        <Button
                                           variant="primary"
                                           size="sm"
                                           icon={Wrench}

@@ -607,14 +607,6 @@ export const ProductionQCHub: React.FC = () => {
                   >
                     {wo.isReady ? 'Review QC & Flow' : 'Add QC Points'}
                   </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    icon={ExternalLink}
-                    onClick={() => navigate(`/production/work-orders/${wo.id}?tab=qc_rework`)}
-                    className="text-xs"
-                    title="Open Work Order Detail"
-                  />
                 </div>
               </div>
             </GlassCard>

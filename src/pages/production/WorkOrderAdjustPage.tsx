@@ -1448,7 +1448,7 @@ export const WorkOrderAdjustPage: React.FC = () => {
             <ChevronRight size={12} />
             <button
               type="button"
-              onClick={() => navigate(`/production/work-orders/${workOrder.id}`)}
+              onClick={() => navigate('/production/designer')}
               className="hover:text-primary font-mono font-bold text-secondary cursor-pointer"
             >
               {workOrder.orderNo || workOrder.id}
@@ -1485,7 +1485,7 @@ export const WorkOrderAdjustPage: React.FC = () => {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => navigate(`/production/work-orders/${workOrder.id}`)}
+            onClick={() => navigate('/production/designer')}
             className="text-xs font-semibold"
           >
             Cancel
@@ -1498,7 +1498,7 @@ export const WorkOrderAdjustPage: React.FC = () => {
             disabled={saving}
             className="bg-rex-600 hover:bg-rex-700 text-white font-bold text-xs px-4 shadow-sm"
           >
-            {saving ? 'Saving & Syncing...' : 'Save Work Order BOM & Routes'}
+            {saving ? 'Submitting...' : 'Submit BOM & Workflow'}
           </Button>
         </div>
       </div>

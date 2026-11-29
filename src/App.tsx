@@ -66,7 +66,6 @@ const DesignerDashboard = lazy(() => import('@/pages/production/DesignerDashboar
 const Machinery = lazy(() => import('@/pages/production/Machinery').then(m => ({ default: m.Machinery })))
 const WorkshopPlanning = lazy(() => import('@/pages/production/WorkshopPlanning').then(m => ({ default: m.WorkshopPlanning })))
 const WorkOrders = lazy(() => import('@/pages/production/WorkOrders').then(m => ({ default: m.WorkOrders })))
-const WorkOrderDetail = lazy(() => import('@/pages/production/WorkOrderDetail').then(m => ({ default: m.WorkOrderDetail })))
 const WorkOrderAdjustPage = lazy(() => import('@/pages/production/WorkOrderAdjustPage').then(m => ({ default: m.WorkOrderAdjustPage })))
 const ProductionQCHub = lazy(() => import('@/pages/production/ProductionQCHub').then(m => ({ default: m.ProductionQCHub })))
 const ServiceInspectionHub = lazy(() => import('@/pages/production/ServiceInspectionHub').then(m => ({ default: m.ServiceInspectionHub })))
@@ -230,9 +229,9 @@ function AppRoutes() {
             <Route path="/designer" element={<Navigate to="/production/designer" replace />} />
             <Route path="/production/work-orders" element={<WorkOrders />} />
             <Route path="/production/work-orders/:id/adjust" element={<WorkOrderAdjustPage />} />
-            <Route path="/production/work-orders/:id" element={<WorkOrderDetail />} />
+            <Route path="/production/work-orders/:id" element={<WorkOrderAdjustPage />} />
             <Route path="/production/:id/adjust" element={<WorkOrderAdjustPage />} />
-            <Route path="/production/:id" element={<WorkOrderDetail />} />
+            <Route path="/production/:id" element={<WorkOrderAdjustPage />} />
             <Route path="/production/service-jobs" element={<ServiceInspectionHub />} />
             <Route path="/production/service-inspection" element={<ServiceInspectionHub />} />
             <Route path="/production/qc" element={<ProductionQCHub />} />
