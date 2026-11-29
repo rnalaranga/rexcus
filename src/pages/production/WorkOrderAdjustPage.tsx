@@ -545,7 +545,7 @@ export const WorkOrderAdjustPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [activeStepTab, setActiveStepTab] = useState<'bom' | 'routes'>('bom');
-  const [flowViewMode, setFlowViewMode] = useState<'3d' | '2d'>('3d');
+  const [flowViewMode, setFlowViewMode] = useState<'3d' | '2d'>('2d');
   const [selectedFlowStepId, setSelectedFlowStepId] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
