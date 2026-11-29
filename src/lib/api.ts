@@ -1730,7 +1730,11 @@ export const adjustWorkOrderFullBom = async (
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
   });
-  return res.json();
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Failed to save BOM (${res.status})`);
+  }
+  return data;
 };
 
 // ==========================================
