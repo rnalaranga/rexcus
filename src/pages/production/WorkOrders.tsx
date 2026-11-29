@@ -15,7 +15,6 @@ import { Modal } from '@/components/ui/Modal'
 import { formatCurrency } from '@/lib/utils'
 import { fetchWorkOrders, deleteWorkOrder, updateWorkOrder, fetchFinishedGoodsOrders, fetchInvoices, fetchMRs, fetchAllCustomerGRNs, fetchPOs, fetchGRNs } from '@/lib/api'
 import { TraceabilityDropdown, TraceNode } from '@/components/TraceabilityDropdown'
-import { WorkOrderStudioModal } from '@/components/production/WorkOrderStudioModal'
 import { WorkOrderManualBomEditorModal } from '@/components/production/WorkOrderManualBomEditorModal'
 import { WorkOrderCreateModal } from '@/components/production/WorkOrderCreateModal'
 import { WorkOrderPrintModal } from '@/components/production/WorkOrderPrintModal'
@@ -1167,36 +1166,6 @@ export const WorkOrders: React.FC = () => {
           })}
         </div>
       )}
-
-      {/* ── EXECUTION STUDIO MODAL ───────────────────────────────────────────────── */}
-      <WorkOrderStudioModal
-        isOpen={!!activeStudioWO}
-        onClose={() => setActiveStudioWO(null)}
-        workOrder={activeStudioWO}
-        employees={employees}
-        machineries={machineries}
-        inventory={inventory}
-        quotations={quotations}
-        onRefresh={loadAllData}
-        onNavigateToCutStudio={(target: any) => {
-          const ref = typeof target === 'object' ? (target.jobRef || target.orderNo || target.id) : target
-          const material = typeof target === 'object' ? target.materialName : null
-          const length = typeof target === 'object' ? target.requiredLength : null
-          const qty = typeof target === 'object' ? target.requiredQty : null
-          navigate('/inventory', { 
-            state: { 
-              openCutStudioWithJobRef: ref,
-              cutMaterial: material,
-              cutLength: length,
-              cutQty: qty,
-              tab: 'linear_remnants' 
-            } 
-          })
-        }}
-        onNavigateToMR={(mrId) => {
-          navigate(`/purchasing/mr-builder/${mrId}`)
-        }}
-      />
 
       {/* ── ADJUST WORK ORDER BOM & ROUTES STUDIO MODAL ─────────────────────────── */}
       {adjustBomWo && (() => {
