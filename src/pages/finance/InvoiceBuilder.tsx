@@ -1641,18 +1641,18 @@ export const InvoiceBuilder: React.FC = () => {
                 </div>
                 <div>
                   <div className="text-sm font-black text-emerald-800 dark:text-emerald-300 flex items-center gap-2">
-                    Advance Payment Credited: {formatCurrency(advanceDeducted)}
+                    Advance Payment Credited: {formatCurrency(advanceDeducted, false, currency)}
                     <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/30">
                       {receiptNos}
                     </span>
                   </div>
                   <div className="text-[11px] text-muted mt-0.5">
-                    Found {advanceReceipts.length > 0 ? `${advanceReceipts.length} advance payment receipt(s)` : (linkedProformaInvoice ? `Advance Proforma #${linkedProformaInvoice.invoiceNo || linkedProformaInvoice.id}` : 'advance settlement')}. This advance will be credited against the total consideration on the official final tax invoice. Net balance due: <strong className="text-primary">{formatCurrency(Math.max(0, total - advanceDeducted))}</strong>.
+                    Found {advanceReceipts.length > 0 ? `${advanceReceipts.length} advance payment receipt(s)` : (linkedProformaInvoice ? `Advance Proforma #${linkedProformaInvoice.invoiceNo || linkedProformaInvoice.id}` : 'advance settlement')}. This advance will be credited against the total consideration on the official final invoice. Net balance due: <strong className="text-primary">{formatCurrency(Math.max(0, total - advanceDeducted), false, currency)}</strong>.
                   </div>
                 </div>
               </div>
               <span className="text-xs font-mono font-bold px-3 py-1 rounded-lg bg-emerald-600 text-white shadow-sm shrink-0">
-                -{formatCurrency(advanceDeducted)}
+                -{formatCurrency(advanceDeducted, false, currency)}
               </span>
             </div>
           ) : (orderNo || quotationNo) ? (
