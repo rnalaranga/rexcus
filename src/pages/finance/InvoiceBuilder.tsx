@@ -1206,7 +1206,7 @@ export const InvoiceBuilder: React.FC = () => {
     }
   }, [selectedCustomer?.id, date]);
 
-  const handleAddItem = () => setItems([...items, { id: crypto.randomUUID(), inventoryId: '', description: '', qty: 1, unitPrice: 0, taxRateId: '' }]);
+  const handleAddItem = () => setItems([...items, { id: crypto.randomUUID(), inventoryId: '', description: '', hsCode: '8473-30-90', countryOfOrigin: 'Sri Lanka', qty: 1, unitPrice: 0, taxRateId: '' }]);
   const handleRemoveItem = (id: string) => { if (items.length > 1) setItems(items.filter(i => i.id !== id)); };
   const handleChangeItem = (id: string, field: string, value: any) => {
     setItems(items.map(i => {
@@ -2129,10 +2129,16 @@ export const InvoiceBuilder: React.FC = () => {
                     <th className="px-5 py-3 text-[9px] font-bold text-muted uppercase tracking-wider w-8">#</th>
                     <th className="px-2 py-3 text-[9px] font-bold text-muted uppercase tracking-wider w-52">Product / Service</th>
                     <th className="px-2 py-3 text-[9px] font-bold text-muted uppercase tracking-wider">Description</th>
+                    {(currency === 'USD' || selectedCustomer?.isForeign || selectedCustomer?.currency === 'USD') && (
+                      <>
+                        <th className="px-2 py-3 text-[9px] font-bold text-muted uppercase tracking-wider w-28">HS Code</th>
+                        <th className="px-2 py-3 text-[9px] font-bold text-muted uppercase tracking-wider w-28">Country of Origin</th>
+                      </>
+                    )}
                     <th className="px-2 py-3 text-[9px] font-bold text-muted uppercase tracking-wider w-20 text-center">Qty</th>
-                    <th className="px-2 py-3 text-[9px] font-bold text-muted uppercase tracking-wider w-32">Unit Price (Rs)</th>
+                    <th className="px-2 py-3 text-[9px] font-bold text-muted uppercase tracking-wider w-32">Unit Price ({currency})</th>
                     <th className="px-2 py-3 text-[9px] font-bold text-muted uppercase tracking-wider w-32">Tax</th>
-                    <th className="px-2 py-3 text-[9px] font-bold text-muted uppercase tracking-wider text-right w-32">Amount</th>
+                    <th className="px-2 py-3 text-[9px] font-bold text-muted uppercase tracking-wider text-right w-32">Amount ({currency})</th>
                     <th className="w-10" />
                   </tr>
                 </thead>
@@ -2140,6 +2146,7 @@ export const InvoiceBuilder: React.FC = () => {
                   {items.map((item, idx) => {
                     const lineAmt = item.qty * item.unitPrice;
                     const lineTax = lineAmt * (getTaxRate(item.taxRateId) / 100);
+                    const isUsdLine = Boolean(currency === 'USD' || selectedCustomer?.isForeign || selectedCustomer?.currency === 'USD');
                     return (
                       <tr key={item.id} className={`border-b border-theme-subtle last:border-0 group hover:bg-surface2/20 transition-colors ${idx % 2 === 0 ? '' : 'bg-surface2/10'}`}>
                         <td className="px-5 py-2 text-[10px] text-muted font-mono">{idx + 1}</td>
@@ -2164,6 +2171,28 @@ export const InvoiceBuilder: React.FC = () => {
                         <td className="px-2 py-2">
                           <textarea value={item.description} onChange={e => handleChangeItem(item.id, 'description', e.target.value)} onInput={(e: any) => { e.target.style.height = 'auto'; e.target.style.height = e.target.scrollHeight + 'px'; }} placeholder="Description…\n(Multiple lines allowed)" className={`${tableInputClass} resize-none overflow-hidden min-h-[40px] leading-relaxed`} rows={2} />
                         </td>
+                        {isUsdLine && (
+                          <>
+                            <td className="px-2 py-2">
+                              <input
+                                type="text"
+                                value={item.hsCode ?? '8473-30-90'}
+                                onChange={e => handleChangeItem(item.id, 'hsCode', e.target.value)}
+                                placeholder="8473-30-90"
+                                className={`${tableInputClass} font-mono text-xs`}
+                              />
+                            </td>
+                            <td className="px-2 py-2">
+                              <input
+                                type="text"
+                                value={item.countryOfOrigin ?? 'Sri Lanka'}
+                                onChange={e => handleChangeItem(item.id, 'countryOfOrigin', e.target.value)}
+                                placeholder="Sri Lanka"
+                                className={`${tableInputClass} text-xs`}
+                              />
+                            </td>
+                          </>
+                        )}
                         <td className="px-2 py-2">
                           <input type="number" min="1" value={item.qty} onChange={e => handleChangeItem(item.id, 'qty', Number(e.target.value))} className={`${tableInputClass} text-center`} />
                         </td>
@@ -2176,7 +2205,7 @@ export const InvoiceBuilder: React.FC = () => {
                             {taxRates.map((t: any) => <option key={t.id} value={t.id}>{t.name} ({t.rate}%)</option>)}
                           </select>
                         </td>
-                        <td className="px-2 py-2 text-right text-xs font-mono font-semibold text-primary">{formatCurrency(lineAmt + lineTax)}</td>
+                        <td className="px-2 py-2 text-right text-xs font-mono font-semibold text-primary">{formatCurrency(lineAmt + lineTax, false, currency)}</td>
                         <td className="px-3 py-2 text-right">
                           <button onClick={() => handleRemoveItem(item.id)} disabled={items.length === 1} className="p-1.5 text-muted hover:text-red-500 hover:bg-red-500/10 rounded-lg disabled:opacity-20 transition-colors opacity-0 group-hover:opacity-100">
                             <Trash2 size={13} />
@@ -2208,7 +2237,7 @@ export const InvoiceBuilder: React.FC = () => {
               <div className="space-y-3">
                 <div className="flex justify-between items-center">
                   <span className="text-sm text-muted">{isTaxInclusive ? 'Gross Item Total' : 'Gross Subtotal'}</span>
-                  <span className="font-mono text-sm font-semibold">{formatCurrency(grossAmount)}</span>
+                  <span className="font-mono text-sm font-semibold">{formatCurrency(grossAmount, false, currency)}</span>
                 </div>
 
                 {/* Discount Control Block */}
@@ -2229,12 +2258,12 @@ export const InvoiceBuilder: React.FC = () => {
                           onClick={() => handleDiscountTypeToggle('amount')}
                           className={`px-1.5 py-0.5 rounded font-bold transition-all ${discountType === 'amount' ? 'bg-blue-600 text-white shadow-xs' : 'text-muted hover:text-primary'}`}
                         >
-                          LKR
+                          {currency}
                         </button>
                       </div>
                     </div>
                     <span className="text-xs font-mono font-semibold text-rose-500">
-                      {discountAmt > 0 ? `-${formatCurrency(discountAmt)}` : '0.00'}
+                      {discountAmt > 0 ? `-${formatCurrency(discountAmt, false, currency)}` : '0.00'}
                     </span>
                   </div>
 
@@ -2254,7 +2283,7 @@ export const InvoiceBuilder: React.FC = () => {
                       <span className="text-[11px] text-muted ml-1 font-bold">%</span>
                     </div>
                     <div className={`flex items-center bg-surface border rounded-lg px-2.5 py-1.5 transition-all ${discountType === 'amount' ? 'border-blue-500/60 ring-1 ring-blue-500/20 bg-blue-500/5' : 'border-theme-subtle'}`}>
-                      <span className="text-[10px] text-muted mr-1 font-semibold">LKR</span>
+                      <span className="text-[10px] text-muted mr-1 font-semibold">{currency}</span>
                       <input
                         type="number"
                         min="0"
@@ -2271,7 +2300,7 @@ export const InvoiceBuilder: React.FC = () => {
                   {discountAmt > 0 && (
                     <div className="flex justify-between items-center text-xs text-muted pt-1">
                       <span>{isTaxInclusive ? 'Base Supply Value (Excl. VAT)' : 'Net Supply Value'}</span>
-                      <span className="font-mono font-semibold text-primary">{formatCurrency(subtotal)}</span>
+                      <span className="font-mono font-semibold text-primary">{formatCurrency(subtotal, false, currency)}</span>
                     </div>
                   )}
                 </div>
@@ -2403,26 +2432,26 @@ export const InvoiceBuilder: React.FC = () => {
                     {isVatHidden ? (
                       <div className="flex justify-between items-center text-muted">
                         <span>VAT ({selectedTaxProfile.tax2_rate}% Absorbed - Not shown separately)</span>
-                        <span className="font-mono text-emerald-500 font-semibold">{formatCurrency(taxBreakdown.tax2Amount || taxAmount)} (Included in Total)</span>
+                        <span className="font-mono text-emerald-500 font-semibold">{formatCurrency(taxBreakdown.tax2Amount || taxAmount, false, currency)} (Included in Total)</span>
                       </div>
                     ) : (
                       <>
                         {selectedTaxProfile.tax1_show_separately === 1 && (
                           <div className="flex justify-between items-center text-muted">
                             <span>{selectedTaxProfile.tax1_name} ({selectedTaxProfile.tax1_rate}%)</span>
-                            <span className="font-mono text-amber-500">{isTaxInclusive ? '' : '+'}{formatCurrency(taxBreakdown.tax1Amount)}</span>
+                            <span className="font-mono text-amber-500">{isTaxInclusive ? '' : '+'}{formatCurrency(taxBreakdown.tax1Amount, false, currency)}</span>
                           </div>
                         )}
                         {selectedTaxProfile.tax1_show_separately === 0 && Number(selectedTaxProfile.tax1_rate) > 0 && (
                           <div className="flex justify-between items-center text-muted">
                             <span>{selectedTaxProfile.tax1_name} ({selectedTaxProfile.tax1_rate}%)</span>
-                            <span className="font-mono text-emerald-500">{formatCurrency(taxBreakdown.tax1Amount)} (Absorbed)</span>
+                            <span className="font-mono text-emerald-500">{formatCurrency(taxBreakdown.tax1Amount, false, currency)} (Absorbed)</span>
                           </div>
                         )}
                         {selectedTaxProfile.tax2_show_separately === 1 && !hideVatSeparately && (
                           <div className="flex justify-between items-center text-muted">
                             <span>{selectedTaxProfile.tax2_name} ({selectedTaxProfile.tax2_rate}%{isTaxInclusive ? ' Extracted' : ''})</span>
-                            <span className="font-mono text-blue-500 font-semibold">{isTaxInclusive ? '' : '+'}{formatCurrency(taxBreakdown.tax2Amount)}</span>
+                            <span className="font-mono text-blue-500 font-semibold">{isTaxInclusive ? '' : '+'}{formatCurrency(taxBreakdown.tax2Amount, false, currency)}</span>
                           </div>
                         )}
                       </>
