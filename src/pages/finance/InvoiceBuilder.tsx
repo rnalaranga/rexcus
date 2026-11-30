@@ -98,7 +98,7 @@ export const InvoiceBuilder: React.FC = () => {
   const [bankDetailId, setBankDetailId] = useState<string>('');
   const [termsPresets, setTermsPresets] = useState<QuotationTermsPreset[]>(DEFAULT_TERMS_PRESETS);
   const [selectedTermsPresetId, setSelectedTermsPresetId] = useState<string>('');
-  const [items, setItems] = useState([{ id: crypto.randomUUID(), inventoryId: '', description: '', qty: 1, unitPrice: 0, taxRateId: '' }]);
+  const [items, setItems] = useState<any[]>([{ id: crypto.randomUUID(), inventoryId: '', description: '', hsCode: '8473-30-90', countryOfOrigin: 'Sri Lanka', qty: 1, unitPrice: 0, taxRateId: '' }]);
   const [advanceReceipts, setAdvanceReceipts] = useState<any[]>([]);
   const [linkedProformaInvoice, setLinkedProformaInvoice] = useState<any | null>(null);
   const [loadedOrderPaidAmount, setLoadedOrderPaidAmount] = useState<number>(0);
