@@ -184,23 +184,23 @@ export const CommercialInvoicePrintView: React.FC<CommercialInvoicePrintViewProp
         </div>
 
         {/* 2. TOP SECTION GRID: Ship To on Left + Date / No / PO / Sales Order No on Right */}
-        <div style={{ border: tableBorder, borderBottom: 'none' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1.15fr 0.85fr', borderBottom: tableBorder }}>
+        <div style={{ border: tableBorder, marginBottom: '14px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1.15fr 0.85fr' }}>
             {/* Left: Ship To */}
-            <div style={{ padding: '8px 10px', borderRight: tableBorder }}>
-              <div style={{ fontWeight: 800, fontSize: '10px', textTransform: 'uppercase', marginBottom: '3px' }}>
+            <div style={{ padding: '10px 12px', borderRight: tableBorder }}>
+              <div style={{ fontWeight: 800, fontSize: '10px', textTransform: 'uppercase', marginBottom: '4px' }}>
                 Ship To:
               </div>
               <div style={{ fontWeight: 800, fontSize: '12px', color: '#000000' }}>
                 {consigneeName}
               </div>
               {consigneeAddr && (
-                <div style={{ fontSize: '10.5px', whiteSpace: 'pre-line', marginTop: '2px' }}>
+                <div style={{ fontSize: '10.5px', whiteSpace: 'pre-line', marginTop: '3px', lineHeight: 1.4 }}>
                   {consigneeAddr}
                 </div>
               )}
               {shipToDest && (
-                <div style={{ fontSize: '10.5px', fontWeight: 700, marginTop: '2px' }}>
+                <div style={{ fontSize: '10.5px', fontWeight: 700, marginTop: '3px' }}>
                   {shipToDest}
                 </div>
               )}
@@ -208,51 +208,53 @@ export const CommercialInvoicePrintView: React.FC<CommercialInvoicePrintViewProp
 
             {/* Right: Document Meta */}
             <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '110px 1fr', borderBottom: '1px solid #cbd5e1', padding: '5px 10px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '115px 1fr', borderBottom: '1px solid #cbd5e1', padding: '6px 10px' }}>
                 <span style={{ fontWeight: 700 }}>Date :</span>
                 <span style={{ fontWeight: 700, textAlign: 'right', fontFamily: 'monospace' }}>{fmtDate(date)}</span>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '110px 1fr', borderBottom: '1px solid #cbd5e1', padding: '5px 10px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '115px 1fr', borderBottom: '1px solid #cbd5e1', padding: '6px 10px' }}>
                 <span style={{ fontWeight: 700 }}>No :</span>
                 <span style={{ fontWeight: 800, textAlign: 'right', fontFamily: 'monospace' }}>{docNo || '-'}</span>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '110px 1fr', borderBottom: '1px solid #cbd5e1', padding: '5px 10px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '115px 1fr', borderBottom: '1px solid #cbd5e1', padding: '6px 10px' }}>
                 <span style={{ fontWeight: 700 }}>PO Number :</span>
                 <span style={{ fontWeight: 700, textAlign: 'right', fontFamily: 'monospace' }}>{poNo || '-'}</span>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '110px 1fr', padding: '5px 10px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '115px 1fr', padding: '6px 10px' }}>
                 <span style={{ fontWeight: 700 }}>Sales Order No :</span>
                 <span style={{ fontWeight: 700, textAlign: 'right', fontFamily: 'monospace' }}>{orderNo || '-'}</span>
               </div>
             </div>
           </div>
+        </div>
 
-          {/* 3. 4-Column Shipping Strip */}
+        {/* 3. 4-Column Shipping Strip (with clear spacing above & below) */}
+        <div style={{ border: tableBorder, marginBottom: '14px' }}>
           <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr 0.8fr 1fr', borderBottom: tableBorder, background: '#f8fafc' }}>
-            <div style={{ padding: '5px 8px', borderRight: tableBorder, fontWeight: 800, fontSize: '9.5px', textTransform: 'uppercase' }}>
+            <div style={{ padding: '6px 8px', borderRight: tableBorder, fontWeight: 800, fontSize: '9.5px', textTransform: 'uppercase' }}>
               REQUISITIONER
             </div>
-            <div style={{ padding: '5px 8px', borderRight: tableBorder, fontWeight: 800, fontSize: '9.5px', textTransform: 'uppercase' }}>
+            <div style={{ padding: '6px 8px', borderRight: tableBorder, fontWeight: 800, fontSize: '9.5px', textTransform: 'uppercase' }}>
               SHIP TO
             </div>
-            <div style={{ padding: '5px 8px', borderRight: tableBorder, fontWeight: 800, fontSize: '9.5px', textTransform: 'uppercase' }}>
+            <div style={{ padding: '6px 8px', borderRight: tableBorder, fontWeight: 800, fontSize: '9.5px', textTransform: 'uppercase' }}>
               F.O.B / C.I.F
             </div>
-            <div style={{ padding: '5px 8px', fontWeight: 800, fontSize: '9.5px', textTransform: 'uppercase' }}>
+            <div style={{ padding: '6px 8px', fontWeight: 800, fontSize: '9.5px', textTransform: 'uppercase' }}>
               SHIPPING TERMS
             </div>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr 0.8fr 1fr', borderBottom: tableBorder }}>
-            <div style={{ padding: '6px 8px', borderRight: tableBorder, fontWeight: 600 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr 0.8fr 1fr' }}>
+            <div style={{ padding: '7px 8px', borderRight: tableBorder, fontWeight: 600 }}>
               {consigneeName}
             </div>
-            <div style={{ padding: '6px 8px', borderRight: tableBorder, fontWeight: 600 }}>
+            <div style={{ padding: '7px 8px', borderRight: tableBorder, fontWeight: 600 }}>
               {shipToDest || consigneeAddr || '-'}
             </div>
-            <div style={{ padding: '6px 8px', borderRight: tableBorder, fontWeight: 700 }}>
+            <div style={{ padding: '7px 8px', borderRight: tableBorder, fontWeight: 700 }}>
               {priceBasis || 'FOB'}
             </div>
-            <div style={{ padding: '6px 8px', fontWeight: 600 }}>
+            <div style={{ padding: '7px 8px', fontWeight: 600 }}>
               {modeOfPayment || 'TT in Advance'}
             </div>
           </div>
@@ -367,11 +369,11 @@ export const CommercialInvoicePrintView: React.FC<CommercialInvoicePrintViewProp
         <div
           className="print-no-break"
           style={{
-            marginTop: '10px',
-            padding: '8px 10px',
+            marginTop: '14px',
+            padding: '10px 12px',
             border: tableBorder,
             fontSize: '10px',
-            lineHeight: 1.5,
+            lineHeight: 1.55,
           }}
         >
           <div><strong>Beneficiary Name</strong> - Rex Industries (Pvt) Ltd</div>
@@ -384,18 +386,18 @@ export const CommercialInvoicePrintView: React.FC<CommercialInvoicePrintViewProp
         </div>
 
         {/* 6. Signature + Footer */}
-        <div className="print-no-break" style={{ marginTop: '24px' }}>
+        <div className="print-no-break" style={{ marginTop: '52px' }}>
           <div
             style={{
               display: 'flex',
               justifyContent: 'flex-end',
               alignItems: 'flex-end',
               gap: '36px',
-              marginBottom: '14px',
+              marginBottom: '18px',
             }}
           >
-            <div style={{ textAlign: 'center', minWidth: '180px' }}>
-              <div style={{ borderTop: '1px solid #000000', paddingTop: '4px', fontWeight: 700, fontSize: '10px' }}>
+            <div style={{ textAlign: 'center', minWidth: '190px' }}>
+              <div style={{ borderTop: '1px solid #000000', paddingTop: '5px', fontWeight: 700, fontSize: '10px' }}>
                 Authorised Signature
               </div>
             </div>
