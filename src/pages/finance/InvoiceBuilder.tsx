@@ -307,9 +307,18 @@ export const InvoiceBuilder: React.FC = () => {
               setTaxProfileId('none');
             }
 
-            if (ord.currency) {
+            const isOrderUsd = Boolean(
+              ord.currency === 'USD' ||
+              ord.isForeign ||
+              ord.taxProfileId === 'tp_export_zero_rated' ||
+              matchedCust?.isForeign ||
+              matchedCust?.currency === 'USD'
+            );
+            if (isOrderUsd) {
+              setCurrency('USD');
+              setTaxProfileId('tp_export_zero_rated');
+            } else if (ord.currency) {
               setCurrency(ord.currency);
-              if (ord.currency === 'USD') setTaxProfileId('tp_export_zero_rated');
             }
             if (ord.exchangeRate) setExchangeRate(Number(ord.exchangeRate) || 1);
 
@@ -1185,6 +1194,10 @@ export const InvoiceBuilder: React.FC = () => {
       setDueDate(new Date(new Date(date).getTime() + days * 86400000).toISOString().split('T')[0]);
       const resolvedCustVat = selectedCustomer.vat || selectedCustomer.vatNumber || selectedCustomer.taxNumber || '';
       if (resolvedCustVat) setCustomerVat(resolvedCustVat);
+      if (!isEditing && (selectedCustomer.isForeign || selectedCustomer.currency === 'USD')) {
+        setCurrency('USD');
+        setTaxProfileId('tp_export_zero_rated');
+      }
 
       // Auto-select Mode of Payment based on Customer Registration
       if (selectedCustomer.defaultPaymentMode) {
@@ -1790,7 +1803,7 @@ export const InvoiceBuilder: React.FC = () => {
                   {creditWarning && (
                     <div className="flex items-start gap-2 p-2 bg-red-500/10 border border-red-500/20 rounded-lg text-red-500 text-xs">
                       <AlertCircle size={12} className="shrink-0 mt-0.5" />
-                      <span>⚠ Exceeds credit limit of {formatCurrency(selectedCustomer!.creditLimit)} (Current Debt: {formatCurrency(customerOutstanding)} + New: {formatCurrency(total)}).</span>
+                      <span>⚠ Exceeds credit limit of {formatCurrency(selectedCustomer!.creditLimit, false, currency)} (Current Debt: {formatCurrency(customerOutstanding, false, currency)} + New: {formatCurrency(total, false, currency)}).</span>
                     </div>
                   )}
                 </div>
