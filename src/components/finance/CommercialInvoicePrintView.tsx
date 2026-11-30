@@ -303,7 +303,7 @@ export const CommercialInvoicePrintView: React.FC<CommercialInvoicePrintViewProp
                     {idx + 1}
                   </td>
                   <td style={{ padding: '6px 8px', borderRight: tableBorder, verticalAlign: 'top' }}>
-                    <div style={{ fontWeight: 700, color: '#000000' }}>{it.description}</div>
+                    <div style={{ fontWeight: 700, color: '#000000', whiteSpace: 'pre-wrap', lineHeight: 1.4 }}>{it.description}</div>
                     {(it.details || it.specifications) && (
                       <div style={{ fontSize: '9.5px', color: '#374151', marginTop: '2px', whiteSpace: 'pre-line' }}>
                         {it.details || it.specifications}

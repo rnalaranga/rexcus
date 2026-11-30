@@ -2182,7 +2182,44 @@ export const InvoiceBuilder: React.FC = () => {
                           />
                         </td>
                         <td className="px-2 py-2">
-                          <textarea value={item.description} onChange={e => handleChangeItem(item.id, 'description', e.target.value)} onInput={(e: any) => { e.target.style.height = 'auto'; e.target.style.height = e.target.scrollHeight + 'px'; }} placeholder="Description…\n(Multiple lines allowed)" className={`${tableInputClass} resize-none overflow-hidden min-h-[40px] leading-relaxed`} rows={2} />
+                          <div className="space-y-1">
+                            <textarea
+                              value={item.description}
+                              onChange={e => handleChangeItem(item.id, 'description', e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  const el = e.currentTarget;
+                                  const pos = el.selectionStart || 0;
+                                  const before = el.value.slice(0, pos);
+                                  const currentLine = before.split('\n').pop() || '';
+                                  if (/^\s*[•\-]\s+/.test(currentLine)) {
+                                    e.preventDefault();
+                                    const nextVal = el.value.slice(0, pos) + '\n• ' + el.value.slice(el.selectionEnd || pos);
+                                    handleChangeItem(item.id, 'description', nextVal);
+                                    setTimeout(() => {
+                                      el.selectionStart = el.selectionEnd = pos + 3;
+                                    }, 0);
+                                  }
+                                }
+                              }}
+                              onInput={(e: any) => { e.target.style.height = 'auto'; e.target.style.height = e.target.scrollHeight + 'px'; }}
+                              placeholder="Description…&#10;• Bullet point 1"
+                              className={`${tableInputClass} resize-none overflow-hidden min-h-[40px] leading-relaxed`}
+                              rows={2}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const cur = String(item.description || '');
+                                const next = cur.trim() ? `${cur.replace(/\s+$/, '')}\n• ` : '• ';
+                                handleChangeItem(item.id, 'description', next);
+                              }}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-bold text-blue-600 dark:text-blue-400 bg-blue-500/10 hover:bg-blue-500/20 rounded border border-blue-500/20 transition-colors"
+                              title="Add bullet point"
+                            >
+                              • + Bullet
+                            </button>
+                          </div>
                         </td>
                         {isUsdLine && (
                           <>
