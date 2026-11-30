@@ -574,6 +574,7 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
   const initialForm = {
     orderNo: '',
     orderSource: 'from_quote' as 'from_quote' | 'ready_made' | 'custom_job',
+    jobCategory: 'standard' as 'standard' | 'foc' | 'sundry' | 'mm_job',
     quoteId: '',
     quotationNo: '',
     productId: '',
@@ -1776,6 +1777,7 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
       productName: resolvedProductName,
       orderNo: cleanOrderNo || formData.orderNo,
       orderSource: formData.orderSource,
+      jobCategory: formData.jobCategory || 'standard',
       items: itemsList,
       qty: totalQty,
       unitPrice: primaryUnitPrice,
@@ -4775,6 +4777,47 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
 
             <div className="flex-1 overflow-y-auto custom-scrollbar pr-1 -mr-1">
               <form onSubmit={handleSaveOrder} className="space-y-4">
+              {/* Top Order Type Tab Bar: Standard / FOC / Sundry Jobs / MM Jobs */}
+              <div>
+                <label className="block text-xs font-semibold text-secondary mb-1.5">
+                  Order Type / Job Category
+                </label>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {[
+                    { id: 'standard', label: 'Standard SO', activeCls: 'bg-slate-800 dark:bg-white text-white dark:text-slate-900 border-slate-800 dark:border-white' },
+                    { id: 'foc', label: 'FOC (Free of Charge)', activeCls: 'bg-emerald-600 text-white border-emerald-600' },
+                    { id: 'sundry', label: 'Sundry Jobs', activeCls: 'bg-amber-600 text-white border-amber-600' },
+                    { id: 'mm_job', label: 'MM Jobs', activeCls: 'bg-purple-600 text-white border-purple-600' },
+                  ].map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => {
+                        setFormData((prev) => ({
+                          ...prev,
+                          jobCategory: tab.id as any,
+                          ...(tab.id === 'foc'
+                            ? {
+                                items: (prev.items || []).map((it: any) => ({ ...it, unitPrice: 0 })),
+                                unitPrice: '0',
+                                taxRate: '0',
+                                taxAmount: '0',
+                              }
+                            : {}),
+                        }));
+                      }}
+                      className={`py-2 px-3 rounded-lg border text-xs font-bold transition-all text-center ${
+                        (formData.jobCategory || 'standard') === tab.id
+                          ? `${tab.activeCls} shadow-sm`
+                          : 'bg-surface2/50 text-secondary border-theme-subtle hover:bg-surface2 hover:text-primary'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               {/* Order Source / Category Switcher */}
               <div>
                 <label className="block text-xs font-semibold text-secondary mb-1.5">

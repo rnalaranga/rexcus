@@ -1971,6 +1971,7 @@ async function runDatabaseSync() {
     "ALTER TABLE finished_goods_orders ADD COLUMN isEdited TINYINT(1) DEFAULT 0",
     "ALTER TABLE finished_goods_orders ADD COLUMN lastEditedBy VARCHAR(255) DEFAULT NULL",
     "ALTER TABLE finished_goods_orders ADD COLUMN lastEditedAt DATETIME DEFAULT NULL",
+    "ALTER TABLE finished_goods_orders ADD COLUMN jobCategory VARCHAR(30) DEFAULT 'standard'",
     "ALTER TABLE quotations ADD COLUMN soChangeInfo LONGTEXT DEFAULT NULL",
     "ALTER TABLE quotations ADD COLUMN soChanged TINYINT(1) DEFAULT 0",
     "UPDATE customers SET company = UPPER(TRIM(company)) WHERE company IS NOT NULL AND company != ''",
