@@ -18,6 +18,7 @@ import { useTaxes, useTaxProfiles } from '@/hooks/useFinance';
 import { useAuth } from '@/contexts/AuthContext';
 import { createInvoice, updateInvoice, fetchPaymentReceipts } from '@/lib/api';
 import { formatCurrency } from '@/lib/utils';
+import { CommercialInvoicePrintView } from '@/components/finance/CommercialInvoicePrintView';
 import { useDialog } from '@/components/ui/DialogProvider';
 import { QuotationTermsPreset, DEFAULT_TERMS_PRESETS } from '@/components/TermsConditionsManager';
 import { CreatePaymentReceiptModal } from '@/components/CreatePaymentReceiptModal';
@@ -1421,7 +1422,7 @@ export const InvoiceBuilder: React.FC = () => {
         taxType, 
         taxProfileId, 
         isProforma: isProforma ? 1 : 0,
-        invoiceType: isProforma ? 'proforma' : 'tax_invoice',
+        invoiceType: isProforma ? 'proforma' : (currency === 'USD' || taxProfileId === 'tp_export_zero_rated' || selectedCustomer?.isForeign || selectedCustomer?.currency === 'USD' ? 'commercial_invoice' : 'tax_invoice'),
         currency: (taxProfileId === 'tp_export_zero_rated' || selectedCustomer?.isForeign || selectedCustomer?.currency === 'USD') ? 'USD' : (currency || 'LKR'),
         exchangeRate: Number(exchangeRate) || ((currency === 'USD' || taxProfileId === 'tp_export_zero_rated') ? 310 : 1),
         taxBreakdown: JSON.stringify({ ...taxBreakdown, hideVatSeparately }),
@@ -1509,7 +1510,7 @@ export const InvoiceBuilder: React.FC = () => {
     discountAmount: discountAmt,
     grossAmount,
     isProforma: isProforma,
-    invoiceType: isProforma ? 'proforma' : 'tax_invoice',
+    invoiceType: isProforma ? 'proforma' : (currency === 'USD' || taxProfileId === 'tp_export_zero_rated' || selectedCustomer?.isForeign || selectedCustomer?.currency === 'USD' ? 'commercial_invoice' : 'tax_invoice'),
     docTitle: isProforma ? 'PROFORMA INVOICE' : undefined,
     currency: (taxProfileId === 'tp_export_zero_rated' || selectedCustomer?.isForeign || selectedCustomer?.currency === 'USD') ? 'USD' : (currency || 'LKR'),
     exchangeRate: Number(exchangeRate) || ((currency === 'USD' || taxProfileId === 'tp_export_zero_rated') ? 310 : 1)
@@ -1558,7 +1559,28 @@ export const InvoiceBuilder: React.FC = () => {
       {/* Offscreen preview container so Print / Export PDF work even while in Builder mode */}
       {!showPreview && (
         <div style={{ position: 'fixed', left: '-99999px', top: 0, width: '210mm', opacity: 0, pointerEvents: 'none' }}>
-          <InvoicePreview {...previewProps} />
+          {!isProforma && (previewProps.currency === 'USD' || previewProps.invoiceType === 'commercial_invoice') ? (
+            <CommercialInvoicePrintView
+              docNo={previewProps.docNo}
+              date={previewProps.date}
+              orderNo={previewProps.orderNo}
+              poNo={previewProps.poNo}
+              quotationNo={previewProps.quotationNo}
+              dispatchNo={previewProps.dispatchNo}
+              modeOfPayment={previewProps.modeOfPayment}
+              priceBasis={(previewProps as any).priceBasis || 'FOB'}
+              currency="USD"
+              customer={previewProps.customer}
+              customerAddress={previewProps.customerAddress}
+              customerPhone={previewProps.customerPhone}
+              customerVat={previewProps.customerVat}
+              items={previewProps.items}
+              total={previewProps.total}
+              notes={previewProps.notes}
+            />
+          ) : (
+            <InvoicePreview {...previewProps} />
+          )}
         </div>
       )}
 
@@ -1582,7 +1604,28 @@ export const InvoiceBuilder: React.FC = () => {
             </button>
           </div>
           <div className="bg-white rounded-xl shadow-2xl overflow-hidden max-w-3xl mx-auto text-black">
-            <InvoicePreview {...previewProps} />
+            {!isProforma && (previewProps.currency === 'USD' || previewProps.invoiceType === 'commercial_invoice') ? (
+              <CommercialInvoicePrintView
+                docNo={previewProps.docNo}
+                date={previewProps.date}
+                orderNo={previewProps.orderNo}
+                poNo={previewProps.poNo}
+                quotationNo={previewProps.quotationNo}
+                dispatchNo={previewProps.dispatchNo}
+                modeOfPayment={previewProps.modeOfPayment}
+                priceBasis={(previewProps as any).priceBasis || 'FOB'}
+                currency="USD"
+                customer={previewProps.customer}
+                customerAddress={previewProps.customerAddress}
+                customerPhone={previewProps.customerPhone}
+                customerVat={previewProps.customerVat}
+                items={previewProps.items}
+                total={previewProps.total}
+                notes={previewProps.notes}
+              />
+            ) : (
+              <InvoicePreview {...previewProps} />
+            )}
           </div>
         </div>
       ) : (

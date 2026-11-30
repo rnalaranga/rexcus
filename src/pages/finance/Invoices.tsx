@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/Button'
 import { SearchBar } from '@/components/ui/SearchBar'
 import { Modal } from '@/components/ui/Modal'
 import { InvoicePreview } from "@/pages/finance/InvoiceBuilder";
+import { CommercialInvoicePrintView } from "@/components/finance/CommercialInvoicePrintView";
 import { PaymentReceiptPrintModal } from '@/components/PaymentReceiptPrintModal'
 import { useInvoices, useLeads, useCustomers, useQuotations, useFinishedGoodsOrders, useWorkOrders } from '@/hooks/useData'
 import { TraceabilityDropdown, TraceNode } from '@/components/TraceabilityDropdown'
@@ -1172,6 +1173,70 @@ export const Invoices: React.FC = () => {
             {/* Left side: Invoice Preview */}
             <div className="flex-1 bg-[#525659] p-4 lg:p-8 max-h-[85vh] overflow-y-auto flex justify-center border-r border-theme-subtle">
               <div className="shadow-2xl">
+              {(() => {
+                const isProf = Boolean(viewInvoice.isProforma || viewInvoice.invoiceType === 'proforma' || String(viewInvoice.id || '').startsWith('PI-'));
+                const custInfo = getCustomerInfo(viewInvoice);
+                const linkedOrder = (allOrders || []).find((o: any) =>
+                  (viewInvoice.orderNo && o.orderNo === viewInvoice.orderNo) ||
+                  (viewInvoice.orderId && (String(o.id) === String(viewInvoice.orderId) || String(o.orderNo) === String(viewInvoice.orderId)))
+                );
+                const isCommercial = !isProf && Boolean(
+                  viewInvoice.invoiceType === 'commercial_invoice' ||
+                  viewInvoice.currency === 'USD' ||
+                  linkedOrder?.currency === 'USD' ||
+                  linkedOrder?.isForeign ||
+                  viewInvoice.taxProfileId === 'tp_export_zero_rated' ||
+                  (custInfo as any)?.isForeign ||
+                  (custInfo as any)?.currency === 'USD'
+                );
+                const parsedItems = viewInvoice.items
+                  ? (typeof viewInvoice.items === 'string' ? JSON.parse(viewInvoice.items) : viewInvoice.items).map((i: any) => ({
+                      reference: i.reference || '',
+                      description: i.desc || i.description,
+                      details: i.details,
+                      specifications: i.specifications,
+                      qty: Number(i.qty),
+                      unitPrice: Number(i.price || i.unitPrice),
+                      unit: i.unit || i.uom || 'pcs',
+                      hsCode: i.hsCode || '',
+                      weight: i.weight || '',
+                      noOfPkgs: i.noOfPkgs || '',
+                      typeOfPackaging: i.typeOfPackaging || '',
+                      marksAndNos: i.marksAndNos || '',
+                      countryOfOrigin: i.countryOfOrigin || 'Sri Lanka',
+                      originalAmount: i.originalAmount,
+                      advancePercent: i.advancePercent,
+                    }))
+                  : [];
+                const resolvedPoNo = viewInvoice.poNo || linkedOrder?.customerPoNo || linkedOrder?.poNo || '';
+
+                if (isCommercial) {
+                  return (
+                    <CommercialInvoicePrintView
+                      docNo={viewInvoice.invoiceNo || viewInvoice.id}
+                      date={viewInvoice.date}
+                      orderNo={viewInvoice.orderNo || ''}
+                      poNo={resolvedPoNo}
+                      quotationNo={viewInvoice.quotationNo || viewInvoice.quotationId || ''}
+                      dispatchNo={viewInvoice.dispatchNo || ''}
+                      modeOfPayment={viewInvoice.modeOfPayment || 'T/T'}
+                      priceBasis={viewInvoice.priceBasis || 'FOB'}
+                      currency="USD"
+                      customer={{
+                        ...custInfo,
+                        address: custInfo.address || viewInvoice.customerAddress || viewInvoice.deliveryAddress || '',
+                      }}
+                      customerAddress={custInfo.address || viewInvoice.customerAddress || viewInvoice.deliveryAddress || ''}
+                      customerPhone={custInfo.phone || viewInvoice.customerPhone || ''}
+                      customerVat={viewInvoice.customerVat || custInfo.vat || ''}
+                      items={parsedItems}
+                      total={Number(viewInvoice.total)}
+                      notes={viewInvoice.notes || ''}
+                    />
+                  );
+                }
+
+                return (
               <InvoicePreview 
                 template="government"
                 isProforma={Boolean(viewInvoice.isProforma || viewInvoice.invoiceType === 'proforma' || String(viewInvoice.id || '').startsWith('PI-'))}
@@ -1263,6 +1328,8 @@ export const Invoices: React.FC = () => {
                   };
                 })()}
               />
+                );
+              })()}
               </div>
             </div>
             
