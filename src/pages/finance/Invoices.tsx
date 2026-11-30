@@ -554,6 +554,18 @@ export const Invoices: React.FC = () => {
     ).length;
   }, [invoices]);
 
+  const usdCommercialCount = React.useMemo(() => {
+    if (!Array.isArray(invoices)) return 0;
+    return invoices.filter((inv: any) => {
+      const isPi = Boolean(inv.isProforma || inv.invoiceType === 'proforma' || String(inv.id || inv.invoiceNo || '').startsWith('PI-'));
+      return !isPi && (
+        String(inv.currency || '').toUpperCase() === 'USD' ||
+        inv.invoiceType === 'commercial_invoice' ||
+        inv.taxProfileId === 'tp_export_zero_rated'
+      );
+    }).length;
+  }, [invoices]);
+
   const customerDuesMap = React.useMemo(() => {
     const map: Record<string, { totalDue: number, unpaidCount: number }> = {};
     if (!Array.isArray(invoices)) return map;
@@ -597,12 +609,19 @@ export const Invoices: React.FC = () => {
       (cust.company && cust.company.toLowerCase().includes(q));
 
     const isProforma = Boolean(inv.isProforma || inv.invoiceType === 'proforma' || String(inv.id || inv.invoiceNo || '').startsWith('PI-'));
+    const isCommercialUsd = !isProforma && (
+      String(inv.currency || '').toUpperCase() === 'USD' ||
+      inv.invoiceType === 'commercial_invoice' ||
+      inv.taxProfileId === 'tp_export_zero_rated'
+    );
 
     let statusMatch = true;
     if (statusFilter !== 'all') {
       const invStatus = (inv.status || '').toLowerCase();
       if (statusFilter === 'proforma') {
         statusMatch = isProforma;
+      } else if (statusFilter === 'commercial_usd') {
+        statusMatch = isCommercialUsd;
       } else if (statusFilter === 'unpaid') {
         statusMatch = !isProforma && !pay.isSettled && invStatus !== 'draft';
       } else if (statusFilter === 'paid') {
@@ -1045,8 +1064,10 @@ export const Invoices: React.FC = () => {
         {/* Row 1: Status Tabs & Search */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
-            {['all', 'proforma', 'unpaid', 'partial', 'paid', 'overdue', 'draft', 'sent'].map(s => {
-              const label = s === 'proforma' 
+            {['all', 'commercial_usd', 'proforma', 'unpaid', 'partial', 'paid', 'overdue', 'draft', 'sent'].map(s => {
+              const label = s === 'commercial_usd'
+                ? `USD Commercial (${usdCommercialCount})`
+                : s === 'proforma' 
                 ? `Proforma (${proformaCount})` 
                 : s === 'partial' 
                 ? 'Partially Paid' 
@@ -1058,10 +1079,14 @@ export const Invoices: React.FC = () => {
                   onClick={() => setStatusFilter(s)}
                   className={`px-3 py-1.5 text-xs font-semibold rounded-none transition-all uppercase tracking-wider shrink-0 flex items-center gap-1 ${
                     statusFilter === s 
-                      ? s === 'proforma'
+                      ? s === 'commercial_usd'
+                        ? 'bg-emerald-600 text-white border border-emerald-600 font-bold shadow-xs'
+                        : s === 'proforma'
                         ? 'bg-blue-600 text-white border border-blue-600 font-bold shadow-xs'
                         : 'bg-rex-500/10 border border-rex-500/35 text-rex-700 dark:text-rex-300 font-bold shadow-xs' 
-                      : s === 'proforma' && proformaCount > 0
+                      : s === 'commercial_usd' && usdCommercialCount > 0
+                        ? 'bg-emerald-500/10 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 font-bold hover:bg-emerald-500/20'
+                        : s === 'proforma' && proformaCount > 0
                         ? 'bg-blue-500/10 border border-blue-500/30 text-blue-600 dark:text-blue-400 font-bold hover:bg-blue-500/20'
                         : 'bg-surface border border-theme-subtle text-muted hover:text-secondary hover:border-theme'
                   }`}
