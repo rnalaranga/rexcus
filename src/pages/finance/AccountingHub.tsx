@@ -81,9 +81,26 @@ export const AccountingHub: React.FC = () => {
     setLedgerLoading(false);
   };
 
+  const getAccCurrency = (acc: any): string => {
+    if (!acc) return 'LKR';
+    if (String(acc.currency || '').toUpperCase() === 'USD') return 'USD';
+    if (/\(USD\)|\bUSD\b/i.test(String(acc.name || '')) || acc.id === 'acc_1210' || acc.id === 'acc_2010' || acc.id === 'acc_1010') return 'USD';
+    return acc.currency || 'LKR';
+  };
+
+  const getJournalCurrency = (j: any): string => {
+    if (String(j?.currency || '').toUpperCase() === 'USD') return 'USD';
+    const hasUsdAcc = (j?.lines || []).some((l: any) => {
+      const a = accounts.find((x: any) => String(x.id) === String(l.accountId));
+      return getAccCurrency(a) === 'USD';
+    });
+    return hasUsdAcc ? 'USD' : 'LKR';
+  };
+
   const handleExportLedgerExcel = () => {
     if (!ledgerData || !ledgerData.account) return;
     const acct = ledgerData.account;
+    const acctCur = getAccCurrency(acct);
     const lines = ledgerData.lines || [];
 
     const rows: any[] = [];
@@ -94,7 +111,7 @@ export const AccountingHub: React.FC = () => {
       Party: '',
       Debit: 'Type:',
       Credit: acct.type,
-      Balance: `Current Balance: ${formatCurrency(Number(acct.balance || 0))}`
+      Balance: `Current Balance: ${formatCurrency(Number(acct.balance || 0), false, acctCur)}`
     });
     rows.push({});
     rows.push({
@@ -102,9 +119,9 @@ export const AccountingHub: React.FC = () => {
       Reference: 'Reference',
       Description: 'Description',
       Party: 'Party',
-      Debit: 'Debit (LKR)',
-      Credit: 'Credit (LKR)',
-      Balance: 'Balance (LKR)'
+      Debit: `Debit (${acctCur})`,
+      Credit: `Credit (${acctCur})`,
+      Balance: `Balance (${acctCur})`
     });
 
     lines.forEach((l: any) => {
@@ -387,7 +404,9 @@ export const AccountingHub: React.FC = () => {
                             {/* Subtype Accounts */}
                             {!isCollapsed && (
                               <div className="divide-y divide-theme-subtle/30 bg-surface/50">
-                                {(subAccs as any[]).map((acc: any, idx: number) => (
+                                {(subAccs as any[]).map((acc: any) => {
+                                  const accCur = getAccCurrency(acc);
+                                  return (
                                   <div key={acc.id} className="flex items-center gap-4 px-6 py-2.5 hover:bg-surface2 transition-colors group pl-8">
                                     {/* Code Badge */}
                                     <div className={`w-8 h-8 flex-shrink-0 rounded-md flex items-center justify-center text-white font-black text-[9px] ${TYPE_COLORS[type]}`}>
@@ -398,6 +417,11 @@ export const AccountingHub: React.FC = () => {
                                     <div className="flex-1 min-w-0">
                                       <div className="flex items-center gap-2">
                                         <p className="text-sm font-medium text-primary">{acc.name}</p>
+                                        {accCur === 'USD' && (
+                                          <span className="text-[10px] font-mono font-bold px-1.5 py-0.2 rounded bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-500/30">
+                                            USD
+                                          </span>
+                                        )}
                                         {acc.includeInBalanceSheet === 0 || acc.includeInBalanceSheet === false ? (
                                           <span className="text-[10px] font-medium px-1.5 py-0.2 rounded bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20">
                                             Excluded from BS
@@ -408,7 +432,9 @@ export const AccountingHub: React.FC = () => {
 
                                     {/* Balance */}
                                     <div className="text-right flex-shrink-0">
-                                      <p className="text-sm font-bold font-mono text-primary">{formatCurrency(Number(acc.balance || 0))}</p>
+                                      <p className={`text-sm font-bold font-mono ${accCur === 'USD' ? 'text-blue-600 dark:text-blue-400' : 'text-primary'}`}>
+                                        {formatCurrency(Number(acc.balance || 0), false, accCur)}
+                                      </p>
                                     </div>
 
                                     {/* Actions */}
@@ -418,7 +444,8 @@ export const AccountingHub: React.FC = () => {
                                       <button onClick={() => handleDelete(acc)} className="p-1 rounded hover:bg-rose-500/10 text-rose-500" title="Delete"><Trash2 size={14} /></button>
                                     </div>
                                   </div>
-                                ))}
+                                  );
+                                })}
                               </div>
                             )}
                           </div>
@@ -483,7 +510,7 @@ export const AccountingHub: React.FC = () => {
 
                     {/* Amount */}
                     <div className="text-right flex-shrink-0">
-                      <p className="text-sm font-bold font-mono text-primary">{formatCurrency(Number(j.totalAmount))}</p>
+                      <p className="text-sm font-bold font-mono text-primary">{formatCurrency(Number(j.totalAmount), false, getJournalCurrency(j))}</p>
                       <p className="text-[10px] text-muted">{j.lines?.length || 0} lines</p>
                     </div>
 
@@ -538,7 +565,10 @@ export const AccountingHub: React.FC = () => {
                         <div className="col-span-2 text-right">Debit</div>
                         <div className="col-span-2 text-right">Credit</div>
                       </div>
-                      {j.lines.map((line: any, idx: number) => (
+                      {j.lines.map((line: any, idx: number) => {
+                        const lineAcc = accounts.find((a: any) => String(a.id) === String(line.accountId));
+                        const lineCur = getAccCurrency(lineAcc) === 'USD' ? 'USD' : getJournalCurrency(j);
+                        return (
                         <div key={line.id || idx} className={`grid grid-cols-12 gap-2 px-5 py-2.5 text-xs border-t border-theme-subtle/50 ${idx % 2 === 0 ? '' : 'bg-surface/30'}`}>
                           <div className="col-span-5 font-medium text-primary flex items-center gap-2">
                             <div className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${Number(line.debit) > 0 ? 'bg-emerald-500' : 'bg-amber-500'}`} />
@@ -547,16 +577,17 @@ export const AccountingHub: React.FC = () => {
                           <div className="col-span-3 text-muted truncate">{line.description || '-'}</div>
                           <div className="col-span-2 text-right font-mono">
                             {Number(line.debit) > 0 ? (
-                              <span className="text-emerald-600 dark:text-emerald-400 font-semibold">{formatCurrency(Number(line.debit))}</span>
+                              <span className="text-emerald-600 dark:text-emerald-400 font-semibold">{formatCurrency(Number(line.debit), false, lineCur)}</span>
                             ) : <span className="text-muted">-</span>}
                           </div>
                           <div className="col-span-2 text-right font-mono">
                             {Number(line.credit) > 0 ? (
-                              <span className="text-amber-600 dark:text-amber-400 font-semibold">{formatCurrency(Number(line.credit))}</span>
+                              <span className="text-amber-600 dark:text-amber-400 font-semibold">{formatCurrency(Number(line.credit), false, lineCur)}</span>
                             ) : <span className="text-muted">-</span>}
                           </div>
                         </div>
-                      ))}
+                        );
+                      })}
                       {/* Totals Row */}
                       <div className="grid grid-cols-12 gap-2 px-5 py-3 bg-surface/50 border-t-2 border-theme text-xs font-bold items-center">
                         <div className="col-span-8 flex items-center justify-between">
@@ -580,8 +611,8 @@ export const AccountingHub: React.FC = () => {
                             Delete Entry
                           </button>
                         </div>
-                        <div className="col-span-2 text-right font-mono text-emerald-600 dark:text-emerald-400">{formatCurrency(Number(j.totalAmount))}</div>
-                        <div className="col-span-2 text-right font-mono text-amber-600 dark:text-amber-400">{formatCurrency(Number(j.totalAmount))}</div>
+                        <div className="col-span-2 text-right font-mono text-emerald-600 dark:text-emerald-400">{formatCurrency(Number(j.totalAmount), false, getJournalCurrency(j))}</div>
+                        <div className="col-span-2 text-right font-mono text-amber-600 dark:text-amber-400">{formatCurrency(Number(j.totalAmount), false, getJournalCurrency(j))}</div>
                       </div>
                     </div>
                   )}
@@ -654,8 +685,8 @@ export const AccountingHub: React.FC = () => {
               </div>
               <div className="ml-auto text-right flex flex-col items-end justify-between gap-1.5">
                 <div>
-                  <p className="text-[10px] text-muted uppercase tracking-wider">Current Balance</p>
-                  <p className="text-lg font-black text-primary">{formatCurrency(Number(ledgerData.account?.balance || 0))}</p>
+                  <p className="text-[10px] text-muted uppercase tracking-wider">Current Balance ({getAccCurrency(ledgerData.account)})</p>
+                  <p className="text-lg font-black text-primary">{formatCurrency(Number(ledgerData.account?.balance || 0), false, getAccCurrency(ledgerData.account))}</p>
                 </div>
                 <Button
                   variant="outline"
@@ -728,16 +759,16 @@ export const AccountingHub: React.FC = () => {
                       </td>
                       <td className="py-2 px-3 text-right font-mono">
                         {Number(line.debit) > 0 ? (
-                          <span className="text-blue-600 dark:text-blue-400 font-semibold">{formatCurrency(Number(line.debit))}</span>
+                          <span className="text-blue-600 dark:text-blue-400 font-semibold">{formatCurrency(Number(line.debit), false, getAccCurrency(ledgerData.account))}</span>
                         ) : <span className="text-muted">-</span>}
                       </td>
                       <td className="py-2 px-3 text-right font-mono">
                         {Number(line.credit) > 0 ? (
-                          <span className="text-rose-600 dark:text-rose-400 font-semibold">{formatCurrency(Number(line.credit))}</span>
+                          <span className="text-rose-600 dark:text-rose-400 font-semibold">{formatCurrency(Number(line.credit), false, getAccCurrency(ledgerData.account))}</span>
                         ) : <span className="text-muted">-</span>}
                       </td>
                       <td className="py-2 px-3 text-right font-mono font-bold text-primary">
-                        {formatCurrency(Number(line.runningBalance))}
+                        {formatCurrency(Number(line.runningBalance), false, getAccCurrency(ledgerData.account))}
                       </td>
                       <td className="py-2 px-3 text-center whitespace-nowrap">
                         {line.entryId && (
@@ -791,7 +822,7 @@ export const AccountingHub: React.FC = () => {
                     <tr className="border-t-2 border-theme font-bold">
                       <td colSpan={5} className="py-3 px-3 text-xs uppercase tracking-wider text-muted">Closing Balance</td>
                       <td className="py-3 px-3 text-right font-mono text-primary text-sm">
-                        {formatCurrency(Number(ledgerData.account?.balance || 0))}
+                        {formatCurrency(Number(ledgerData.account?.balance || 0), false, getAccCurrency(ledgerData.account))}
                       </td>
                       <td />
                     </tr>

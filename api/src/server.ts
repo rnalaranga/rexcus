@@ -1538,8 +1538,10 @@ async function runDatabaseSync() {
     // Ensure Master Setup Settings & Default Advance Accounts exist if not already configured
     await db.query(`INSERT IGNORE INTO chart_of_accounts (id, code, name, type, subtype, balance, isTaxAccount, includeInBalanceSheet, createdAt) VALUES ('acc_2150', '2150', 'Customer Advances / Unearned Revenue', 'Liability', 'Current Liability', 0.00, 0, 1, NOW())`);
     await db.query(`INSERT IGNORE INTO chart_of_accounts (id, code, name, type, subtype, balance, isTaxAccount, includeInBalanceSheet, createdAt) VALUES ('acc_1450', '1450', 'Advance to Suppliers / Prepayments', 'Asset', 'Current Asset', 0.00, 0, 1, NOW())`);
+    await db.query(`INSERT IGNORE INTO chart_of_accounts (id, code, name, type, subtype, balance, isTaxAccount, includeInBalanceSheet, createdAt) VALUES ('acc_1210', '1210', 'Accounts Receivable (USD)', 'Asset', 'Accounts Receivable', 0.00, 0, 1, NOW())`);
     await db.query(`INSERT IGNORE INTO chart_of_accounts (id, code, name, type, subtype, balance, isTaxAccount, includeInBalanceSheet, createdAt) VALUES ('acc_2010', '2010', 'Accounts Payable (USD)', 'Liability', 'Current Liability', 0.00, 0, 1, NOW())`);
     await db.query(`INSERT INTO settings (id, val) VALUES ('usd_master_account_id', 'acc_1010') ON DUPLICATE KEY UPDATE val=val`);
+    await db.query(`INSERT INTO settings (id, val) VALUES ('default_usd_ar_account_id', 'acc_1210') ON DUPLICATE KEY UPDATE val=val`);
     await db.query(`INSERT INTO settings (id, val) VALUES ('default_supplier_advance_account_id', 'acc_1450') ON DUPLICATE KEY UPDATE val=val`);
     await db.query(`INSERT INTO settings (id, val) VALUES ('default_customer_advance_account_id', 'acc_2150') ON DUPLICATE KEY UPDATE val=val`);
     await db.query(`INSERT INTO settings (id, val) VALUES ('default_usd_ap_account_id', 'acc_2010') ON DUPLICATE KEY UPDATE val=val`);
@@ -11789,7 +11791,7 @@ app.post('/api/invoices', async (req, res) => {
     // Auto GL: Accrual Basis - Record Receivable & Sales
     try {
       const [invMapRows]: any = await db.query(
-        "SELECT id, val FROM settings WHERE id IN ('default_sales_account_id', 'default_ar_account_id', 'default_vat_output_account_id', 'default_sscl_payable_account_id', 'default_customer_advance_account_id', 'default_opening_equity_account_id')"
+        "SELECT id, val FROM settings WHERE id IN ('default_sales_account_id', 'default_ar_account_id', 'default_usd_ar_account_id', 'default_vat_output_account_id', 'default_sscl_payable_account_id', 'default_customer_advance_account_id', 'default_opening_equity_account_id')"
       );
       const invAccMap: Record<string, string> = {};
       (invMapRows || []).forEach((r: any) => { if (r.val) invAccMap[r.id] = r.val; });
@@ -11807,11 +11809,30 @@ app.post('/api/invoices', async (req, res) => {
         if (Array.isArray(salesAcc) && Array.isArray(salesAcc[0])) salesAcc = salesAcc[0];
       }
 
-      let arAccId = invAccMap.default_ar_account_id || null;
+      const isUsdInvoiceGL = Boolean(
+        String(safeData.currency || data.currency || '').toUpperCase() === 'USD' ||
+        safeData.invoiceType === 'commercial_invoice' ||
+        safeData.taxProfileId === 'tp_export_zero_rated'
+      );
+
+      let arAccId = isUsdInvoiceGL
+        ? (invAccMap.default_usd_ar_account_id || 'acc_1210')
+        : (invAccMap.default_ar_account_id || null);
       let arAcc: any[] = [];
       if (arAccId) {
         const [rows]: any = await db.query('SELECT id FROM chart_of_accounts WHERE id = ? LIMIT 1', [arAccId]);
         if (rows.length) arAcc = rows;
+      }
+      if (isUsdInvoiceGL && arAcc.length === 0) {
+        const [usdQueried]: any = await db.query(
+          'SELECT id FROM chart_of_accounts WHERE (id = "acc_1210" OR code = "1210" OR (name LIKE "%Receivable%" AND name LIKE "%USD%")) AND type = "Asset" LIMIT 1'
+        );
+        if (usdQueried && usdQueried.length > 0) {
+          arAcc = usdQueried;
+        } else {
+          await db.query('INSERT IGNORE INTO chart_of_accounts (id, code, name, type, subtype, balance, isTaxAccount, includeInBalanceSheet, createdAt) VALUES ("acc_1210", "1210", "Accounts Receivable (USD)", "Asset", "Accounts Receivable", 0, 0, 1, NOW())');
+          arAcc = [{ id: 'acc_1210' }];
+        }
       }
       if (arAcc.length === 0) {
         const [queried]: any = await db.query(
@@ -12633,11 +12654,28 @@ app.post('/api/invoices/:id/payments', async (req, res) => {
     }
 
     let paymentJeId: string | null = null;
-    // Auto GL: Ensure Accounts Receivable, Sales Account, and Cash/Bank are properly balanced
+    // Auto GL: Ensure Accounts Receivable (USD for USD invoices), Sales Account, and Cash/Bank are properly balanced
     try {
-      let [arAcc]: any = await db.query(
-        'SELECT id FROM chart_of_accounts WHERE (name LIKE "%Accounts Receivable%" OR name LIKE "%Receivable%") AND type = "Asset" LIMIT 1'
-      );
+      let arAcc: any[] = [];
+      if (isUSD) {
+        const [usdArSetting]: any = await db.query('SELECT val FROM settings WHERE id = "default_usd_ar_account_id" LIMIT 1');
+        const usdArId = usdArSetting?.[0]?.val || 'acc_1210';
+        const [foundUsdAr]: any = await db.query(
+          'SELECT id FROM chart_of_accounts WHERE (id = ? OR id = "acc_1210" OR code = "1210" OR (name LIKE "%Receivable%" AND name LIKE "%USD%")) AND type = "Asset" LIMIT 1',
+          [usdArId]
+        );
+        if (foundUsdAr && foundUsdAr.length > 0) {
+          arAcc = foundUsdAr;
+        } else {
+          await db.query('INSERT IGNORE INTO chart_of_accounts (id, code, name, type, subtype, balance, isTaxAccount, includeInBalanceSheet, createdAt) VALUES ("acc_1210", "1210", "Accounts Receivable (USD)", "Asset", "Accounts Receivable", 0, 0, 1, NOW())');
+          arAcc = [{ id: 'acc_1210' }];
+        }
+      } else {
+        const [foundAr]: any = await db.query(
+          'SELECT id FROM chart_of_accounts WHERE (name LIKE "%Accounts Receivable%" OR name LIKE "%Receivable%") AND name NOT LIKE "%USD%" AND type = "Asset" LIMIT 1'
+        );
+        arAcc = foundAr || [];
+      }
       if (!arAcc || arAcc.length === 0) {
         const arId = 'acc_1500';
         await db.query('INSERT IGNORE INTO chart_of_accounts (id, code, name, type, subtype, balance, createdAt) VALUES (?, "1500", "Accounts Receivable", "Asset", "Accounts Receivable", 0, NOW())', [arId]);
