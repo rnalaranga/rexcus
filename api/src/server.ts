@@ -4076,19 +4076,22 @@ app.get('/api/customers', async (req, res) => {
       FROM customers c
       LEFT JOIN (
         SELECT 
-          COALESCE(customerId, leadId) as partyId,
-          SUM(CASE WHEN (status IS NULL OR (status NOT IN ('draft', 'void') AND (isProforma = 0 OR isProforma IS NULL))) THEN total ELSE 0 END) as totalInvoiced,
-          SUM(CASE WHEN (status IS NULL OR (status NOT IN ('draft', 'void') AND (isProforma = 0 OR isProforma IS NULL))) THEN paidAmount ELSE 0 END) as totalPaid,
-          SUM(CASE WHEN (status IS NULL OR (status NOT IN ('paid', 'draft', 'void') AND (isProforma = 0 OR isProforma IS NULL))) THEN (total - COALESCE(paidAmount, 0)) ELSE 0 END) as outstandingBalance
-        FROM invoices
-        GROUP BY COALESCE(customerId, leadId)
+          COALESCE(NULLIF(i.customerId, ''), l.customerId, i.leadId) as partyId,
+          SUM(CASE WHEN (i.status IS NULL OR (i.status NOT IN ('draft', 'void') AND (i.isProforma = 0 OR i.isProforma IS NULL))) THEN COALESCE(NULLIF(i.total, 0), i.amount, 0) ELSE 0 END) as totalInvoiced,
+          SUM(CASE WHEN (i.status IS NULL OR (i.status NOT IN ('draft', 'void') AND (i.isProforma = 0 OR i.isProforma IS NULL))) THEN COALESCE(i.paidAmount, 0) ELSE 0 END) as totalPaid,
+          SUM(CASE WHEN (i.status IS NULL OR (i.status NOT IN ('paid', 'draft', 'void') AND (i.isProforma = 0 OR i.isProforma IS NULL))) THEN GREATEST(0, COALESCE(NULLIF(i.total, 0), i.amount, 0) - COALESCE(i.paidAmount, 0)) ELSE 0 END) as outstandingBalance
+        FROM invoices i
+        LEFT JOIN leads l ON BINARY i.leadId = BINARY l.id
+        GROUP BY COALESCE(NULLIF(i.customerId, ''), l.customerId, i.leadId)
       ) inv ON BINARY c.id = BINARY inv.partyId
       ORDER BY c.joinDate DESC
     `) as any[];
     for (const r of rows) {
-      if (Number(r.dynamicInvoiced) > 0) {
-        r.lifetimeValue = Number(r.dynamicInvoiced);
-        r.totalRevenue = Number(r.dynamicPaid);
+      r.totalInvoiced = Number(r.dynamicInvoiced || 0);
+      r.totalCollected = Number(r.dynamicPaid || 0);
+      if (r.totalInvoiced > 0) {
+        r.lifetimeValue = r.totalInvoiced;
+        r.totalRevenue = r.totalCollected;
       }
       r.outstandingBalance = Number(r.dynamicOutstanding || 0);
       if (typeof r.contacts === 'string') {
@@ -4137,13 +4140,13 @@ app.get('/api/customers/:id', async (req, res) => {
       const [invStats]: any = await db.query(`
         SELECT 
           COUNT(*) as invoicesCount,
-          COALESCE(SUM(CASE WHEN (status IS NULL OR (status NOT IN ('draft', 'void') AND (isProforma = 0 OR isProforma IS NULL))) THEN total ELSE 0 END), 0) as totalInvoiced,
-          COALESCE(SUM(CASE WHEN (status IS NULL OR (status NOT IN ('draft', 'void') AND (isProforma = 0 OR isProforma IS NULL))) THEN paidAmount ELSE 0 END), 0) as totalPaid,
-          COALESCE(SUM(CASE WHEN (status IS NULL OR (status NOT IN ('paid', 'draft', 'void') AND (isProforma = 0 OR isProforma IS NULL))) THEN (total - COALESCE(paidAmount, 0)) ELSE 0 END), 0) as outstandingBalance,
-          COALESCE(SUM(CASE WHEN (status IS NULL OR (status NOT IN ('paid', 'draft', 'void') AND (isProforma = 0 OR isProforma IS NULL))) AND (dueDate IS NOT NULL AND dueDate < CURDATE()) THEN (total - COALESCE(paidAmount, 0)) ELSE 0 END), 0) as overdueBalance
+          COALESCE(SUM(CASE WHEN (status IS NULL OR (status NOT IN ('draft', 'void') AND (isProforma = 0 OR isProforma IS NULL))) THEN COALESCE(NULLIF(total, 0), amount, 0) ELSE 0 END), 0) as totalInvoiced,
+          COALESCE(SUM(CASE WHEN (status IS NULL OR (status NOT IN ('draft', 'void') AND (isProforma = 0 OR isProforma IS NULL))) THEN COALESCE(paidAmount, 0) ELSE 0 END), 0) as totalPaid,
+          COALESCE(SUM(CASE WHEN (status IS NULL OR (status NOT IN ('paid', 'draft', 'void') AND (isProforma = 0 OR isProforma IS NULL))) THEN GREATEST(0, COALESCE(NULLIF(total, 0), amount, 0) - COALESCE(paidAmount, 0)) ELSE 0 END), 0) as outstandingBalance,
+          COALESCE(SUM(CASE WHEN (status IS NULL OR (status NOT IN ('paid', 'draft', 'void') AND (isProforma = 0 OR isProforma IS NULL))) AND (dueDate IS NOT NULL AND dueDate < CURDATE()) THEN GREATEST(0, COALESCE(NULLIF(total, 0), amount, 0) - COALESCE(paidAmount, 0)) ELSE 0 END), 0) as overdueBalance
         FROM invoices
-        WHERE customerId = ? OR leadId = ?
-      `, [r.id, r.id]);
+        WHERE customerId = ? OR leadId = ? OR leadId IN (SELECT id FROM leads WHERE customerId = ?)
+      `, [r.id, r.id, r.id]);
 
       const stats = invStats[0] || {};
       const creditLimit = Number(r.creditLimit || 0);
@@ -4158,6 +4161,7 @@ app.get('/api/customers/:id', async (req, res) => {
       `, [r.id, r.id]);
 
       r.totalInvoiced = Number(stats.totalInvoiced || 0);
+      r.totalCollected = Number(stats.totalPaid || 0);
       r.totalRevenue = Number(stats.totalPaid || 0);
       if (r.totalInvoiced > 0) {
         r.lifetimeValue = r.totalInvoiced;
@@ -4183,9 +4187,9 @@ app.get('/api/customers/:id/invoices', async (req, res) => {
     const { id } = req.params;
     const [rows] = await db.query(
       `SELECT * FROM invoices 
-       WHERE customerId = ? OR leadId = ? 
+       WHERE customerId = ? OR leadId = ? OR leadId IN (SELECT id FROM leads WHERE customerId = ?)
        ORDER BY date DESC, id DESC`,
-      [id, id]
+      [id, id, id]
     );
     res.json(rows);
   } catch (error: any) {

@@ -3052,7 +3052,21 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
                     className="w-full px-3 py-2 text-xs flex items-center justify-between hover:bg-surface2 transition-colors text-indigo-600 dark:text-indigo-400 font-medium"
                   >
                     <span className="flex items-center gap-2">
-                      <FileText size={13} className="text-indigo-500" /> {matchedInvs.length > 0 ? '+ Another Dispatch Invoice' : 'Create Tax Invoice'}
+                      <FileText size={13} className="text-indigo-500" />{' '}
+                      {(() => {
+                        const cust = customers.find((c: any) => String(c.id) === String(order.customerId));
+                        const isUsdOrd = Boolean(
+                          order.currency === 'USD' ||
+                          order.isForeign ||
+                          order.taxProfileId === 'tp_export_zero_rated' ||
+                          cust?.currency === 'USD' ||
+                          cust?.isForeign
+                        );
+                        if (matchedInvs.length > 0) {
+                          return isUsdOrd ? '+ Another Commercial Invoice' : '+ Another Dispatch Invoice';
+                        }
+                        return isUsdOrd ? 'Create Commercial Invoice' : 'Create Tax Invoice';
+                      })()}
                     </span>
                     <span className="text-[10px] text-muted font-mono">+Invoice</span>
                   </button>
@@ -7107,7 +7121,15 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
                 </div>
                 <p className="text-secondary leading-relaxed">
                   An Advance Proforma Invoice (<strong>#{unpaidProformaPrompt.proforma.invoiceNo || unpaidProformaPrompt.proforma.id}</strong>) of{' '}
-                  <strong className="text-primary">{formatCurrency(Number(unpaidProformaPrompt.proforma.total || unpaidProformaPrompt.proforma.amount || 0))}</strong>{' '}
+                  <strong className="text-primary">
+                    {formatCurrency(
+                      Number(unpaidProformaPrompt.proforma.total || unpaidProformaPrompt.proforma.amount || 0),
+                      false,
+                      unpaidProformaPrompt.proforma.currency ||
+                        unpaidProformaPrompt.order?.currency ||
+                        (unpaidProformaPrompt.order?.isForeign || unpaidProformaPrompt.proforma.taxProfileId === 'tp_export_zero_rated' ? 'USD' : 'LKR')
+                    )}
+                  </strong>{' '}
                   was issued for Order <strong>#{unpaidProformaPrompt.order.orderNo || unpaidProformaPrompt.order.id}</strong>, but no payment or advance receipt has been registered against it yet.
                 </p>
                 <p className="text-muted text-[11px]">

@@ -95,6 +95,19 @@ export const CustomerDetail: React.FC = () => {
 
   const customer = currentCustomer || customers?.find((c: any) => c.id === id)
 
+  const liveInvoiceSummary = React.useMemo(() => {
+    const valid = (customerInvoices || []).filter(
+      (inv: any) => !inv.isProforma && inv.invoiceType !== 'proforma' && !['draft', 'void'].includes(String(inv.status || '').toLowerCase())
+    );
+    const invoiced = valid.reduce((s: number, inv: any) => s + Number(inv.total || inv.amount || 0), 0);
+    const collected = valid.reduce((s: number, inv: any) => s + Number(inv.paidAmount || 0), 0);
+    const outstanding = valid.reduce((s: number, inv: any) => {
+      if (String(inv.status || '').toLowerCase() === 'paid') return s;
+      return s + Math.max(0, Number(inv.total || inv.amount || 0) - Number(inv.paidAmount || 0));
+    }, 0);
+    return { invoiced, collected, outstanding };
+  }, [customerInvoices]);
+
   const loadCustomerInvoices = React.useCallback(async () => {
     if (!id) return;
     setInvoicesLoading(true);
@@ -566,21 +579,21 @@ export const CustomerDetail: React.FC = () => {
               <div>
                 <p className="text-[10px] text-muted uppercase tracking-widest font-semibold">Total Invoiced</p>
                 <p className="text-lg font-black text-primary mt-0.5">
-                  {formatCurrency(customer.totalInvoiced || customer.lifetimeValue || 0, true, customer.currency)}
+                  {formatCurrency(Number(customer.totalInvoiced || customer.lifetimeValue || 0) || liveInvoiceSummary.invoiced, true, customer.currency)}
                 </p>
                 <p className="text-[10px] text-muted font-mono">{customerInvoices.length} Invoices Recorded</p>
               </div>
               <div>
                 <p className="text-[10px] text-muted uppercase tracking-widest font-semibold">Total Collected</p>
                 <p className="text-lg font-black text-emerald-600 dark:text-emerald-400 mt-0.5">
-                  {formatCurrency(customer.totalRevenue || 0, true, customer.currency)}
+                  {formatCurrency(Number(customer.totalCollected ?? customer.totalRevenue ?? 0) || liveInvoiceSummary.collected, true, customer.currency)}
                 </p>
                 <p className="text-[10px] text-muted">Settled Payments</p>
               </div>
               <div>
                 <p className="text-[10px] text-muted uppercase tracking-widest font-semibold">Outstanding Due</p>
-                <p className={`text-lg font-black mt-0.5 ${Number(customer.outstandingBalance ?? ledgerData.balance ?? 0) > 0 ? 'text-rex-600 dark:text-rex-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
-                  {formatCurrency(customer.outstandingBalance ?? ledgerData.balance ?? 0, true, customer.currency)}
+                <p className={`text-lg font-black mt-0.5 ${(Number(customer.outstandingBalance ?? ledgerData.balance ?? 0) || liveInvoiceSummary.outstanding) > 0 ? 'text-rex-600 dark:text-rex-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                  {formatCurrency(Number(customer.outstandingBalance ?? ledgerData.balance ?? 0) || liveInvoiceSummary.outstanding, true, customer.currency)}
                 </p>
                 {Number(customer.overdueBalance || 0) > 0 ? (
                   <p className="text-[10px] text-red-500 font-bold">
@@ -1116,9 +1129,9 @@ export const CustomerDetail: React.FC = () => {
                 Customer Invoices &amp; Billing History
               </h2>
               <p className="text-[11px] text-muted mt-0.5">
-                Total Invoiced: <span className="font-bold font-mono text-primary">{formatCurrency(customer.totalInvoiced || customer.lifetimeValue || 0, false, customer.currency)}</span> &bull; 
-                Total Collected: <span className="font-bold font-mono text-emerald-600 dark:text-emerald-400">{formatCurrency(customer.totalRevenue || 0, false, customer.currency)}</span> &bull; 
-                Outstanding Due: <span className="font-bold font-mono text-rex-600 dark:text-rex-400">{formatCurrency(customer.outstandingBalance ?? ledgerData.balance ?? 0, false, customer.currency)}</span>
+                Total Invoiced: <span className="font-bold font-mono text-primary">{formatCurrency(Number(customer.totalInvoiced || customer.lifetimeValue || 0) || liveInvoiceSummary.invoiced, false, customer.currency)}</span> &bull; 
+                Total Collected: <span className="font-bold font-mono text-emerald-600 dark:text-emerald-400">{formatCurrency(Number(customer.totalCollected ?? customer.totalRevenue ?? 0) || liveInvoiceSummary.collected, false, customer.currency)}</span> &bull; 
+                Outstanding Due: <span className="font-bold font-mono text-rex-600 dark:text-rex-400">{formatCurrency(Number(customer.outstandingBalance ?? ledgerData.balance ?? 0) || liveInvoiceSummary.outstanding, false, customer.currency)}</span>
               </p>
             </div>
             <div className="flex items-center gap-2 w-full sm:w-auto">
