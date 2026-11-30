@@ -85,7 +85,7 @@ export const CommercialInvoicePrintView: React.FC<CommercialInvoicePrintViewProp
   const companyAddress =
     s.company_address ||
     s.address ||
-    'No.451/2 , Chilaw Road , Kattuwa , Negombo Sri Lanka';
+    'No. 451/2, Chilaw Road, Kattuwa, Negombo, Sri Lanka';
 
   const consigneeName = customer?.company || customer?.name || 'Consignee';
   const consigneeAddr = customerAddress || customer?.address || '';
@@ -96,194 +96,195 @@ export const CommercialInvoicePrintView: React.FC<CommercialInvoicePrintViewProp
       ? Number(total)
       : items.reduce((sum, it) => sum + Number(it.qty || 0) * Number(it.unitPrice || 0), 0);
 
+  const tableBorder = '1px solid #000000';
+
   return (
-    <div
-      id="invoice-print-area"
-      className="bg-white text-black mx-auto"
-      style={{
-        width: '210mm',
-        minHeight: '297mm',
-        padding: '12mm 14mm',
-        fontFamily: 'Arial, Helvetica, sans-serif',
-        fontSize: '11px',
-        lineHeight: 1.4,
-        boxSizing: 'border-box',
-        display: 'flex',
-        flexDirection: 'column',
-        justifyContent: 'space-between',
-      }}
-    >
-      <div>
-        {/* Top Header: Logo + Company on Left, COMMERCIAL INVOICE + Meta on Right */}
+    <div style={{ background: '#ffffff', width: '100%' }}>
+      <style>{`
+        @media print {
+          @page { size: A4 portrait; margin: 8mm; }
+          body * { visibility: hidden !important; }
+          #invoice-preview, #invoice-preview * { visibility: visible !important; }
+          #invoice-preview {
+            position: absolute !important;
+            left: 0 !important;
+            top: 0 !important;
+            width: 100% !important;
+            max-width: 100% !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            background: #ffffff !important;
+            color: #000000 !important;
+            box-shadow: none !important;
+            border: none !important;
+            box-sizing: border-box !important;
+          }
+          .print-no-break {
+            page-break-inside: avoid !important;
+            break-inside: avoid !important;
+          }
+        }
+      `}</style>
+      <div
+        id="invoice-preview"
+        style={{
+          fontFamily: "'Inter', Arial, Helvetica, sans-serif",
+          background: '#ffffff',
+          color: '#000000',
+          fontSize: '11px',
+          lineHeight: 1.35,
+          padding: '8mm 10mm',
+          maxWidth: '760px',
+          width: '100%',
+          margin: '0 auto',
+          boxSizing: 'border-box',
+        }}
+      >
+        {/* 1. HEADER: Logo on Left, Boxed COMMERCIAL INVOICE Title on Right (matching Tax Invoice) */}
         <div
           style={{
             display: 'flex',
             justifyContent: 'space-between',
-            alignItems: 'flex-start',
-            borderBottom: '2px solid #0f172a',
-            paddingBottom: '10px',
+            alignItems: 'center',
             marginBottom: '12px',
+            minHeight: '48px',
+            width: '100%',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <img
               src={logoSrc}
               alt="Company Logo"
-              style={{ height: '44px', width: 'auto', objectFit: 'contain' }}
+              style={{ maxHeight: '50px', maxWidth: '180px', objectFit: 'contain' }}
+              crossOrigin="anonymous"
             />
             <div>
-              <div style={{ fontWeight: 800, fontSize: '14px', color: '#0f172a' }}>
+              <div style={{ fontWeight: 800, fontSize: '12px', color: '#000000' }}>
                 {companyName}
               </div>
-              <div style={{ fontSize: '9.5px', color: '#334155', maxWidth: '280px' }}>
+              <div style={{ fontSize: '9.5px', color: '#222222', maxWidth: '280px' }}>
                 {companyAddress}
               </div>
             </div>
           </div>
 
-          <div style={{ textAlign: 'right' }}>
-            <div
-              style={{
-                fontSize: '20px',
-                fontWeight: 900,
-                letterSpacing: '0.8px',
-                color: '#0f172a',
-                marginBottom: '6px',
-              }}
-            >
-              COMMERCIAL INVOICE
-            </div>
-            <table style={{ marginLeft: 'auto', borderCollapse: 'collapse', fontSize: '10.5px' }}>
-              <tbody>
-                <tr>
-                  <td style={{ padding: '1px 10px 1px 0', color: '#475569', fontWeight: 700, textAlign: 'right' }}>
-                    Date
-                  </td>
-                  <td style={{ padding: '1px 0', fontWeight: 700, textAlign: 'right' }}>
-                    {fmtDate(date)}
-                  </td>
-                </tr>
-                <tr>
-                  <td style={{ padding: '1px 10px 1px 0', color: '#475569', fontWeight: 700, textAlign: 'right' }}>
-                    No
-                  </td>
-                  <td style={{ padding: '1px 0', fontWeight: 800, textAlign: 'right', color: '#0f172a' }}>
-                    {docNo || '-'}
-                  </td>
-                </tr>
-                <tr>
-                  <td style={{ padding: '1px 10px 1px 0', color: '#475569', fontWeight: 700, textAlign: 'right' }}>
-                    PO number
-                  </td>
-                  <td style={{ padding: '1px 0', fontWeight: 700, textAlign: 'right' }}>
-                    {poNo || '-'}
-                  </td>
-                </tr>
-                <tr>
-                  <td style={{ padding: '1px 10px 1px 0', color: '#475569', fontWeight: 700, textAlign: 'right' }}>
-                    Sales Order No
-                  </td>
-                  <td style={{ padding: '1px 0', fontWeight: 700, textAlign: 'right' }}>
-                    {orderNo || '-'}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+          <div
+            style={{
+              border: tableBorder,
+              padding: '5px 22px',
+              fontSize: '15px',
+              fontWeight: 800,
+              letterSpacing: '0.8px',
+              textTransform: 'uppercase',
+              textAlign: 'center',
+            }}
+          >
+            COMMERCIAL INVOICE
           </div>
         </div>
 
-        {/* Ship To Block */}
-        <div style={{ marginBottom: '12px' }}>
-          <div style={{ fontWeight: 800, fontSize: '10.5px', color: '#334155', marginBottom: '2px' }}>
-            Ship To
-          </div>
-          <div style={{ fontWeight: 700, fontSize: '12px', color: '#0f172a' }}>
-            {consigneeName}
-          </div>
-          {consigneeAddr && (
-            <div style={{ fontSize: '10.5px', color: '#1e293b', whiteSpace: 'pre-line', maxWidth: '340px' }}>
-              {consigneeAddr}
-            </div>
-          )}
-          {shipToDest && (
-            <div style={{ fontSize: '10.5px', fontWeight: 600, color: '#1e293b' }}>
-              {shipToDest}
-            </div>
-          )}
-        </div>
-
-        {/* 4-Column Shipping Strip */}
-        <table
-          style={{
-            width: '100%',
-            borderCollapse: 'collapse',
-            marginBottom: '12px',
-            border: '1px solid #334155',
-            fontSize: '10px',
-          }}
-        >
-          <thead>
-            <tr style={{ backgroundColor: '#f1f5f9', borderBottom: '1px solid #334155' }}>
-              <th style={{ padding: '5px 8px', textAlign: 'left', borderRight: '1px solid #334155', fontWeight: 800 }}>
-                REQUISITIONER
-              </th>
-              <th style={{ padding: '5px 8px', textAlign: 'left', borderRight: '1px solid #334155', fontWeight: 800 }}>
-                SHIP TO
-              </th>
-              <th style={{ padding: '5px 8px', textAlign: 'left', borderRight: '1px solid #334155', fontWeight: 800 }}>
-                F.O.B / C.I.F
-              </th>
-              <th style={{ padding: '5px 8px', textAlign: 'left', fontWeight: 800 }}>
-                SHIPPING TERMS
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td style={{ padding: '5px 8px', borderRight: '1px solid #334155', fontWeight: 600 }}>
+        {/* 2. TOP SECTION GRID: Ship To on Left + Date / No / PO / Sales Order No on Right */}
+        <div style={{ border: tableBorder, borderBottom: 'none' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1.15fr 0.85fr', borderBottom: tableBorder }}>
+            {/* Left: Ship To */}
+            <div style={{ padding: '8px 10px', borderRight: tableBorder }}>
+              <div style={{ fontWeight: 800, fontSize: '10px', textTransform: 'uppercase', marginBottom: '3px' }}>
+                Ship To:
+              </div>
+              <div style={{ fontWeight: 800, fontSize: '12px', color: '#000000' }}>
                 {consigneeName}
-              </td>
-              <td style={{ padding: '5px 8px', borderRight: '1px solid #334155', fontWeight: 600 }}>
-                {shipToDest || consigneeAddr || '-'}
-              </td>
-              <td style={{ padding: '5px 8px', borderRight: '1px solid #334155', fontWeight: 600 }}>
-                {priceBasis || 'FOB'}
-              </td>
-              <td style={{ padding: '5px 8px', fontWeight: 600 }}>
-                {modeOfPayment || 'TT in Advance'}
-              </td>
-            </tr>
-          </tbody>
-        </table>
+              </div>
+              {consigneeAddr && (
+                <div style={{ fontSize: '10.5px', whiteSpace: 'pre-line', marginTop: '2px' }}>
+                  {consigneeAddr}
+                </div>
+              )}
+              {shipToDest && (
+                <div style={{ fontSize: '10.5px', fontWeight: 700, marginTop: '2px' }}>
+                  {shipToDest}
+                </div>
+              )}
+            </div>
 
-        {/* Line Items Table */}
+            {/* Right: Document Meta */}
+            <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '110px 1fr', borderBottom: '1px solid #cbd5e1', padding: '5px 10px' }}>
+                <span style={{ fontWeight: 700 }}>Date :</span>
+                <span style={{ fontWeight: 700, textAlign: 'right', fontFamily: 'monospace' }}>{fmtDate(date)}</span>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '110px 1fr', borderBottom: '1px solid #cbd5e1', padding: '5px 10px' }}>
+                <span style={{ fontWeight: 700 }}>No :</span>
+                <span style={{ fontWeight: 800, textAlign: 'right', fontFamily: 'monospace' }}>{docNo || '-'}</span>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '110px 1fr', borderBottom: '1px solid #cbd5e1', padding: '5px 10px' }}>
+                <span style={{ fontWeight: 700 }}>PO Number :</span>
+                <span style={{ fontWeight: 700, textAlign: 'right', fontFamily: 'monospace' }}>{poNo || '-'}</span>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '110px 1fr', padding: '5px 10px' }}>
+                <span style={{ fontWeight: 700 }}>Sales Order No :</span>
+                <span style={{ fontWeight: 700, textAlign: 'right', fontFamily: 'monospace' }}>{orderNo || '-'}</span>
+              </div>
+            </div>
+          </div>
+
+          {/* 3. 4-Column Shipping Strip */}
+          <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr 0.8fr 1fr', borderBottom: tableBorder, background: '#f8fafc' }}>
+            <div style={{ padding: '5px 8px', borderRight: tableBorder, fontWeight: 800, fontSize: '9.5px', textTransform: 'uppercase' }}>
+              REQUISITIONER
+            </div>
+            <div style={{ padding: '5px 8px', borderRight: tableBorder, fontWeight: 800, fontSize: '9.5px', textTransform: 'uppercase' }}>
+              SHIP TO
+            </div>
+            <div style={{ padding: '5px 8px', borderRight: tableBorder, fontWeight: 800, fontSize: '9.5px', textTransform: 'uppercase' }}>
+              F.O.B / C.I.F
+            </div>
+            <div style={{ padding: '5px 8px', fontWeight: 800, fontSize: '9.5px', textTransform: 'uppercase' }}>
+              SHIPPING TERMS
+            </div>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr 0.8fr 1fr', borderBottom: tableBorder }}>
+            <div style={{ padding: '6px 8px', borderRight: tableBorder, fontWeight: 600 }}>
+              {consigneeName}
+            </div>
+            <div style={{ padding: '6px 8px', borderRight: tableBorder, fontWeight: 600 }}>
+              {shipToDest || consigneeAddr || '-'}
+            </div>
+            <div style={{ padding: '6px 8px', borderRight: tableBorder, fontWeight: 700 }}>
+              {priceBasis || 'FOB'}
+            </div>
+            <div style={{ padding: '6px 8px', fontWeight: 600 }}>
+              {modeOfPayment || 'TT in Advance'}
+            </div>
+          </div>
+        </div>
+
+        {/* 4. Line Items Table */}
         <table
           style={{
             width: '100%',
             borderCollapse: 'collapse',
-            border: '1px solid #334155',
-            fontSize: '10px',
-            marginBottom: '10px',
+            border: tableBorder,
+            fontSize: '10.5px',
           }}
         >
           <thead>
-            <tr style={{ backgroundColor: '#f1f5f9', borderBottom: '1.5px solid #0f172a' }}>
-              <th style={{ padding: '6px 6px', textAlign: 'center', borderRight: '1px solid #cbd5e1', width: '40px', fontWeight: 800 }}>
+            <tr style={{ background: '#f3f4f6', borderBottom: tableBorder }}>
+              <th style={{ padding: '6px 5px', textAlign: 'center', borderRight: tableBorder, width: '38px', fontWeight: 800 }}>
                 NO&apos;S
               </th>
-              <th style={{ padding: '6px 8px', textAlign: 'left', borderRight: '1px solid #cbd5e1', fontWeight: 800 }}>
+              <th style={{ padding: '6px 8px', textAlign: 'left', borderRight: tableBorder, fontWeight: 800 }}>
                 DESCRIPTION
               </th>
-              <th style={{ padding: '6px 6px', textAlign: 'center', borderRight: '1px solid #cbd5e1', width: '82px', fontWeight: 800 }}>
+              <th style={{ padding: '6px 6px', textAlign: 'center', borderRight: tableBorder, width: '78px', fontWeight: 800 }}>
                 HS Code
               </th>
-              <th style={{ padding: '6px 6px', textAlign: 'center', borderRight: '1px solid #cbd5e1', width: '92px', fontWeight: 800 }}>
+              <th style={{ padding: '6px 6px', textAlign: 'center', borderRight: tableBorder, width: '88px', fontWeight: 800 }}>
                 Country of origin
               </th>
-              <th style={{ padding: '6px 6px', textAlign: 'right', borderRight: '1px solid #cbd5e1', width: '50px', fontWeight: 800 }}>
+              <th style={{ padding: '6px 6px', textAlign: 'right', borderRight: tableBorder, width: '48px', fontWeight: 800 }}>
                 QTY
               </th>
-              <th style={{ padding: '6px 8px', textAlign: 'right', borderRight: '1px solid #cbd5e1', width: '78px', fontWeight: 800 }}>
+              <th style={{ padding: '6px 8px', textAlign: 'right', borderRight: tableBorder, width: '78px', fontWeight: 800 }}>
                 UNIT PRICE
               </th>
               <th style={{ padding: '6px 8px', textAlign: 'right', width: '92px', fontWeight: 800 }}>
@@ -295,31 +296,31 @@ export const CommercialInvoicePrintView: React.FC<CommercialInvoicePrintViewProp
             {items.map((it, idx) => {
               const lineTotal = Number(it.qty || 0) * Number(it.unitPrice || 0);
               return (
-                <tr key={idx} style={{ borderBottom: '1px solid #e2e8f0' }}>
-                  <td style={{ padding: '6px', textAlign: 'center', borderRight: '1px solid #cbd5e1', fontWeight: 700 }}>
+                <tr key={idx} style={{ borderBottom: '1px solid #d1d5db' }}>
+                  <td style={{ padding: '6px 5px', textAlign: 'center', borderRight: tableBorder, fontWeight: 700, verticalAlign: 'top' }}>
                     {idx + 1}
                   </td>
-                  <td style={{ padding: '6px 8px', borderRight: '1px solid #cbd5e1' }}>
-                    <div style={{ fontWeight: 700, color: '#0f172a' }}>{it.description}</div>
+                  <td style={{ padding: '6px 8px', borderRight: tableBorder, verticalAlign: 'top' }}>
+                    <div style={{ fontWeight: 700, color: '#000000' }}>{it.description}</div>
                     {(it.details || it.specifications) && (
-                      <div style={{ fontSize: '9px', color: '#475569', marginTop: '2px' }}>
+                      <div style={{ fontSize: '9.5px', color: '#374151', marginTop: '2px', whiteSpace: 'pre-line' }}>
                         {it.details || it.specifications}
                       </div>
                     )}
                   </td>
-                  <td style={{ padding: '6px', textAlign: 'center', borderRight: '1px solid #cbd5e1', fontFamily: 'monospace' }}>
+                  <td style={{ padding: '6px 6px', textAlign: 'center', borderRight: tableBorder, fontFamily: 'monospace', verticalAlign: 'top' }}>
                     {it.hsCode || '8473-30-90'}
                   </td>
-                  <td style={{ padding: '6px', textAlign: 'center', borderRight: '1px solid #cbd5e1' }}>
+                  <td style={{ padding: '6px 6px', textAlign: 'center', borderRight: tableBorder, verticalAlign: 'top' }}>
                     {it.countryOfOrigin || countryOfExport}
                   </td>
-                  <td style={{ padding: '6px', textAlign: 'right', borderRight: '1px solid #cbd5e1', fontWeight: 700 }}>
+                  <td style={{ padding: '6px 6px', textAlign: 'right', borderRight: tableBorder, fontWeight: 700, fontFamily: 'monospace', verticalAlign: 'top' }}>
                     {it.qty}
                   </td>
-                  <td style={{ padding: '6px 8px', textAlign: 'right', borderRight: '1px solid #cbd5e1', fontFamily: 'monospace' }}>
+                  <td style={{ padding: '6px 8px', textAlign: 'right', borderRight: tableBorder, fontFamily: 'monospace', verticalAlign: 'top' }}>
                     {fmtMoney(it.unitPrice)}
                   </td>
-                  <td style={{ padding: '6px 8px', textAlign: 'right', fontFamily: 'monospace', fontWeight: 700 }}>
+                  <td style={{ padding: '6px 8px', textAlign: 'right', fontFamily: 'monospace', fontWeight: 700, verticalAlign: 'top' }}>
                     {fmtMoney(lineTotal)}
                   </td>
                 </tr>
@@ -327,16 +328,16 @@ export const CommercialInvoicePrintView: React.FC<CommercialInvoicePrintViewProp
             })}
 
             {/* Country of Origin Summary Row */}
-            <tr style={{ borderBottom: '1px solid #cbd5e1' }}>
-              <td style={{ padding: '5px 6px', borderRight: '1px solid #cbd5e1' }} />
-              <td colSpan={6} style={{ padding: '5px 8px', fontWeight: 700, color: '#334155' }}>
+            <tr style={{ borderBottom: tableBorder }}>
+              <td style={{ padding: '5px', borderRight: tableBorder }} />
+              <td colSpan={6} style={{ padding: '5px 8px', fontWeight: 700 }}>
                 Country of Origin - {countryOfExport}
               </td>
             </tr>
 
             {/* Sub Total Row */}
-            <tr style={{ backgroundColor: '#f8fafc', borderTop: '1.5px solid #0f172a' }}>
-              <td colSpan={6} style={{ padding: '7px 10px', textAlign: 'right', fontWeight: 900, fontSize: '11px' }}>
+            <tr style={{ background: '#f8fafc', borderTop: tableBorder }}>
+              <td colSpan={6} style={{ padding: '7px 10px', textAlign: 'right', borderRight: tableBorder, fontWeight: 800, fontSize: '11px' }}>
                 Sub Total ({currency})
               </td>
               <td
@@ -354,21 +355,21 @@ export const CommercialInvoicePrintView: React.FC<CommercialInvoicePrintViewProp
           </tbody>
         </table>
 
-        {/* Optional Note */}
+        {/* Optional Notes */}
         {notes && (
-          <div style={{ marginBottom: '10px', fontSize: '10px', color: '#1e293b', whiteSpace: 'pre-line' }}>
-            <strong>Note- </strong>
+          <div style={{ marginTop: '8px', padding: '6px 10px', border: tableBorder, fontSize: '10px', whiteSpace: 'pre-line' }}>
+            <strong>Note: </strong>
             {notes}
           </div>
         )}
 
-        {/* Beneficiary & Bank Details */}
+        {/* 5. Beneficiary & Bank Details */}
         <div
+          className="print-no-break"
           style={{
             marginTop: '10px',
             padding: '8px 10px',
-            border: '1px solid #cbd5e1',
-            backgroundColor: '#f8fafc',
+            border: tableBorder,
             fontSize: '10px',
             lineHeight: 1.5,
           }}
@@ -381,41 +382,40 @@ export const CommercialInvoicePrintView: React.FC<CommercialInvoicePrintViewProp
           <div><strong>Account No</strong> - 1130095432</div>
           <div><strong>Payment Terms</strong> - {modeOfPayment || 'TT in Advance'}</div>
         </div>
-      </div>
 
-      {/* Signature + Footer */}
-      <div style={{ marginTop: '24px' }}>
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'flex-end',
-            alignItems: 'flex-end',
-            gap: '32px',
-            marginBottom: '18px',
-          }}
-        >
-          <div style={{ textAlign: 'center', minWidth: '180px' }}>
-            <div style={{ borderTop: '1px solid #0f172a', paddingTop: '4px', fontWeight: 700, fontSize: '10px' }}>
-              Authorised Signature
+        {/* 6. Signature + Footer */}
+        <div className="print-no-break" style={{ marginTop: '24px' }}>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'flex-end',
+              alignItems: 'flex-end',
+              gap: '36px',
+              marginBottom: '14px',
+            }}
+          >
+            <div style={{ textAlign: 'center', minWidth: '180px' }}>
+              <div style={{ borderTop: '1px solid #000000', paddingTop: '4px', fontWeight: 700, fontSize: '10px' }}>
+                Authorised Signature
+              </div>
+            </div>
+            <div style={{ fontWeight: 700, fontSize: '10px', fontFamily: 'monospace' }}>
+              Date: {fmtDate(date).replace(/-/g, '/')}
             </div>
           </div>
-          <div style={{ fontWeight: 700, fontSize: '10px' }}>
-            Date &nbsp; {fmtDate(date).replace(/-/g, '/')}
-          </div>
-        </div>
 
-        <div
-          style={{
-            textAlign: 'center',
-            fontWeight: 800,
-            fontSize: '10px',
-            letterSpacing: '0.6px',
-            borderTop: '1px solid #cbd5e1',
-            paddingTop: '8px',
-            color: '#334155',
-          }}
-        >
-          FOR ALL YOUR ENGINEERING SOLUTIONS AND MACHINERY REQUIREMENT.
+          <div
+            style={{
+              textAlign: 'center',
+              fontWeight: 800,
+              fontSize: '10px',
+              letterSpacing: '0.6px',
+              borderTop: tableBorder,
+              paddingTop: '8px',
+            }}
+          >
+            FOR ALL YOUR ENGINEERING SOLUTIONS AND MACHINERY REQUIREMENT.
+          </div>
         </div>
       </div>
     </div>

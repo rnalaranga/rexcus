@@ -11534,27 +11534,59 @@ function formatInvoiceNumber(num: number, padding: number = 4, customPrefix: str
 // -- INVOICES --
 app.get('/api/invoices/next-number', async (req, res) => {
   try {
-    const [rows]: any = await db.query("SELECT next_number, padding, prefix FROM document_sequences WHERE id = 'invoice' LIMIT 1");
+    const seqType = String(req.query.type || 'invoice').trim();
+    const isCommercialSeq = seqType === 'commercial_invoice';
+    const seqId = isCommercialSeq ? 'commercial_invoice' : 'invoice';
+
+    const [rows]: any = await db.query("SELECT next_number, padding, prefix FROM document_sequences WHERE id = ? LIMIT 1", [seqId]);
     let nextNum = 1;
-    let prefix = 'REX_';
+    let prefix = isCommercialSeq ? 'REXF_' : 'REX_';
     let pad = 4;
     if (rows && rows.length > 0) {
       nextNum = Number(rows[0].next_number) || 1;
-      prefix = rows[0].prefix || 'REX_';
+      prefix = rows[0].prefix || prefix;
       pad = Number(rows[0].padding) || 4;
     }
+
+    let custPrefix = String(req.query.customerPrefix || '').trim();
+    const customerIdParam = String(req.query.customerId || '').trim();
+    if (isCommercialSeq && !custPrefix && customerIdParam) {
+      try {
+        const [cRows]: any = await db.query("SELECT prefix FROM customers WHERE id = ? LIMIT 1", [customerIdParam]);
+        if (cRows && cRows.length > 0 && cRows[0].prefix) {
+          custPrefix = String(cRows[0].prefix).trim();
+        }
+      } catch {}
+    }
+    const cleanCustPfx = custPrefix.toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+    const refDate = req.query.date ? new Date(String(req.query.date)) : new Date();
+    const d = isNaN(refDate.getTime()) ? new Date() : refDate;
+    const yy = String(d.getFullYear()).slice(-2);
+    const mmm = d.toLocaleString('en-US', { month: 'short' }).toUpperCase();
+
+    const buildCandidate = (num: number) => {
+      if (isCommercialSeq) {
+        const midPart = (prefix || 'REXF_').trim().replace(/[-_]+$/, '') || 'REXF';
+        const padded = String(num).padStart(pad, '0');
+        return cleanCustPfx
+          ? `${yy}${mmm}_${cleanCustPfx}_${midPart}_${padded}`
+          : `${yy}${mmm}_${midPart}_${padded}`;
+      }
+      return formatInvoiceNumber(num, pad, prefix);
+    };
 
     // Verify against existing invoices to guarantee no collision
     const [invRows]: any = await db.query("SELECT invoiceNo, id FROM invoices");
     const existingSet = new Set((invRows || []).map((r: any) => (r.invoiceNo || r.id || '').toUpperCase()));
-    let candidate = formatInvoiceNumber(nextNum, pad, prefix);
+    let candidate = buildCandidate(nextNum);
     while (existingSet.has(candidate.toUpperCase())) {
       nextNum++;
-      candidate = formatInvoiceNumber(nextNum, pad, prefix);
+      candidate = buildCandidate(nextNum);
     }
 
     const invoiceNo = candidate;
-    res.json({ invoiceNo, nextNumber: nextNum, prefix, padding: pad });
+    res.json({ invoiceNo, nextNumber: nextNum, prefix, padding: pad, customerPrefix: cleanCustPfx || null });
   } catch (error: any) {
     console.error('Error fetching next invoice number:', error);
     res.status(500).json({ error: 'Internal Server Error' });
@@ -11740,6 +11772,19 @@ app.post('/api/invoices', async (req, res) => {
     }
 
     await db.query('INSERT INTO invoices SET ?', safeData);
+
+    // Advance commercial_invoice sequence when a USD Commercial Invoice is saved
+    if (!isProforma && (safeData.invoiceType === 'commercial_invoice' || String(safeData.currency || '').toUpperCase() === 'USD')) {
+      try {
+        const m = String(safeData.invoiceNo || safeData.id || '').match(/(\d+)$/);
+        if (m) {
+          const usedNum = parseInt(m[1], 10);
+          if (!isNaN(usedNum)) {
+            await db.query("UPDATE document_sequences SET next_number = GREATEST(next_number, ?), updated_at = NOW() WHERE id = 'commercial_invoice'", [usedNum + 1]);
+          }
+        }
+      } catch {}
+    }
     
     // Auto GL: Accrual Basis - Record Receivable & Sales
     try {

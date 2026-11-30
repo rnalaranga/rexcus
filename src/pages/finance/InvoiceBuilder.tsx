@@ -1121,10 +1121,32 @@ export const InvoiceBuilder: React.FC = () => {
       .catch(() => {});
   }, []);
 
-  // Fetch next invoice number (sequential format YYMMM_REX_xxxx from document sequences)
+  // Fetch next invoice number (YYMMM_CUSPREFIX_REXF_xxxx for Commercial USD, YYMMM_REX_xxxx for normal)
+  const buildNextInvNoUrl = (overrideCustId?: string, overrideCustPrefix?: string, forceCommercial?: boolean) => {
+    const isPi = Boolean(String(docNo || '').startsWith('PI-'));
+    const isComm =
+      forceCommercial !== undefined
+        ? forceCommercial
+        : !isPi &&
+          (currency === 'USD' ||
+            taxProfileId === 'tp_export_zero_rated' ||
+            Boolean(selectedCustomer?.isForeign) ||
+            selectedCustomer?.currency === 'USD');
+    const base = `${import.meta.env.VITE_API_URL || '/api'}/invoices/next-number`;
+    if (!isComm) return base;
+    const params = new URLSearchParams({ type: 'commercial_invoice' });
+    const cId = overrideCustId !== undefined ? overrideCustId : customerId;
+    const cPfx = overrideCustPrefix !== undefined ? overrideCustPrefix : (selectedCustomer?.prefix || '');
+    if (cId) params.set('customerId', String(cId));
+    if (cPfx) params.set('customerPrefix', String(cPfx));
+    if (date) params.set('date', String(date));
+    return `${base}?${params.toString()}`;
+  };
+
   useEffect(() => {
     if (isEditing || isCustomInvoiceNo) return;
-    fetch(`${import.meta.env.VITE_API_URL || '/api'}/invoices/next-number`)
+    if (String(docNo || '').startsWith('PI-')) return;
+    fetch(buildNextInvNoUrl())
       .then(r => r.json())
       .then(d => { if (d.invoiceNo && !isCustomInvoiceNo && !isEditing) setDocNo(d.invoiceNo); })
       .catch(() => {
@@ -1133,11 +1155,11 @@ export const InvoiceBuilder: React.FC = () => {
         const mmm = d.toLocaleString('en-US', { month: 'short' }).toUpperCase();
         setDocNo(`${yy}${mmm}_REX_0001`);
       });
-  }, [isEditing, isCustomInvoiceNo]);
+  }, [isEditing, isCustomInvoiceNo, currency, taxProfileId, customerId, selectedCustomer?.prefix, selectedCustomer?.isForeign, selectedCustomer?.currency, date]);
 
   const handleGenerateNextNumber = async () => {
     try {
-      const res = await fetch(`${import.meta.env.VITE_API_URL || '/api'}/invoices/next-number`);
+      const res = await fetch(buildNextInvNoUrl());
       if (res.ok) {
         const d = await res.json();
         if (d.invoiceNo) {

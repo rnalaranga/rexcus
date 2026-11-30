@@ -124,7 +124,16 @@ export const Invoices: React.FC = () => {
   const handleGenerateNextForModal = async () => {
     try {
       const invDate = changeNoModalTarget?.date || new Date().toISOString()
-      const res = await fetch(`${import.meta.env.VITE_API_URL || '/api'}/invoices/next-number?date=${encodeURIComponent(invDate)}`)
+      const isComm = Boolean(
+        changeNoModalTarget?.currency === 'USD' ||
+        changeNoModalTarget?.invoiceType === 'commercial_invoice'
+      )
+      const params = new URLSearchParams({ date: invDate })
+      if (isComm) {
+        params.set('type', 'commercial_invoice')
+        if (changeNoModalTarget?.customerId) params.set('customerId', String(changeNoModalTarget.customerId))
+      }
+      const res = await fetch(`${import.meta.env.VITE_API_URL || '/api'}/invoices/next-number?${params.toString()}`)
       if (res.ok) {
         const d = await res.json()
         if (d.invoiceNo) {
