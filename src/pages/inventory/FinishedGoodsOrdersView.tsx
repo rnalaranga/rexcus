@@ -793,6 +793,7 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
     setFormData({
       orderNo: order.orderNo || '',
       orderSource: source,
+      jobCategory: (order.jobCategory || 'standard') as 'standard' | 'foc' | 'sundry' | 'mm_job',
       quoteId: order.quoteId || '',
       quotationNo: order.quotationNo || '',
       productId: order.productId || (source === 'custom_job' ? 'CUSTOM-JOB' : ''),
@@ -4809,13 +4810,13 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
                       onClick={() => {
                         setFormData((prev) => ({
                           ...prev,
-                          jobCategory: tab.id as any,
+                          jobCategory: tab.id as 'standard' | 'foc' | 'sundry' | 'mm_job',
                           ...(tab.id === 'foc'
                             ? {
                                 items: (prev.items || []).map((it: any) => ({ ...it, unitPrice: 0 })),
                                 unitPrice: '0',
-                                taxRate: '0',
-                                taxAmount: '0',
+                                taxRate: 0,
+                                taxAmount: 0,
                               }
                             : {}),
                         }));
