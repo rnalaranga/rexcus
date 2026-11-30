@@ -216,7 +216,7 @@ export const CustomerDetail: React.FC = () => {
       if (res && res.error) {
         throw new Error(res.error || 'Failed to record payment');
       }
-      toast(`Payment of ${formatCurrency(amt)} recorded successfully for Invoice ${paymentInvoice.invoiceNo || paymentInvoice.id}!`, 'success');
+      toast(`Payment of ${formatCurrency(amt, false, paymentInvoice.currency || custCurrency)} recorded successfully for Invoice ${paymentInvoice.invoiceNo || paymentInvoice.id}!`, 'success');
       setPaymentInvoice(null);
       await Promise.all([loadCustomerInvoices(), loadCustomerData(), loadLedgerData(), refetch()]);
     } catch (err: any) {
@@ -431,6 +431,7 @@ export const CustomerDetail: React.FC = () => {
     }
   }
 
+  const custCurrency = (customer?.isForeign || String(customer?.currency || '').toUpperCase() === 'USD') ? 'USD' : (customer?.currency || 'LKR')
   const customerDeals = deals.filter(d => d.customerId === customer.id)
   const customerLeads = leads ? leads.filter((l: any) => l.company?.trim().toLowerCase() === customer?.company?.trim().toLowerCase() || (customer?.email && l.email === customer?.email)) : []
   const wonDeals      = customerDeals.filter(d => d.stage === 'closed_won')
@@ -451,8 +452,8 @@ export const CustomerDetail: React.FC = () => {
     { icon: Building2, label: 'BR Number',       value: customer.brNumber || 'Not Set' },
     { icon: Building2, label: 'VAT Number',      value: customer.vat || 'Not Set' },
     { icon: Building2, label: 'SVAT Number',     value: customer.svat || 'Not Set' },
-    { icon: Building2, label: 'Currency',        value: customer.currency || 'LKR' },
-    { icon: Building2, label: 'Credit Limit',    value: customer.creditLimit ? formatCurrency(customer.creditLimit, false, customer.currency) : 'Not Set' },
+    { icon: Building2, label: 'Currency',        value: custCurrency },
+    { icon: Building2, label: 'Credit Limit',    value: customer.creditLimit ? formatCurrency(customer.creditLimit, false, custCurrency) : 'Not Set' },
     { icon: Building2, label: 'Payment Terms',   value: customer.creditDays ? `${customer.creditDays} Days` : 'Not Set' },
     { icon: User, Users, Trash2, Plus,      label: 'Billing Contact', value: customer.financeContactName ? `${customer.financeContactName} ${customer.financeContactPhone ? `(${customer.financeContactPhone})` : ''}` : 'Not Set' },
     { icon: Mail,      label: 'Billing Email',   value: customer.financeContactEmail || 'Not Set' },
@@ -519,7 +520,7 @@ export const CustomerDetail: React.FC = () => {
             <div>
               <h3 className="text-sm font-bold text-amber-500">Pending Approvals Required</h3>
               <p className="text-xs text-secondary mt-1">
-                {Number(customer.pendingCreditLimit) > 0 && Number(customer.pendingCreditLimit) !== Number(customer.creditLimit) && <span>Requested Limit: {formatCurrency(customer.pendingCreditLimit, false, customer.currency)} &nbsp;&bull;&nbsp; </span>}
+                {Number(customer.pendingCreditLimit) > 0 && Number(customer.pendingCreditLimit) !== Number(customer.creditLimit) && <span>Requested Limit: {formatCurrency(customer.pendingCreditLimit, false, custCurrency)} &nbsp;&bull;&nbsp; </span>}
                 {customer.pendingCreditDays !== null && customer.pendingCreditDays !== customer.creditDays && <span>Requested Period: {customer.pendingCreditDays} Days &nbsp;&bull;&nbsp; </span>}
                 {customer.pendingRequiresAdvance !== null && Boolean(customer.pendingRequiresAdvance) !== Boolean(customer.requiresAdvance) && <span>Requested Advance: {customer.pendingRequiresAdvance ? 'Required' : 'Not Required'}</span>}
               </p>
@@ -579,25 +580,25 @@ export const CustomerDetail: React.FC = () => {
               <div>
                 <p className="text-[10px] text-muted uppercase tracking-widest font-semibold">Total Invoiced</p>
                 <p className="text-lg font-black text-primary mt-0.5">
-                  {formatCurrency(Number(customer.totalInvoiced || customer.lifetimeValue || 0) || liveInvoiceSummary.invoiced, true, customer.currency)}
+                  {formatCurrency(Number(customer.totalInvoiced || customer.lifetimeValue || 0) || liveInvoiceSummary.invoiced, true, custCurrency)}
                 </p>
                 <p className="text-[10px] text-muted font-mono">{customerInvoices.length} Invoices Recorded</p>
               </div>
               <div>
                 <p className="text-[10px] text-muted uppercase tracking-widest font-semibold">Total Collected</p>
                 <p className="text-lg font-black text-emerald-600 dark:text-emerald-400 mt-0.5">
-                  {formatCurrency(Number(customer.totalCollected ?? customer.totalRevenue ?? 0) || liveInvoiceSummary.collected, true, customer.currency)}
+                  {formatCurrency(Number(customer.totalCollected ?? customer.totalRevenue ?? 0) || liveInvoiceSummary.collected, true, custCurrency)}
                 </p>
                 <p className="text-[10px] text-muted">Settled Payments</p>
               </div>
               <div>
                 <p className="text-[10px] text-muted uppercase tracking-widest font-semibold">Outstanding Due</p>
                 <p className={`text-lg font-black mt-0.5 ${(Number(customer.outstandingBalance ?? ledgerData.balance ?? 0) || liveInvoiceSummary.outstanding) > 0 ? 'text-rex-600 dark:text-rex-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
-                  {formatCurrency(Number(customer.outstandingBalance ?? ledgerData.balance ?? 0) || liveInvoiceSummary.outstanding, true, customer.currency)}
+                  {formatCurrency(Number(customer.outstandingBalance ?? ledgerData.balance ?? 0) || liveInvoiceSummary.outstanding, true, custCurrency)}
                 </p>
                 {Number(customer.overdueBalance || 0) > 0 ? (
                   <p className="text-[10px] text-red-500 font-bold">
-                    Overdue: {formatCurrency(customer.overdueBalance, true, customer.currency)}
+                    Overdue: {formatCurrency(customer.overdueBalance, true, custCurrency)}
                   </p>
                 ) : (
                   <p className="text-[10px] text-muted">Current Debt</p>
@@ -613,7 +614,7 @@ export const CustomerDetail: React.FC = () => {
                   )}
                 </div>
                 <p className="text-lg font-bold text-primary mt-0.5">
-                  {Number(customer.creditLimit || 0) > 0 ? formatCurrency(customer.creditLimit, true, customer.currency) : 'No Limit'}
+                  {Number(customer.creditLimit || 0) > 0 ? formatCurrency(customer.creditLimit, true, custCurrency) : 'No Limit'}
                 </p>
                 {Number(customer.creditLimit || 0) > 0 ? (
                   <div className="mt-1">
@@ -626,7 +627,7 @@ export const CustomerDetail: React.FC = () => {
                       />
                     </div>
                     <p className="text-[9.5px] text-muted mt-0.5 truncate">
-                      Available: {formatCurrency(customer.availableCredit ?? Math.max(0, Number(customer.creditLimit) - (customer.outstandingBalance ?? ledgerData.balance ?? 0)), true, customer.currency)}
+                      Available: {formatCurrency(customer.availableCredit ?? Math.max(0, Number(customer.creditLimit) - (customer.outstandingBalance ?? ledgerData.balance ?? 0)), true, custCurrency)}
                     </p>
                   </div>
                 ) : (
@@ -803,7 +804,7 @@ export const CustomerDetail: React.FC = () => {
                       </div>
                       <div className="text-right shrink-0">
                         <p className="text-xs font-mono font-bold text-primary">
-                          {formatCurrency(totalAmt, false, customer.currency)}
+                          {formatCurrency(totalAmt, false, custCurrency)}
                         </p>
                         {so.targetDeliveryDate && (
                           <p className="text-[10px] text-secondary mt-0.5">
@@ -875,11 +876,11 @@ export const CustomerDetail: React.FC = () => {
                       </div>
                       <div className="text-right shrink-0">
                         <p className="text-xs font-mono font-bold text-primary">
-                          {formatCurrency(totalAmt, false, customer.currency)}
+                          {formatCurrency(totalAmt, false, custCurrency)}
                         </p>
                         {balDue > 0 && (
                           <p className="text-[10px] font-mono text-rex-600 dark:text-rex-400 font-semibold mt-0.5">
-                            Due: {formatCurrency(balDue, false, customer.currency)}
+                            Due: {formatCurrency(balDue, false, custCurrency)}
                           </p>
                         )}
                       </div>
@@ -908,7 +909,7 @@ export const CustomerDetail: React.FC = () => {
                     </div>
                     <Badge value={lead.stage} size="sm" />
                     <div className="text-right flex-shrink-0">
-                      <p className="text-xs font-semibold text-rex-600 dark:text-rex-300">{formatCurrency(lead.value, true, customer.currency)}</p>
+                      <p className="text-xs font-semibold text-rex-600 dark:text-rex-300">{formatCurrency(lead.value, true, custCurrency)}</p>
                       <p className="text-[10px] text-muted">{lead.probability}%</p>
                     </div>
                   </div>
@@ -939,7 +940,7 @@ export const CustomerDetail: React.FC = () => {
                     </div>
                     <Badge value={deal.stage.replace('closed_', '')} size="sm" />
                     <div className="text-right flex-shrink-0">
-                      <p className="text-xs font-semibold text-rex-600 dark:text-rex-300">{formatCurrency(deal.value, true, customer.currency)}</p>
+                      <p className="text-xs font-semibold text-rex-600 dark:text-rex-300">{formatCurrency(deal.value, true, custCurrency)}</p>
                       <p className="text-[10px] text-muted">{deal.probability}%</p>
                     </div>
                   </div>
@@ -964,7 +965,7 @@ export const CustomerDetail: React.FC = () => {
                   {formatCurrency(
                     customerOrders.reduce((acc: number, o: any) => acc + Number(o.totalAmount || o.total || 0), 0),
                     false,
-                    customer.currency
+                    custCurrency
                   )}
                 </span>
               </p>
@@ -1090,7 +1091,7 @@ export const CustomerDetail: React.FC = () => {
                             )}
                           </td>
                           <td className="px-4 py-3 text-right font-mono font-bold text-primary whitespace-nowrap">
-                            {formatCurrency(totalAmt, false, customer.currency)}
+                            {formatCurrency(totalAmt, false, custCurrency)}
                           </td>
                           <td className="px-4 py-3 text-center whitespace-nowrap">
                             <Badge variant={statusVariant} size="sm">
@@ -1129,9 +1130,9 @@ export const CustomerDetail: React.FC = () => {
                 Customer Invoices &amp; Billing History
               </h2>
               <p className="text-[11px] text-muted mt-0.5">
-                Total Invoiced: <span className="font-bold font-mono text-primary">{formatCurrency(Number(customer.totalInvoiced || customer.lifetimeValue || 0) || liveInvoiceSummary.invoiced, false, customer.currency)}</span> &bull; 
-                Total Collected: <span className="font-bold font-mono text-emerald-600 dark:text-emerald-400">{formatCurrency(Number(customer.totalCollected ?? customer.totalRevenue ?? 0) || liveInvoiceSummary.collected, false, customer.currency)}</span> &bull; 
-                Outstanding Due: <span className="font-bold font-mono text-rex-600 dark:text-rex-400">{formatCurrency(Number(customer.outstandingBalance ?? ledgerData.balance ?? 0) || liveInvoiceSummary.outstanding, false, customer.currency)}</span>
+                Total Invoiced: <span className="font-bold font-mono text-primary">{formatCurrency(Number(customer.totalInvoiced || customer.lifetimeValue || 0) || liveInvoiceSummary.invoiced, false, custCurrency)}</span> &bull; 
+                Total Collected: <span className="font-bold font-mono text-emerald-600 dark:text-emerald-400">{formatCurrency(Number(customer.totalCollected ?? customer.totalRevenue ?? 0) || liveInvoiceSummary.collected, false, custCurrency)}</span> &bull; 
+                Outstanding Due: <span className="font-bold font-mono text-rex-600 dark:text-rex-400">{formatCurrency(Number(customer.outstandingBalance ?? ledgerData.balance ?? 0) || liveInvoiceSummary.outstanding, false, custCurrency)}</span>
               </p>
             </div>
             <div className="flex items-center gap-2 w-full sm:w-auto">
@@ -1238,15 +1239,15 @@ export const CustomerDetail: React.FC = () => {
                           ) : '-'}
                         </td>
                         <td className="px-4 py-3 text-right font-mono font-bold text-primary">
-                          {formatCurrency(totalAmt, false, customer.currency)}
+                          {formatCurrency(totalAmt, false, custCurrency)}
                         </td>
                         <td className="px-4 py-3 text-right font-mono font-semibold text-emerald-600 dark:text-emerald-400">
-                          {paidAmt > 0 ? formatCurrency(paidAmt, false, customer.currency) : '-'}
+                          {paidAmt > 0 ? formatCurrency(paidAmt, false, custCurrency) : '-'}
                         </td>
                         <td className="px-4 py-3 text-right font-mono font-bold">
                           {balDue > 0 ? (
                             <span className={isOverdue ? 'text-red-600 dark:text-red-400' : 'text-rex-600 dark:text-rex-400'}>
-                              {formatCurrency(balDue, false, customer.currency)}
+                              {formatCurrency(balDue, false, custCurrency)}
                             </span>
                           ) : (
                             <span className="text-emerald-600 font-normal">Rs. 0.00</span>
@@ -1382,7 +1383,7 @@ export const CustomerDetail: React.FC = () => {
                   {canRecordPayment && (
                     <Button variant="primary" size="sm" onClick={() => setShowPaymentModal(true)}>Record Payment</Button>
                   )}
-                  <div className="ml-4 pl-4 border-l border-theme-subtle"><span className="text-muted uppercase tracking-widest text-[9px] mr-2">Outstanding</span> <span className="font-bold text-rex-600 dark:text-rex-400">{formatCurrency(ledgerData.balance || 0, true, customer.currency)}</span></div>
+                  <div className="ml-4 pl-4 border-l border-theme-subtle"><span className="text-muted uppercase tracking-widest text-[9px] mr-2">Outstanding</span> <span className="font-bold text-rex-600 dark:text-rex-400">{formatCurrency(ledgerData.balance || 0, true, custCurrency)}</span></div>
                 </div>
               </div>
               <div className="overflow-x-auto">
@@ -1395,9 +1396,9 @@ export const CustomerDetail: React.FC = () => {
                     <th className="px-4 py-3 text-[10px] font-semibold text-muted uppercase tracking-wider">Date</th>
                     <th className="px-4 py-3 text-[10px] font-semibold text-muted uppercase tracking-wider">Reference</th>
                     <th className="px-4 py-3 text-[10px] font-semibold text-muted uppercase tracking-wider">Description</th>
-                    <th className="px-4 py-3 text-[10px] font-semibold text-muted uppercase tracking-wider text-right">Debit (Rs)</th>
-                    <th className="px-4 py-3 text-[10px] font-semibold text-muted uppercase tracking-wider text-right">Credit (Rs)</th>
-                    <th className="px-4 py-3 text-[10px] font-semibold text-muted uppercase tracking-wider text-right">Balance (Rs)</th>
+                    <th className="px-4 py-3 text-[10px] font-semibold text-muted uppercase tracking-wider text-right">Debit ({custCurrency})</th>
+                    <th className="px-4 py-3 text-[10px] font-semibold text-muted uppercase tracking-wider text-right">Credit ({custCurrency})</th>
+                    <th className="px-4 py-3 text-[10px] font-semibold text-muted uppercase tracking-wider text-right">Balance ({custCurrency})</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1471,7 +1472,7 @@ export const CustomerDetail: React.FC = () => {
                     <div className="flex items-center gap-6">
                       <div className="text-right">
                         <p className="text-[10px] uppercase tracking-wider text-muted font-bold mb-0.5">Amount</p>
-                        <p className="text-sm font-black text-primary font-mono">{formatCurrency(Number(q.totalAmount || 0), false, customer.currency)}</p>
+                        <p className="text-sm font-black text-primary font-mono">{formatCurrency(Number(q.totalAmount || 0), false, custCurrency)}</p>
                       </div>
                       <Button variant="ghost" size="sm" onClick={() => navigate(`/crm/quotations/new/${q.leadId || id}?quoteId=${q.id}`)} className="opacity-0 group-hover:opacity-100 transition-opacity">
                         Open <ArrowRight size={14} className="ml-1" />
@@ -1594,7 +1595,7 @@ export const CustomerDetail: React.FC = () => {
                         </div>
                       </td>
                       <td className="px-4 py-3 text-right font-mono font-bold text-primary">
-                        {formatCurrency(Number(po.totalAmount || 0))}
+                        {formatCurrency(Number(po.totalAmount || 0), false, po.currency || custCurrency)}
                       </td>
                       <td className="px-4 py-3 text-center">
                         <span className="inline-block px-2 py-0.5 text-[10px] font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
@@ -1642,7 +1643,7 @@ export const CustomerDetail: React.FC = () => {
                         </div>
                       </td>
                       <td className="px-4 py-3 text-right font-mono font-bold text-primary">
-                        {formatCurrency(Number(po.totalAmount || 0))}
+                        {formatCurrency(Number(po.totalAmount || 0), false, po.currency || custCurrency)}
                       </td>
                       <td className="px-4 py-3 text-center">
                         <span className="inline-block px-2 py-0.5 text-[10px] font-semibold bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/30">
@@ -2201,7 +2202,7 @@ export const CustomerDetail: React.FC = () => {
               <div className="text-right">
                 <span className="text-muted block text-[10px] font-bold uppercase">Balance Due</span>
                 <span className="font-mono font-bold text-rose-600 text-sm">
-                  {formatCurrency(Math.max(0, Number(paymentInvoice.total || paymentInvoice.amount || 0) - Number(paymentInvoice.paidAmount || 0)))}
+                  {formatCurrency(Math.max(0, Number(paymentInvoice.total || paymentInvoice.amount || 0) - Number(paymentInvoice.paidAmount || 0)), false, paymentInvoice.currency || custCurrency)}
                 </span>
               </div>
             </div>
@@ -2209,7 +2210,7 @@ export const CustomerDetail: React.FC = () => {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <div>
                 <label className="block text-xs font-semibold text-secondary mb-1">
-                  Payment Amount (Rs.) <span className="text-red-500">*</span>
+                  Payment Amount ({paymentInvoice.currency || custCurrency}) <span className="text-red-500">*</span>
                 </label>
                 <input
                   type="number"

@@ -518,15 +518,44 @@ export const ReceivablesHub: React.FC = () => {
     };
   }, [proformaInvoices, salesOrders, customers, quotations]);
 
-  // Summary Metrics
-  const metrics = useMemo(() => {
-    const totalDue = agingData.reduce((s, r) => s + (Number(r.balance) || 0), 0);
-    const overdue90 = agingData.reduce((s, r) => s + (Number(r.bucket90plus) || 0), 0);
-    const current30 = agingData.reduce((s, r) => s + (Number(r.bucket30) || 0), 0);
-    const totalAdvances = paymentReceipts.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+  const resolveAgingCurrency = useCallback((row: any) => {
+    if (String(row?.currency || '').toUpperCase() === 'USD') return 'USD';
+    const c = customers.find((cust: any) => String(cust.id) === String(row?.partyId));
+    if (c && (c.isForeign || String(c.currency || '').toUpperCase() === 'USD')) return 'USD';
+    return row?.currency || 'LKR';
+  }, [customers]);
 
-    return { totalDue, overdue90, current30, totalAdvances };
-  }, [agingData, paymentReceipts]);
+  // Summary Metrics (split LKR & USD cleanly)
+  const metrics = useMemo(() => {
+    let totalDue = 0;
+    let totalDueUsd = 0;
+    let overdue90 = 0;
+    let overdue90Usd = 0;
+    let current30 = 0;
+    let current30Usd = 0;
+
+    agingData.forEach((r: any) => {
+      const isUsd = resolveAgingCurrency(r) === 'USD';
+      if (isUsd) {
+        totalDueUsd += Number(r.balance) || 0;
+        overdue90Usd += Number(r.bucket90plus) || 0;
+        current30Usd += Number(r.bucket30) || 0;
+      } else {
+        totalDue += Number(r.balance) || 0;
+        overdue90 += Number(r.bucket90plus) || 0;
+        current30 += Number(r.bucket30) || 0;
+      }
+    });
+
+    const totalAdvances = paymentReceipts
+      .filter((r: any) => String(r.currency || 'LKR').toUpperCase() !== 'USD')
+      .reduce((s, r) => s + (Number(r.amount) || 0), 0);
+    const totalAdvancesUsd = paymentReceipts
+      .filter((r: any) => String(r.currency || '').toUpperCase() === 'USD')
+      .reduce((s, r) => s + (Number(r.amount) || 0), 0);
+
+    return { totalDue, totalDueUsd, overdue90, overdue90Usd, current30, current30Usd, totalAdvances, totalAdvancesUsd };
+  }, [agingData, paymentReceipts, resolveAgingCurrency]);
 
   // Aging Data Filtering
   const filteredAging = useMemo(() => {
@@ -778,7 +807,7 @@ export const ReceivablesHub: React.FC = () => {
     if (!receipt) return;
     const recNo = receipt.receiptNo || receipt.id;
     const confirmed = await showConfirm(
-      `Are you sure you want to delete Payment Receipt "${recNo}" for ${formatCurrency(Number(receipt.amount || 0))}? This action will reverse any deposit entries and cannot be undone.`,
+      `Are you sure you want to delete Payment Receipt "${recNo}" for ${formatCurrency(Number(receipt.amount || 0), false, receipt.currency || 'LKR')}? This action will reverse any deposit entries and cannot be undone.`,
       'Delete Payment Receipt'
     );
     if (!confirmed) return;
@@ -895,19 +924,26 @@ export const ReceivablesHub: React.FC = () => {
             {row.partyName ? row.partyName.substring(0,2).toUpperCase() : 'CU'}
           </div>
           <div className="min-w-0">
-            <p className="text-sm font-semibold text-primary truncate leading-snug group-hover:text-emerald-600 transition-colors">
-              {row.partyName}
-            </p>
+            <div className="flex items-center gap-1.5">
+              <p className="text-sm font-semibold text-primary truncate leading-snug group-hover:text-emerald-600 transition-colors">
+                {row.partyName}
+              </p>
+              {resolveAgingCurrency(row) === 'USD' && (
+                <span className="px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-500/30 font-mono text-[9px] font-bold shrink-0">
+                  USD
+                </span>
+              )}
+            </div>
             <p className="text-[10px] text-muted truncate mt-0.5 font-mono">Party ID: {row.partyId}</p>
           </div>
         </div>
       )
     },
-    { key: 'bucket30', header: '0-30 Days', align: 'right', sortable: true, render: v => <span className="text-xs text-muted font-mono">{Number(v) > 0 ? formatCurrency(Number(v)) : '-'}</span> },
-    { key: 'bucket60', header: '31-60 Days', align: 'right', sortable: true, render: v => <span className="text-xs text-muted font-mono">{Number(v) > 0 ? formatCurrency(Number(v)) : '-'}</span> },
-    { key: 'bucket90', header: '61-90 Days', align: 'right', sortable: true, render: v => <span className="text-xs text-amber-500 font-mono">{Number(v) > 0 ? formatCurrency(Number(v)) : '-'}</span> },
-    { key: 'bucket90plus', header: '90+ Days (Overdue)', align: 'right', sortable: true, render: v => <span className="text-xs text-red-500 font-bold font-mono">{Number(v) > 0 ? formatCurrency(Number(v)) : '-'}</span> },
-    { key: 'balance', header: 'Total Outstanding', align: 'right', sortable: true, render: v => <span className="text-sm font-black text-emerald-600 font-mono">{formatCurrency(Number(v))}</span> },
+    { key: 'bucket30', header: '0-30 Days', align: 'right', sortable: true, render: (v, row) => <span className="text-xs text-muted font-mono">{Number(v) > 0 ? formatCurrency(Number(v), false, resolveAgingCurrency(row)) : '-'}</span> },
+    { key: 'bucket60', header: '31-60 Days', align: 'right', sortable: true, render: (v, row) => <span className="text-xs text-muted font-mono">{Number(v) > 0 ? formatCurrency(Number(v), false, resolveAgingCurrency(row)) : '-'}</span> },
+    { key: 'bucket90', header: '61-90 Days', align: 'right', sortable: true, render: (v, row) => <span className="text-xs text-amber-500 font-mono">{Number(v) > 0 ? formatCurrency(Number(v), false, resolveAgingCurrency(row)) : '-'}</span> },
+    { key: 'bucket90plus', header: '90+ Days (Overdue)', align: 'right', sortable: true, render: (v, row) => <span className="text-xs text-red-500 font-bold font-mono">{Number(v) > 0 ? formatCurrency(Number(v), false, resolveAgingCurrency(row)) : '-'}</span> },
+    { key: 'balance', header: 'Total Outstanding', align: 'right', sortable: true, render: (v, row) => <span className="text-sm font-black text-emerald-600 font-mono">{formatCurrency(Number(v), false, resolveAgingCurrency(row))}</span> },
     {
       key: 'actions', header: '', align: 'right',
       render: (_, row) => (
@@ -1025,6 +1061,9 @@ export const ReceivablesHub: React.FC = () => {
             <DollarSign size={16} className="text-emerald-500" />
           </div>
           <p className="text-xl font-black text-emerald-600 font-mono mt-1">{formatCurrency(metrics.totalDue)}</p>
+          {metrics.totalDueUsd > 0 && (
+            <p className="text-xs font-bold text-blue-600 dark:text-blue-400 font-mono mt-0.5">+ {formatCurrency(metrics.totalDueUsd, false, 'USD')}</p>
+          )}
           <p className="text-[10px] text-muted mt-0.5">{openInvoices.length} outstanding invoices</p>
         </GlassCard>
 
@@ -1034,6 +1073,9 @@ export const ReceivablesHub: React.FC = () => {
             <Clock size={16} className="text-blue-500" />
           </div>
           <p className="text-xl font-black text-blue-500 font-mono mt-1">{formatCurrency(metrics.current30)}</p>
+          {metrics.current30Usd > 0 && (
+            <p className="text-xs font-bold text-blue-600 dark:text-blue-400 font-mono mt-0.5">+ {formatCurrency(metrics.current30Usd, false, 'USD')}</p>
+          )}
           <p className="text-[10px] text-muted mt-0.5">Within standard trade terms</p>
         </GlassCard>
 
@@ -1043,6 +1085,9 @@ export const ReceivablesHub: React.FC = () => {
             <AlertTriangle size={16} className="text-red-500" />
           </div>
           <p className="text-xl font-black text-red-500 font-mono mt-1">{formatCurrency(metrics.overdue90)}</p>
+          {metrics.overdue90Usd > 0 && (
+            <p className="text-xs font-bold text-blue-600 dark:text-blue-400 font-mono mt-0.5">+ {formatCurrency(metrics.overdue90Usd, false, 'USD')}</p>
+          )}
           <p className="text-[10px] text-muted mt-0.5">High priority follow-up</p>
         </GlassCard>
 

@@ -19213,6 +19213,7 @@ app.get('/api/finance/reports/aging', async (req, res) => {
       SELECT 
         COALESCE(i.customerId, i.leadId, 'WALK-IN') as partyId,
         COALESCE(p.company, p.name, l.company, l.name, 'Direct Customer') as partyName,
+        MAX(CASE WHEN UPPER(COALESCE(i.currency, p.currency, '')) = 'USD' OR p.isForeign = 1 THEN 'USD' ELSE 'LKR' END) as currency,
         SUM(i.total - COALESCE(i.paidAmount, 0)) as balance,
         SUM(CASE WHEN DATEDIFF(NOW(), i.date) <= 30 THEN (i.total - COALESCE(i.paidAmount, 0)) ELSE 0 END) as 'bucket30',
         SUM(CASE WHEN DATEDIFF(NOW(), i.date) BETWEEN 31 AND 60 THEN (i.total - COALESCE(i.paidAmount, 0)) ELSE 0 END) as 'bucket60',
