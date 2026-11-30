@@ -49,7 +49,7 @@ export interface CommercialInvoicePrintViewProps {
   notes?: string;
 }
 
-const fmtUsd = (val: number) =>
+const fmtMoney = (val: number) =>
   Number(val || 0).toLocaleString('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
@@ -65,20 +65,13 @@ export const CommercialInvoicePrintView: React.FC<CommercialInvoicePrintViewProp
   date,
   orderNo,
   poNo,
-  quotationNo,
-  dispatchNo,
-  airWaybillNo,
   countryOfExport = 'Sri Lanka',
-  reasonForExport = 'Commercial Sale / Export',
   countryOfDestination,
-  modeOfPayment = 'T/T',
+  modeOfPayment = 'TT in Advance',
   priceBasis = 'FOB',
   currency = 'USD',
   customer,
   customerAddress,
-  customerPhone,
-  customerVat,
-  importerDetails,
   items = [],
   total,
   notes,
@@ -88,47 +81,20 @@ export const CommercialInvoicePrintView: React.FC<CommercialInvoicePrintViewProp
 
   const logoSrc =
     resolveFileUrl(s.company_logo || s.logo || s.companyLogo || '') || '/rex-logo.png';
-  const companyName = s.company_name || s.companyName || 'Rex Industries (Pvt) Ltd.';
+  const companyName = s.company_name || s.companyName || 'Rex Industries (Pvt) Ltd';
   const companyAddress =
     s.company_address ||
     s.address ||
-    'No. 123, Industrial Zone, Ekala, Ja-Ela, Sri Lanka';
-  const companyPhone = s.company_phone || s.phone || '+94 11 223 4567';
-  const companyVat = s.vat_number || s.vatNo || s.tax_id || '';
+    'No.451/2 , Chilaw Road , Kattuwa , Negombo Sri Lanka';
 
   const consigneeName = customer?.company || customer?.name || 'Consignee';
   const consigneeAddr = customerAddress || customer?.address || '';
-  const consigneeTel = customerPhone || customer?.phone || '';
-  const consigneeTax = customerVat || customer?.vat || '';
+  const shipToDest = countryOfDestination || customer?.country || '';
 
-  const exportRefs = [
-    docNo ? `Inv: ${docNo}` : '',
-    orderNo ? `SO: ${orderNo}` : '',
-    poNo ? `PO: ${poNo}` : '',
-    quotationNo ? `Quote: ${quotationNo}` : '',
-    dispatchNo ? `GP: ${dispatchNo}` : '',
-  ]
-    .filter(Boolean)
-    .join('  |  ');
-
-  const totalPkgs = items.reduce((sum, it) => sum + (Number(it.noOfPkgs) || 0), 0);
-  const totalWeight = items.reduce((sum, it) => sum + (Number(it.weight) || 0), 0);
   const computedTotal =
     Number(total || 0) > 0
       ? Number(total)
       : items.reduce((sum, it) => sum + Number(it.qty || 0) * Number(it.unitPrice || 0), 0);
-
-  const payLower = String(modeOfPayment || '').toLowerCase();
-  const isLC = payLower.includes('l/c') || payLower.includes('lc');
-  const isTT = payLower.includes('t/t') || payLower.includes('tt') || payLower.includes('wire') || payLower.includes('bank');
-  const isOthersPay = !isLC && !isTT;
-
-  const basisUpper = String(priceBasis || 'FOB').toUpperCase();
-  const isFOB = basisUpper.includes('FOB');
-  const isCNF = basisUpper.includes('C&F') || basisUpper.includes('CNF') || basisUpper.includes('C & F');
-  const isCIF = basisUpper.includes('CIF');
-
-  const minRows = Math.max(items.length, 6);
 
   return (
     <div
@@ -137,418 +103,319 @@ export const CommercialInvoicePrintView: React.FC<CommercialInvoicePrintViewProp
       style={{
         width: '210mm',
         minHeight: '297mm',
-        padding: '10mm 10mm',
+        padding: '12mm 14mm',
         fontFamily: 'Arial, Helvetica, sans-serif',
-        fontSize: '10px',
-        lineHeight: 1.3,
+        fontSize: '11px',
+        lineHeight: 1.4,
         boxSizing: 'border-box',
+        display: 'flex',
+        flexDirection: 'column',
+        justifyContent: 'space-between',
       }}
     >
-      {/* Top Header with Company Logo + COMMERCIAL INVOICE Title */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          marginBottom: '6px',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <img
-            src={logoSrc}
-            alt="Company Logo"
-            style={{ height: '38px', width: 'auto', objectFit: 'contain' }}
-          />
-          <div>
-            <div style={{ fontWeight: 800, fontSize: '12px', letterSpacing: '0.3px' }}>
-              {companyName}
-            </div>
-            <div style={{ fontSize: '8.5px', color: '#334155' }}>
-              {companyAddress}
-            </div>
-          </div>
-        </div>
-
-        <div style={{ textAlign: 'center' }}>
-          <div style={{ fontSize: '19px', fontWeight: 900, letterSpacing: '0.8px' }}>
-            COMMERCIAL INVOICE
-          </div>
-        </div>
-
-        <div style={{ textAlign: 'right', fontSize: '8.5px', color: '#334155' }}>
-          <div>(Please complete in English print)</div>
-          <div style={{ fontWeight: 700, marginTop: '2px' }}>CURRENCY: {currency}</div>
-        </div>
-      </div>
-
-      {/* Air Waybill Row */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          borderTop: '1.5px solid #000',
-          paddingTop: '6px',
-          paddingBottom: '6px',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <span style={{ fontWeight: 800, fontSize: '9.5px' }}>INTERNATIONAL AIR WAYBILL NO.</span>
-          <div
-            style={{
-              border: '1.2px solid #000',
-              minWidth: '175px',
-              height: '22px',
-              padding: '3px 6px',
-              fontFamily: 'monospace',
-              fontWeight: 700,
-              fontSize: '10px',
-            }}
-          >
-            {airWaybillNo || ''}
-          </div>
-        </div>
-        <div style={{ textAlign: 'right', fontSize: '8.5px' }}>
-          (NOTE: All shipments must be accompanied by an
-          <br />
-          International Air Waybill &amp; two duplicate copies of CI.)
-        </div>
-      </div>
-
-      {/* Main Boxed Grid */}
-      <table
-        style={{
-          width: '100%',
-          borderCollapse: 'collapse',
-          border: '1.5px solid #000',
-        }}
-      >
-        <tbody>
-          {/* Row 1: Date of Exportation | Shipper's Export References */}
-          <tr>
-            <td
-              style={{
-                width: '50%',
-                borderRight: '1.2px solid #000',
-                borderBottom: '1.2px solid #000',
-                padding: '4px 6px',
-                verticalAlign: 'top',
-              }}
-            >
-              <div style={{ fontWeight: 800, fontSize: '8.5px' }}>DATE OF EXPORTATION</div>
-              <div style={{ fontWeight: 700, fontSize: '10.5px', marginTop: '3px', fontFamily: 'monospace' }}>
-                {fmtDate(date)}
-              </div>
-            </td>
-            <td
-              style={{
-                width: '50%',
-                borderBottom: '1.2px solid #000',
-                padding: '4px 6px',
-                verticalAlign: 'top',
-              }}
-            >
-              <div style={{ fontWeight: 800, fontSize: '8.5px' }}>
-                SHIPPER&apos;S EXPORT REFERENCES <span style={{ fontWeight: 400 }}>(i.e., order no., invoice no.)</span>
-              </div>
-              <div style={{ fontWeight: 700, fontSize: '10px', marginTop: '3px', fontFamily: 'monospace' }}>
-                {exportRefs || docNo}
-              </div>
-            </td>
-          </tr>
-
-          {/* Row 2: Shipper / Exporter | Consignee */}
-          <tr>
-            <td
-              style={{
-                borderRight: '1.2px solid #000',
-                borderBottom: '1.2px solid #000',
-                padding: '5px 6px',
-                verticalAlign: 'top',
-                height: '86px',
-              }}
-            >
-              <div style={{ fontWeight: 800, fontSize: '8.5px' }}>
-                SHIPPER / EXPORTER{' '}
-                <span style={{ fontWeight: 400, fontSize: '7.5px' }}>
-                  (complete name, address, telephone, Business Registration No./ Customs / Tax ID No.)
-                </span>
-              </div>
-              <div style={{ marginTop: '4px', fontSize: '9.5px' }}>
-                <div style={{ fontWeight: 800 }}>{companyName}</div>
-                <div>{companyAddress}</div>
-                <div>Tel: {companyPhone}</div>
-                {companyVat && <div>Tax / VAT / BR No: {companyVat}</div>}
-              </div>
-            </td>
-            <td
-              style={{
-                borderBottom: '1.2px solid #000',
-                padding: '5px 6px',
-                verticalAlign: 'top',
-                height: '86px',
-              }}
-            >
-              <div style={{ fontWeight: 800, fontSize: '8.5px' }}>
-                CONSIGNEE{' '}
-                <span style={{ fontWeight: 400, fontSize: '7.5px' }}>
-                  (complete name, address, telephone, Business Registration No./ Customs / Tax ID No.)
-                </span>
-              </div>
-              <div style={{ marginTop: '4px', fontSize: '9.5px' }}>
-                <div style={{ fontWeight: 800 }}>{consigneeName}</div>
-                {consigneeAddr && <div style={{ whiteSpace: 'pre-line' }}>{consigneeAddr}</div>}
-                {consigneeTel && <div>Tel: {consigneeTel}</div>}
-                {consigneeTax && <div>Tax / VAT ID: {consigneeTax}</div>}
-              </div>
-            </td>
-          </tr>
-
-          {/* Row 3: Country of Export + Reason + Ultimate Destination | Importer */}
-          <tr>
-            <td
-              style={{
-                borderRight: '1.2px solid #000',
-                borderBottom: '1.2px solid #000',
-                padding: 0,
-                verticalAlign: 'top',
-              }}
-            >
-              <div style={{ borderBottom: '1px solid #000', padding: '4px 6px', minHeight: '28px' }}>
-                <div style={{ fontWeight: 800, fontSize: '8.5px' }}>COUNTRY OF EXPORT</div>
-                <div style={{ fontWeight: 700, fontSize: '9.5px', marginTop: '2px' }}>{countryOfExport}</div>
-              </div>
-              <div style={{ borderBottom: '1px solid #000', padding: '4px 6px', minHeight: '32px' }}>
-                <div style={{ fontWeight: 800, fontSize: '8.5px' }}>
-                  REASON FOR EXPORT <span style={{ fontWeight: 400 }}>(e.g. commercial sale, return for repair)</span>
-                </div>
-                <div style={{ fontWeight: 600, fontSize: '9.5px', marginTop: '2px' }}>{reasonForExport}</div>
-              </div>
-              <div style={{ padding: '4px 6px', minHeight: '28px' }}>
-                <div style={{ fontWeight: 800, fontSize: '8.5px' }}>COUNTRY OF ULTIMATE DESTINATION</div>
-                <div style={{ fontWeight: 700, fontSize: '9.5px', marginTop: '2px' }}>
-                  {countryOfDestination || customer?.country || '-'}
-                </div>
-              </div>
-            </td>
-
-            <td
-              style={{
-                borderBottom: '1.2px solid #000',
-                padding: '5px 6px',
-                verticalAlign: 'top',
-              }}
-            >
-              <div style={{ fontWeight: 800, fontSize: '8.5px' }}>
-                IMPORTER - IF OTHER THAN CONSIGNEE{' '}
-                <span style={{ fontWeight: 400, fontSize: '7.5px' }}>(complete name, address and telephone)</span>
-              </div>
-              <div style={{ marginTop: '6px', fontSize: '9.5px', whiteSpace: 'pre-line' }}>
-                {importerDetails || 'Same as Consignee'}
-              </div>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-
-      {/* Line Items Table (11 Columns matching CI PDF) */}
-      <table
-        style={{
-          width: '100%',
-          borderCollapse: 'collapse',
-          borderLeft: '1.5px solid #000',
-          borderRight: '1.5px solid #000',
-          borderBottom: '1.5px solid #000',
-        }}
-      >
-        <thead>
-          <tr style={{ backgroundColor: '#f8fafc', borderBottom: '1.2px solid #000', fontSize: '7.8px', fontWeight: 800 }}>
-            <th style={{ borderRight: '1px solid #000', padding: '4px 3px', width: '7%', textAlign: 'center' }}>
-              COUNTRY<br />OF ORIGIN
-            </th>
-            <th style={{ borderRight: '1px solid #000', padding: '4px 3px', width: '7%', textAlign: 'center' }}>
-              MARKS/<br />NO&apos;S.
-            </th>
-            <th style={{ borderRight: '1px solid #000', padding: '4px 3px', width: '6%', textAlign: 'center' }}>
-              NO. OF<br />PKGS
-            </th>
-            <th style={{ borderRight: '1px solid #000', padding: '4px 3px', width: '8%', textAlign: 'center' }}>
-              TYPE OF<br />PACKAGING
-            </th>
-            <th style={{ borderRight: '1px solid #000', padding: '4px 5px', width: '32%', textAlign: 'left' }}>
-              <div style={{ textAlign: 'center' }}>FULL DESCRIPTION OF GOODS</div>
-              <div style={{ fontWeight: 400, fontSize: '7px', marginTop: '2px', lineHeight: 1.15 }}>
-                What is it? What is it made of? What is it used for?
-              </div>
-            </th>
-            <th style={{ borderRight: '1px solid #000', padding: '4px 3px', width: '8%', textAlign: 'center' }}>
-              HS CODE
-            </th>
-            <th style={{ borderRight: '1px solid #000', padding: '4px 3px', width: '5%', textAlign: 'center' }}>
-              QTY.
-            </th>
-            <th style={{ borderRight: '1px solid #000', padding: '4px 3px', width: '7%', textAlign: 'center' }}>
-              UNIT OF<br />MEASURE
-              <div style={{ fontWeight: 400, fontSize: '6.8px' }}>pcs / set</div>
-            </th>
-            <th style={{ borderRight: '1px solid #000', padding: '4px 3px', width: '6%', textAlign: 'center' }}>
-              WEIGHT
-              <div style={{ fontWeight: 400, fontSize: '6.8px' }}>kg</div>
-            </th>
-            <th style={{ borderRight: '1px solid #000', padding: '4px 3px', width: '7%', textAlign: 'center' }}>
-              UNIT<br />VALUE
-              <div style={{ fontWeight: 400, fontSize: '6.8px' }}>{currency}</div>
-            </th>
-            <th style={{ padding: '4px 3px', width: '7%', textAlign: 'center' }}>
-              TOTAL<br />VALUE
-              <div style={{ fontWeight: 400, fontSize: '6.8px' }}>{currency}</div>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {Array.from({ length: minRows }).map((_, idx) => {
-            const item = items[idx];
-            const lineTotal = item ? Number(item.qty || 0) * Number(item.unitPrice || 0) : 0;
-            return (
-              <tr key={idx} style={{ borderBottom: '1px solid #e2e8f0', height: '30px', verticalAlign: 'top' }}>
-                <td style={{ borderRight: '1px solid #000', padding: '4px 3px', textAlign: 'center', fontSize: '8.5px' }}>
-                  {item ? item.countryOfOrigin || countryOfExport : ''}
-                </td>
-                <td style={{ borderRight: '1px solid #000', padding: '4px 3px', textAlign: 'center', fontSize: '8.5px' }}>
-                  {item ? item.marksAndNos || '-' : ''}
-                </td>
-                <td style={{ borderRight: '1px solid #000', padding: '4px 3px', textAlign: 'center', fontSize: '8.5px', fontFamily: 'monospace' }}>
-                  {item && item.noOfPkgs ? item.noOfPkgs : ''}
-                </td>
-                <td style={{ borderRight: '1px solid #000', padding: '4px 3px', textAlign: 'center', fontSize: '8.5px' }}>
-                  {item ? item.typeOfPackaging || '-' : ''}
-                </td>
-                <td style={{ borderRight: '1px solid #000', padding: '4px 5px', fontSize: '9px' }}>
-                  {item ? (
-                    <div>
-                      <div style={{ fontWeight: 700, whiteSpace: 'pre-line' }}>{item.description}</div>
-                      {item.specifications && (
-                        <div style={{ fontSize: '8px', color: '#334155' }}>{item.specifications}</div>
-                      )}
-                      {item.details && (
-                        <div style={{ fontSize: '8px', color: '#475569' }}>{item.details}</div>
-                      )}
-                    </div>
-                  ) : null}
-                </td>
-                <td style={{ borderRight: '1px solid #000', padding: '4px 3px', textAlign: 'center', fontSize: '8.5px', fontFamily: 'monospace' }}>
-                  {item ? item.hsCode || '' : ''}
-                </td>
-                <td style={{ borderRight: '1px solid #000', padding: '4px 3px', textAlign: 'right', fontSize: '9px', fontFamily: 'monospace', fontWeight: 700 }}>
-                  {item ? item.qty : ''}
-                </td>
-                <td style={{ borderRight: '1px solid #000', padding: '4px 3px', textAlign: 'center', fontSize: '8.5px' }}>
-                  {item ? item.unit || 'pcs' : ''}
-                </td>
-                <td style={{ borderRight: '1px solid #000', padding: '4px 3px', textAlign: 'right', fontSize: '8.5px', fontFamily: 'monospace' }}>
-                  {item && item.weight ? item.weight : ''}
-                </td>
-                <td style={{ borderRight: '1px solid #000', padding: '4px 4px', textAlign: 'right', fontSize: '9px', fontFamily: 'monospace' }}>
-                  {item ? fmtUsd(item.unitPrice) : ''}
-                </td>
-                <td style={{ padding: '4px 4px', textAlign: 'right', fontSize: '9px', fontFamily: 'monospace', fontWeight: 700 }}>
-                  {item ? fmtUsd(lineTotal) : ''}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-
-      {/* Totals Bar */}
-      <table
-        style={{
-          width: '100%',
-          borderCollapse: 'collapse',
-          borderLeft: '1.5px solid #000',
-          borderRight: '1.5px solid #000',
-          borderBottom: '1.5px solid #000',
-        }}
-      >
-        <tbody>
-          <tr>
-            <td style={{ width: '14%', borderRight: '1px solid #000', padding: '4px 5px', fontSize: '8px', color: '#475569' }}>
-              {notes ? `Notes: ${notes}` : ''}
-            </td>
-            <td style={{ width: '12%', borderRight: '1px solid #000', padding: '4px 5px', textAlign: 'center' }}>
-              <div style={{ fontWeight: 800, fontSize: '8px' }}>TOTAL PKGS</div>
-              <div style={{ fontWeight: 700, fontSize: '10px', fontFamily: 'monospace', marginTop: '2px' }}>
-                {totalPkgs > 0 ? totalPkgs : '-'}
-              </div>
-            </td>
-            <td style={{ width: '44%', borderRight: '1px solid #000', padding: '4px 6px' }} />
-            <td style={{ width: '10%', borderRight: '1px solid #000', padding: '4px 5px', textAlign: 'center' }}>
-              <div style={{ fontWeight: 800, fontSize: '8px' }}>TOTAL WEIGHT</div>
-              <div style={{ fontWeight: 700, fontSize: '10px', fontFamily: 'monospace', marginTop: '2px' }}>
-                {totalWeight > 0 ? `${totalWeight} kg` : '-'}
-              </div>
-            </td>
-            <td style={{ width: '8%', borderRight: '1px solid #000', padding: '4px 5px', textAlign: 'center' }}>
-              <div style={{ fontWeight: 800, fontSize: '8px' }}>CURRENCY</div>
-              <div style={{ fontWeight: 800, fontSize: '10.5px', fontFamily: 'monospace', marginTop: '2px' }}>
-                {currency}
-              </div>
-            </td>
-            <td style={{ width: '12%', padding: '4px 6px', textAlign: 'right', backgroundColor: '#f8fafc' }}>
-              <div style={{ fontWeight: 800, fontSize: '8px' }}>TOTAL INVOICE VALUE</div>
-              <div style={{ fontWeight: 900, fontSize: '11.5px', fontFamily: 'monospace', marginTop: '2px' }}>
-                ${fmtUsd(computedTotal)}
-              </div>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-
-      {/* Declaration & Checkboxes */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginTop: '10px', gap: '12px' }}>
-        <div style={{ flex: 1 }}>
-          <div style={{ fontWeight: 800, fontSize: '9px', marginBottom: '26px' }}>
-            I DECLARE ALL THE INFORMATION CONTAINED IN THE INVOICE TO BE TRUE AND CORRECT.
-          </div>
-
-          <div style={{ borderTop: '1.2px solid #000', width: '75%', paddingTop: '3px', fontWeight: 800, fontSize: '8.5px' }}>
-            SIGNATURE OF SHIPPER/EXPORTER
-          </div>
-
-          <div style={{ display: 'flex', gap: '16px', marginTop: '26px' }}>
-            <div style={{ borderTop: '1.2px solid #000', flex: 1, paddingTop: '3px', fontWeight: 800, fontSize: '8.5px' }}>
-              NAME (PLEASE PRINT)
-            </div>
-            <div style={{ borderTop: '1.2px solid #000', flex: 1, paddingTop: '3px', fontWeight: 800, fontSize: '8.5px' }}>
-              TITLE (PLEASE PRINT)
-            </div>
-            <div style={{ borderTop: '1.2px solid #000', width: '110px', paddingTop: '3px', fontWeight: 800, fontSize: '8.5px' }}>
-              DATE: {fmtDate(date)}
-            </div>
-          </div>
-        </div>
-
-        {/* Right Checkboxes: Payment Method & Price Basis */}
+      <div>
+        {/* Top Header: Logo + Company on Left, COMMERCIAL INVOICE + Meta on Right */}
         <div
           style={{
             display: 'flex',
-            border: '1.2px solid #000',
-            fontSize: '8.5px',
+            justifyContent: 'space-between',
+            alignItems: 'flex-start',
+            borderBottom: '2px solid #0f172a',
+            paddingBottom: '10px',
+            marginBottom: '12px',
           }}
         >
-          <div style={{ borderRight: '1.2px solid #000', padding: '5px 8px', minWidth: '88px' }}>
-            <div style={{ fontWeight: 800, marginBottom: '4px' }}>Payment Method</div>
-            <div>[{isLC ? 'X' : ' '}] L/C</div>
-            <div>[{isTT ? 'X' : ' '}] T/T</div>
-            <div>[{isOthersPay ? 'X' : ' '}] Others</div>
-            <div style={{ fontSize: '7px', marginTop: '4px', fontStyle: 'italic' }}>Check if applicable</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <img
+              src={logoSrc}
+              alt="Company Logo"
+              style={{ height: '44px', width: 'auto', objectFit: 'contain' }}
+            />
+            <div>
+              <div style={{ fontWeight: 800, fontSize: '14px', color: '#0f172a' }}>
+                {companyName}
+              </div>
+              <div style={{ fontSize: '9.5px', color: '#334155', maxWidth: '280px' }}>
+                {companyAddress}
+              </div>
+            </div>
           </div>
-          <div style={{ padding: '5px 8px', minWidth: '72px' }}>
-            <div style={{ fontWeight: 800, marginBottom: '4px' }}>Check one</div>
-            <div>[{isFOB ? 'X' : ' '}] F.O.B.</div>
-            <div>[{isCNF ? 'X' : ' '}] C &amp; F</div>
-            <div>[{isCIF ? 'X' : ' '}] C.I.F.</div>
+
+          <div style={{ textAlign: 'right' }}>
+            <div
+              style={{
+                fontSize: '20px',
+                fontWeight: 900,
+                letterSpacing: '0.8px',
+                color: '#0f172a',
+                marginBottom: '6px',
+              }}
+            >
+              COMMERCIAL INVOICE
+            </div>
+            <table style={{ marginLeft: 'auto', borderCollapse: 'collapse', fontSize: '10.5px' }}>
+              <tbody>
+                <tr>
+                  <td style={{ padding: '1px 10px 1px 0', color: '#475569', fontWeight: 700, textAlign: 'right' }}>
+                    Date
+                  </td>
+                  <td style={{ padding: '1px 0', fontWeight: 700, textAlign: 'right' }}>
+                    {fmtDate(date)}
+                  </td>
+                </tr>
+                <tr>
+                  <td style={{ padding: '1px 10px 1px 0', color: '#475569', fontWeight: 700, textAlign: 'right' }}>
+                    No
+                  </td>
+                  <td style={{ padding: '1px 0', fontWeight: 800, textAlign: 'right', color: '#0f172a' }}>
+                    {docNo || '-'}
+                  </td>
+                </tr>
+                <tr>
+                  <td style={{ padding: '1px 10px 1px 0', color: '#475569', fontWeight: 700, textAlign: 'right' }}>
+                    PO number
+                  </td>
+                  <td style={{ padding: '1px 0', fontWeight: 700, textAlign: 'right' }}>
+                    {poNo || '-'}
+                  </td>
+                </tr>
+                <tr>
+                  <td style={{ padding: '1px 10px 1px 0', color: '#475569', fontWeight: 700, textAlign: 'right' }}>
+                    Sales Order No
+                  </td>
+                  <td style={{ padding: '1px 0', fontWeight: 700, textAlign: 'right' }}>
+                    {orderNo || '-'}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
           </div>
+        </div>
+
+        {/* Ship To Block */}
+        <div style={{ marginBottom: '12px' }}>
+          <div style={{ fontWeight: 800, fontSize: '10.5px', color: '#334155', marginBottom: '2px' }}>
+            Ship To
+          </div>
+          <div style={{ fontWeight: 700, fontSize: '12px', color: '#0f172a' }}>
+            {consigneeName}
+          </div>
+          {consigneeAddr && (
+            <div style={{ fontSize: '10.5px', color: '#1e293b', whiteSpace: 'pre-line', maxWidth: '340px' }}>
+              {consigneeAddr}
+            </div>
+          )}
+          {shipToDest && (
+            <div style={{ fontSize: '10.5px', fontWeight: 600, color: '#1e293b' }}>
+              {shipToDest}
+            </div>
+          )}
+        </div>
+
+        {/* 4-Column Shipping Strip */}
+        <table
+          style={{
+            width: '100%',
+            borderCollapse: 'collapse',
+            marginBottom: '12px',
+            border: '1px solid #334155',
+            fontSize: '10px',
+          }}
+        >
+          <thead>
+            <tr style={{ backgroundColor: '#f1f5f9', borderBottom: '1px solid #334155' }}>
+              <th style={{ padding: '5px 8px', textAlign: 'left', borderRight: '1px solid #334155', fontWeight: 800 }}>
+                REQUISITIONER
+              </th>
+              <th style={{ padding: '5px 8px', textAlign: 'left', borderRight: '1px solid #334155', fontWeight: 800 }}>
+                SHIP TO
+              </th>
+              <th style={{ padding: '5px 8px', textAlign: 'left', borderRight: '1px solid #334155', fontWeight: 800 }}>
+                F.O.B / C.I.F
+              </th>
+              <th style={{ padding: '5px 8px', textAlign: 'left', fontWeight: 800 }}>
+                SHIPPING TERMS
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td style={{ padding: '5px 8px', borderRight: '1px solid #334155', fontWeight: 600 }}>
+                {consigneeName}
+              </td>
+              <td style={{ padding: '5px 8px', borderRight: '1px solid #334155', fontWeight: 600 }}>
+                {shipToDest || consigneeAddr || '-'}
+              </td>
+              <td style={{ padding: '5px 8px', borderRight: '1px solid #334155', fontWeight: 600 }}>
+                {priceBasis || 'FOB'}
+              </td>
+              <td style={{ padding: '5px 8px', fontWeight: 600 }}>
+                {modeOfPayment || 'TT in Advance'}
+              </td>
+            </tr>
+          </tbody>
+        </table>
+
+        {/* Line Items Table */}
+        <table
+          style={{
+            width: '100%',
+            borderCollapse: 'collapse',
+            border: '1px solid #334155',
+            fontSize: '10px',
+            marginBottom: '10px',
+          }}
+        >
+          <thead>
+            <tr style={{ backgroundColor: '#f1f5f9', borderBottom: '1.5px solid #0f172a' }}>
+              <th style={{ padding: '6px 6px', textAlign: 'center', borderRight: '1px solid #cbd5e1', width: '40px', fontWeight: 800 }}>
+                NO&apos;S
+              </th>
+              <th style={{ padding: '6px 8px', textAlign: 'left', borderRight: '1px solid #cbd5e1', fontWeight: 800 }}>
+                DESCRIPTION
+              </th>
+              <th style={{ padding: '6px 6px', textAlign: 'center', borderRight: '1px solid #cbd5e1', width: '82px', fontWeight: 800 }}>
+                HS Code
+              </th>
+              <th style={{ padding: '6px 6px', textAlign: 'center', borderRight: '1px solid #cbd5e1', width: '92px', fontWeight: 800 }}>
+                Country of origin
+              </th>
+              <th style={{ padding: '6px 6px', textAlign: 'right', borderRight: '1px solid #cbd5e1', width: '50px', fontWeight: 800 }}>
+                QTY
+              </th>
+              <th style={{ padding: '6px 8px', textAlign: 'right', borderRight: '1px solid #cbd5e1', width: '78px', fontWeight: 800 }}>
+                UNIT PRICE
+              </th>
+              <th style={{ padding: '6px 8px', textAlign: 'right', width: '92px', fontWeight: 800 }}>
+                TOTAL IN {currency}
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((it, idx) => {
+              const lineTotal = Number(it.qty || 0) * Number(it.unitPrice || 0);
+              return (
+                <tr key={idx} style={{ borderBottom: '1px solid #e2e8f0' }}>
+                  <td style={{ padding: '6px', textAlign: 'center', borderRight: '1px solid #cbd5e1', fontWeight: 700 }}>
+                    {idx + 1}
+                  </td>
+                  <td style={{ padding: '6px 8px', borderRight: '1px solid #cbd5e1' }}>
+                    <div style={{ fontWeight: 700, color: '#0f172a' }}>{it.description}</div>
+                    {(it.details || it.specifications) && (
+                      <div style={{ fontSize: '9px', color: '#475569', marginTop: '2px' }}>
+                        {it.details || it.specifications}
+                      </div>
+                    )}
+                  </td>
+                  <td style={{ padding: '6px', textAlign: 'center', borderRight: '1px solid #cbd5e1', fontFamily: 'monospace' }}>
+                    {it.hsCode || '8473-30-90'}
+                  </td>
+                  <td style={{ padding: '6px', textAlign: 'center', borderRight: '1px solid #cbd5e1' }}>
+                    {it.countryOfOrigin || countryOfExport}
+                  </td>
+                  <td style={{ padding: '6px', textAlign: 'right', borderRight: '1px solid #cbd5e1', fontWeight: 700 }}>
+                    {it.qty}
+                  </td>
+                  <td style={{ padding: '6px 8px', textAlign: 'right', borderRight: '1px solid #cbd5e1', fontFamily: 'monospace' }}>
+                    {fmtMoney(it.unitPrice)}
+                  </td>
+                  <td style={{ padding: '6px 8px', textAlign: 'right', fontFamily: 'monospace', fontWeight: 700 }}>
+                    {fmtMoney(lineTotal)}
+                  </td>
+                </tr>
+              );
+            })}
+
+            {/* Country of Origin Summary Row */}
+            <tr style={{ borderBottom: '1px solid #cbd5e1' }}>
+              <td style={{ padding: '5px 6px', borderRight: '1px solid #cbd5e1' }} />
+              <td colSpan={6} style={{ padding: '5px 8px', fontWeight: 700, color: '#334155' }}>
+                Country of Origin - {countryOfExport}
+              </td>
+            </tr>
+
+            {/* Sub Total Row */}
+            <tr style={{ backgroundColor: '#f8fafc', borderTop: '1.5px solid #0f172a' }}>
+              <td colSpan={6} style={{ padding: '7px 10px', textAlign: 'right', fontWeight: 900, fontSize: '11px' }}>
+                Sub Total ({currency})
+              </td>
+              <td
+                style={{
+                  padding: '7px 8px',
+                  textAlign: 'right',
+                  fontWeight: 900,
+                  fontSize: '11.5px',
+                  fontFamily: 'monospace',
+                }}
+              >
+                {fmtMoney(computedTotal)}
+              </td>
+            </tr>
+          </tbody>
+        </table>
+
+        {/* Optional Note */}
+        {notes && (
+          <div style={{ marginBottom: '10px', fontSize: '10px', color: '#1e293b', whiteSpace: 'pre-line' }}>
+            <strong>Note- </strong>
+            {notes}
+          </div>
+        )}
+
+        {/* Beneficiary & Bank Details */}
+        <div
+          style={{
+            marginTop: '10px',
+            padding: '8px 10px',
+            border: '1px solid #cbd5e1',
+            backgroundColor: '#f8fafc',
+            fontSize: '10px',
+            lineHeight: 1.5,
+          }}
+        >
+          <div><strong>Beneficiary Name</strong> - Rex Industries (Pvt) Ltd</div>
+          <div><strong>Beneficiary Bank</strong> - Commercial Bank of Ceylon PLC</div>
+          <div><strong>Beneficiary Address</strong> - No.451/2 , Chilaw Road , Kattuwa , Negombo Sri Lanka</div>
+          <div><strong>Bank Address</strong> - No.24,26,Fernando Avenue , Negombo , Sri Lanka</div>
+          <div><strong>SWIFT Code</strong> - CCEYLKLX</div>
+          <div><strong>Account No</strong> - 1130095432</div>
+          <div><strong>Payment Terms</strong> - {modeOfPayment || 'TT in Advance'}</div>
+        </div>
+      </div>
+
+      {/* Signature + Footer */}
+      <div style={{ marginTop: '24px' }}>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'flex-end',
+            alignItems: 'flex-end',
+            gap: '32px',
+            marginBottom: '18px',
+          }}
+        >
+          <div style={{ textAlign: 'center', minWidth: '180px' }}>
+            <div style={{ borderTop: '1px solid #0f172a', paddingTop: '4px', fontWeight: 700, fontSize: '10px' }}>
+              Authorised Signature
+            </div>
+          </div>
+          <div style={{ fontWeight: 700, fontSize: '10px' }}>
+            Date &nbsp; {fmtDate(date).replace(/-/g, '/')}
+          </div>
+        </div>
+
+        <div
+          style={{
+            textAlign: 'center',
+            fontWeight: 800,
+            fontSize: '10px',
+            letterSpacing: '0.6px',
+            borderTop: '1px solid #cbd5e1',
+            paddingTop: '8px',
+            color: '#334155',
+          }}
+        >
+          FOR ALL YOUR ENGINEERING SOLUTIONS AND MACHINERY REQUIREMENT.
         </div>
       </div>
     </div>
