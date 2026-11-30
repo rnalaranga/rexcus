@@ -2193,6 +2193,7 @@ async function runDatabaseSync() {
     "INSERT INTO document_sequences (id, name, prefix, next_number, padding, include_user_prefix, include_customer_prefix, updated_at) VALUES ('product_quotation', 'Product Quotations', 'PQ', 2206, 4, 0, 1, NOW()) ON DUPLICATE KEY UPDATE name=VALUES(name)",
     "INSERT INTO document_sequences (id, name, prefix, next_number, padding, include_user_prefix, include_customer_prefix, updated_at) VALUES ('sales_order', 'Sales Orders', 'SO-', 1001, 4, 0, 0, NOW()) ON DUPLICATE KEY UPDATE name=VALUES(name)",
     "INSERT INTO document_sequences (id, name, prefix, next_number, padding, include_user_prefix, include_customer_prefix, updated_at) VALUES ('work_order', 'Work Orders', 'WO-', 1001, 4, 0, 0, NOW()) ON DUPLICATE KEY UPDATE name=VALUES(name)",
+    "INSERT IGNORE INTO document_sequences (id, name, prefix, next_number, padding, include_user_prefix, include_customer_prefix, updated_at) VALUES ('commercial_invoice', 'Commercial USD Invoices', 'REXF_', 1, 4, 0, 1, NOW())",
     "INSERT INTO document_sequences (id, name, prefix, next_number, padding, include_user_prefix, include_customer_prefix, updated_at) VALUES ('invoice', 'Tax Invoices', 'REX_', 1, 4, 0, 0, NOW()) ON DUPLICATE KEY UPDATE name=VALUES(name)",
     "INSERT INTO document_sequences (id, name, prefix, next_number, padding, include_user_prefix, include_customer_prefix, updated_at) VALUES ('receipt', 'Payment Receipts', 'REC-', 1000, 4, 0, 0, NOW()) ON DUPLICATE KEY UPDATE name=VALUES(name)",
     "INSERT INTO document_sequences (id, name, prefix, next_number, padding, include_user_prefix, include_customer_prefix, updated_at) VALUES ('customer_grn', 'Customer Samples (GRN)', 'CGRN-', 1001, 4, 0, 0, NOW()) ON DUPLICATE KEY UPDATE name=VALUES(name)",
@@ -3902,6 +3903,19 @@ app.post('/api/sequences/next', async (req, res) => {
       const rawPfx = (seq.prefix || 'REX_').trim();
       const midPart = rawPfx.replace(/[-_]+$/, '') || 'REX';
       formattedNumber = `${yy}${mmm}_${midPart}_${paddedNumber}`;
+    }
+
+    // Special formatting for USD Commercial Invoices ONLY: YYMMM_CUSPREFIX_REXF_xxxx (e.g. 26NOV_LDA_REXF_0001)
+    if (seqType === 'commercial_invoice') {
+      const nowD = new Date();
+      const yy = String(nowD.getFullYear()).slice(-2);
+      const mmm = nowD.toLocaleString('en-US', { month: 'short' }).toUpperCase();
+      const rawPfx = (seq.prefix || 'REXF_').trim();
+      const midPart = rawPfx.replace(/[-_]+$/, '') || 'REXF';
+      const custPart = String(customerPrefix || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+      formattedNumber = custPart
+        ? `${yy}${mmm}_${custPart}_${midPart}_${paddedNumber}`
+        : `${yy}${mmm}_${midPart}_${paddedNumber}`;
     }
 
     if (reserve) {
