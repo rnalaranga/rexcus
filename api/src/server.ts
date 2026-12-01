@@ -6954,7 +6954,13 @@ app.get('/api/gate-passes', async (req, res) => {
       LEFT JOIN leads ql ON q.leadId = ql.id
       ORDER BY gp.createdAt DESC
     `);
-    const mapped = (rows as any[]).map((r: any) => {
+    const seenIds = new Set<string>();
+    const uniqueRows = (rows as any[]).filter((r: any) => {
+      if (!r.id || seenIds.has(r.id)) return false;
+      seenIds.add(r.id);
+      return true;
+    });
+    const mapped = uniqueRows.map((r: any) => {
       const { resolvedCustomerCompany, grnItems, orderItems, orderProductName, orderQty, ...rest } = r;
       let resolvedItems = r.items;
       const isEmptyItems = !resolvedItems || resolvedItems === '[]' || resolvedItems === 'null' || (Array.isArray(resolvedItems) && resolvedItems.length === 0);
