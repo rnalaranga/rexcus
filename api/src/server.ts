@@ -18244,6 +18244,9 @@ app.get('/api/finance/dashboard', async (req, res) => {
     let totalCash = 0;
     let totalAR = 0;
     let totalAP = 0;
+    let totalCashUsd = 0;
+    let totalARUsd = 0;
+    let totalAPUsd = 0;
     let revenue = 0;
     let expenses = 0;
     const cashAccounts: any[] = [];
@@ -18253,19 +18256,34 @@ app.get('/api/finance/dashboard', async (req, res) => {
       const subtype = acc.subtype ? String(acc.subtype).toLowerCase() : '';
       const name = acc.name ? String(acc.name).toLowerCase() : '';
       const bal = Number(acc.balance) || 0;
+      const isUsdAcc = Boolean(
+        String(acc.currency || '').toUpperCase() === 'USD' ||
+        /\(usd\)|\busd\b/i.test(name) ||
+        acc.id === 'acc_1010' ||
+        acc.id === 'acc_1210' ||
+        acc.id === 'acc_2010'
+      );
       
       if (type === 'asset' && (subtype.includes('bank') || subtype.includes('cash') || name.includes('bank') || name.includes('cash'))) {
-        totalCash += bal;
+        if (isUsdAcc) totalCashUsd += bal;
+        else totalCash += bal;
         cashAccounts.push({
           id: acc.id,
           code: acc.code,
           name: acc.name,
+          currency: isUsdAcc ? 'USD' : 'LKR',
           subtype: acc.subtype || 'Cash/Bank',
           balance: bal
         });
       }
-      if (subtype.includes('receivable') || name.includes('receivable')) totalAR += bal;
-      if ((subtype.includes('payable') || name.includes('payable')) && !subtype.includes('tax') && !name.includes('tax')) totalAP += bal;
+      if (subtype.includes('receivable') || name.includes('receivable')) {
+        if (isUsdAcc) totalARUsd += bal;
+        else totalAR += bal;
+      }
+      if ((subtype.includes('payable') || name.includes('payable')) && !subtype.includes('tax') && !name.includes('tax')) {
+        if (isUsdAcc) totalAPUsd += bal;
+        else totalAP += bal;
+      }
       if (type === 'revenue') revenue += bal;
       if (type === 'expense') expenses += bal;
     });
