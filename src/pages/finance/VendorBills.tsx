@@ -426,10 +426,11 @@ export const VendorBills: React.FC = () => {
         const isOpen = openActionId === row.id;
 
         const handleOpenChangeBill = () => {
-          const matchedV = vouchers.find((v: any) =>
-            v.relatedBillId === row.id ||
-            (v.relatedBillNo && (v.relatedBillNo.includes(row.id) || (row.invoiceNo && v.relatedBillNo.includes(row.invoiceNo)))) ||
-            (v.description && (v.description.includes(row.id) || (row.invoiceNo && v.description.includes(row.invoiceNo))))
+          const matchedV = vouchers.find((v: any) => v.relatedBillId === row.id) || vouchers.find((v: any) =>
+            !v.relatedBillId && (
+              (v.relatedBillNo && (v.relatedBillNo.includes(row.id) || (row.invoiceNo && v.relatedBillNo.includes(row.invoiceNo)))) ||
+              (v.description && (v.description.includes(row.id) || (row.invoiceNo && v.description.includes(row.invoiceNo))))
+            )
           );
           setEditingVoucher({
             ...(matchedV || {}),
@@ -616,17 +617,18 @@ export const VendorBills: React.FC = () => {
                   )}
 
                   {paid > 0 && (() => {
-                    const matchedVoucher = vouchers.find((v: any) =>
-                      v.relatedBillId === row.id ||
-                      (v.relatedBillNo && (
-                        v.relatedBillNo === row.id ||
-                        v.relatedBillNo.includes(row.id) ||
-                        (row.invoiceNo && v.relatedBillNo.includes(row.invoiceNo))
-                      )) ||
-                      (v.description && (
-                        v.description.includes(row.id) ||
-                        (row.invoiceNo && v.description.includes(row.invoiceNo))
-                      ))
+                    const matchedVoucher = vouchers.find((v: any) => v.relatedBillId === row.id) || vouchers.find((v: any) =>
+                      !v.relatedBillId && (
+                        (v.relatedBillNo && (
+                          v.relatedBillNo === row.id ||
+                          v.relatedBillNo.includes(row.id) ||
+                          (row.invoiceNo && v.relatedBillNo.includes(row.invoiceNo))
+                        )) ||
+                        (v.description && (
+                          v.description.includes(row.id) ||
+                          (row.invoiceNo && v.description.includes(row.invoiceNo))
+                        ))
+                      )
                     );
                     if (!matchedVoucher) {
                       const fallbackVoucher = {
