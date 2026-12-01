@@ -18321,7 +18321,8 @@ app.get('/api/finance/dashboard', async (req, res) => {
 
     try {
       const [invMonthly]: any = await db.query(`
-        SELECT DATE_FORMAT(COALESCE(date, createdAt), '%Y-%m') as ym, SUM(COALESCE(total, 0)) as rev
+        SELECT DATE_FORMAT(COALESCE(date, createdAt), '%Y-%m') as ym,
+               SUM(CASE WHEN UPPER(COALESCE(currency, '')) = 'USD' THEN COALESCE(total, 0) * COALESCE(NULLIF(exchangeRate, 0), 310) ELSE COALESCE(total, 0) END) as rev
         FROM invoices
         WHERE (isProforma IS NULL OR isProforma = 0)
           AND (invoiceNo NOT LIKE 'PI-%' OR invoiceNo IS NULL)
@@ -18337,7 +18338,8 @@ app.get('/api/finance/dashboard', async (req, res) => {
 
     try {
       const [billMonthly]: any = await db.query(`
-        SELECT DATE_FORMAT(COALESCE(date, createdAt), '%Y-%m') as ym, SUM(COALESCE(amount, 0)) as exp
+        SELECT DATE_FORMAT(COALESCE(date, createdAt), '%Y-%m') as ym,
+               SUM(CASE WHEN UPPER(COALESCE(currency, '')) = 'USD' THEN COALESCE(amount, 0) * COALESCE(NULLIF(exchangeRate, 0), 310) ELSE COALESCE(amount, 0) END) as exp
         FROM supplier_bills
         WHERE COALESCE(date, createdAt) >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH)
         GROUP BY ym
@@ -18381,6 +18383,7 @@ app.get('/api/finance/dashboard', async (req, res) => {
     try {
       const [unpaidInvs]: any = await db.query(`
         SELECT i.id, i.invoiceNo, i.date, i.dueDate, i.total, COALESCE(i.paidAmount, 0) as paidAmount,
+               i.currency, i.exchangeRate,
                COALESCE(NULLIF(TRIM(c.company), ''), NULLIF(TRIM(l.company), ''), NULLIF(TRIM(i.customerCompany), ''), i.customerName, 'Customer') as partyName,
                DATEDIFF(NOW(), COALESCE(i.dueDate, i.date, i.createdAt)) as overdueDays
         FROM invoices i
@@ -18393,7 +18396,10 @@ app.get('/api/finance/dashboard', async (req, res) => {
       `);
       const debtorMap = new Map<string, { name: string; due: number; overdue: number; count: number }>();
       (unpaidInvs || []).forEach((inv: any) => {
-        const due = Math.max(0, Number(inv.total || 0) - Number(inv.paidAmount || 0));
+        const rawDue = Math.max(0, Number(inv.total || 0) - Number(inv.paidAmount || 0));
+        const isUsd = String(inv.currency || '').toUpperCase() === 'USD';
+        const rate = Number(inv.exchangeRate || 0) > 0 ? Number(inv.exchangeRate) : 310;
+        const due = isUsd ? rawDue * rate : rawDue;
         const od = Number(inv.overdueDays || 0);
         if (od <= 0) arAgingSummary.current += due;
         else if (od <= 30) { arAgingSummary.days1_30 += due; arAgingSummary.totalOverdue += due; }
