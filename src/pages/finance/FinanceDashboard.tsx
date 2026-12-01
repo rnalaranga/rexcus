@@ -19,6 +19,7 @@ import {
   ArrowRight,
   Clock,
   ShieldCheck,
+  Info,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
