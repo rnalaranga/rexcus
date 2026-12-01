@@ -47,6 +47,7 @@ export interface CommercialInvoicePrintViewProps {
   items: CommercialInvoiceItem[];
   total: number;
   notes?: string;
+  specialNote?: string;
 }
 
 const fmtMoney = (val: number) =>
@@ -75,6 +76,7 @@ export const CommercialInvoicePrintView: React.FC<CommercialInvoicePrintViewProp
   items = [],
   total,
   notes,
+  specialNote,
 }) => {
   const { settings } = useSettings();
   const s: any = settings || {};
@@ -382,8 +384,15 @@ export const CommercialInvoicePrintView: React.FC<CommercialInvoicePrintViewProp
           <div><strong>Bank Address</strong> - No.24,26,Fernando Avenue , Negombo , Sri Lanka</div>
           <div><strong>SWIFT Code</strong> - CCEYLKLX</div>
           <div><strong>Account No</strong> - 1130095432</div>
-          <div><strong>Payment Terms</strong> - {modeOfPayment || 'TT in Advance'}</div>
         </div>
+
+        {/* Special Note (Commercial Invoice Only) */}
+        {specialNote && (
+          <div style={{ marginTop: '10px', padding: '8px 10px', border: tableBorder, fontSize: '10px', whiteSpace: 'pre-line' }}>
+            <strong>Special Note: </strong>
+            {specialNote}
+          </div>
+        )}
 
         {/* 6. Signature + Footer */}
         <div className="print-no-break" style={{ marginTop: '52px' }}>
