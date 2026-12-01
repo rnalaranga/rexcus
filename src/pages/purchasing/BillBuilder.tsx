@@ -201,9 +201,17 @@ export const BillBuilder: React.FC = () => {
           hasParsedItems &&
           Math.abs(parsedItemsSum - loadedAmount) < 0.1
         );
-        // If no line items, use subtotal as base amount when tax was added on top (not inclusive)
-        if (!hasParsedItems && hasTax && !effectiveIsInclusive && loadedSubtotal > 0) {
-          setAmount(loadedSubtotal);
+        // Use net base amount when tax was added on top (not inclusive) so VAT is not added twice
+        if (hasTax && !effectiveIsInclusive) {
+          if (loadedSubtotal > 0) {
+            setAmount(loadedSubtotal);
+          } else if (hasParsedItems && parsedItemsSum > 0) {
+            setAmount(parsedItemsSum);
+          } else if (Number(existing.taxAmount || 0) > 0) {
+            setAmount(Math.max(0, Math.round((loadedAmount - Number(existing.taxAmount || 0)) * 100) / 100));
+          } else {
+            setAmount(loadedAmount);
+          }
         } else {
           setAmount(loadedAmount);
         }
