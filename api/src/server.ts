@@ -19487,7 +19487,7 @@ app.get('/api/finance/reports/aging', async (req, res) => {
         SUM(CASE WHEN DATEDIFF(NOW(), COALESCE(l.date, s.createdAt)) BETWEEN 61 AND 90 THEN (COALESCE(l.debit, 0) - COALESCE(l.credit, 0)) ELSE 0 END) as 'bucket90',
         (SUM(CASE WHEN DATEDIFF(NOW(), COALESCE(l.date, s.createdAt)) > 90 THEN (COALESCE(l.debit, 0) - COALESCE(l.credit, 0)) ELSE 0 END) + COALESCE(s.openingBalance, 0)) as 'bucket90plus'
       FROM suppliers s
-      LEFT JOIN supplier_ledger l ON s.id = l.supplierId
+      LEFT JOIN supplier_ledger l ON s.id = l.supplierId AND (l.type IS NULL OR l.type != 'advance')
       GROUP BY s.id, s.name, s.openingBalance, s.createdAt
       HAVING balance > 0
       `;
