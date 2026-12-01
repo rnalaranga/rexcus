@@ -60,6 +60,7 @@ export const VendorBills: React.FC = () => {
   const [linkingVoucherId, setLinkingVoucherId] = useState<string | null>(null);
   const [roundOffBill, setRoundOffBill] = useState<any | null>(null);
   const [roundOffAccountId, setRoundOffAccountId] = useState<string>('');
+  const [roundOffSearch, setRoundOffSearch] = useState<string>('');
   const [roundingOff, setRoundingOff] = useState(false);
 
   const loadVouchers = () => {
@@ -1191,18 +1192,41 @@ export const VendorBills: React.FC = () => {
                 <label className="block text-[11px] font-bold text-muted uppercase mb-1">
                   Select Chart of Accounts (Round-Off Account) *
                 </label>
-                <select
-                  value={roundOffAccountId}
-                  onChange={e => setRoundOffAccountId(e.target.value)}
-                  className="w-full bg-surface2 border border-theme-subtle rounded-lg px-3 py-2 text-xs text-primary outline-none"
-                >
-                  <option value="">-- Select Account --</option>
-                  {accounts.map((acc: any) => (
-                    <option key={acc.id} value={acc.id}>
-                      {acc.code ? `${acc.code} - ` : ''}{acc.name} ({acc.type})
-                    </option>
-                  ))}
-                </select>
+                <input
+                  type="text"
+                  value={roundOffSearch}
+                  onChange={e => setRoundOffSearch(e.target.value)}
+                  placeholder="Type to search GL account (e.g. Rounding, Expense, 5000)..."
+                  className="w-full bg-surface2 border border-theme-subtle rounded-lg px-3 py-2 text-xs text-primary outline-none mb-2"
+                />
+                <div className="max-h-44 overflow-y-auto border border-theme-subtle rounded-lg divide-y divide-theme-subtle/50 bg-surface2/40">
+                  {accounts
+                    .filter((acc: any) => {
+                      const q = roundOffSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        String(acc.name || '').toLowerCase().includes(q) ||
+                        String(acc.code || '').toLowerCase().includes(q) ||
+                        String(acc.type || '').toLowerCase().includes(q)
+                      );
+                    })
+                    .map((acc: any) => (
+                      <button
+                        key={acc.id}
+                        type="button"
+                        onClick={() => {
+                          setRoundOffAccountId(acc.id);
+                          setRoundOffSearch(`${acc.code ? `${acc.code} - ` : ''}${acc.name}`);
+                        }}
+                        className={`w-full text-left px-3 py-2 text-xs flex items-center justify-between hover:bg-indigo-500/10 transition-colors ${
+                          roundOffAccountId === acc.id ? 'bg-indigo-500/15 text-indigo-500 font-bold' : 'text-primary'
+                        }`}
+                      >
+                        <span>{acc.code ? `${acc.code} - ` : ''}{acc.name}</span>
+                        <span className="text-[10px] text-muted uppercase">{acc.type}</span>
+                      </button>
+                    ))}
+                </div>
               </div>
               <div className="flex justify-end gap-2 pt-2">
                 <Button variant="ghost" size="sm" onClick={() => setRoundOffBill(null)}>Cancel</Button>
