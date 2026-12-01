@@ -349,7 +349,8 @@ export const VendorBills: React.FC = () => {
       render: (val, row) => {
         const total = Number(row.amount || row.totalAmount || 0);
         const paid = Number(row.paidAmount || 0);
-        const due = Math.max(0, total - paid);
+        const rawDue = Math.max(0, total - paid);
+        const due = rawDue < 1 ? 0 : rawDue;
         if (due <= 0 || row.status === 'paid') {
           return <Badge value="Paid" variant="success" size="sm" />;
         }

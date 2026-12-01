@@ -522,6 +522,16 @@ export const MultiBillSettlementModal: React.FC<MultiBillSettlementModalProps> =
                     Pay All Full
                   </button>
                 )}
+                {Number(totalAmount || 0) > 0 && Number(totalAmount || 0) % 1 !== 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handleTotalAmountChange(String(Math.round(Number(totalAmount || 0))))}
+                    className="text-[10px] text-emerald-500 hover:text-emerald-400 font-bold underline ml-2"
+                    title="Round off payment amount to nearest whole rupee"
+                  >
+                    Round Off
+                  </button>
+                )}
               </label>
               <input
                 type="number"
