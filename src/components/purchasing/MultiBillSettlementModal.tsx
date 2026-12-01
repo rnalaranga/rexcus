@@ -544,11 +544,30 @@ export const MultiBillSettlementModal: React.FC<MultiBillSettlementModalProps> =
             </div>
           </div>
 
-          {/* Supplier Set-off Mode Indicator */}
+          {/* Supplier Set-off Mode Indicator & Account Selector */}
           {paymentMethod === 'Advance Offset' && (
-            <div className="p-2.5 bg-amber-500/10 border border-amber-500/30 rounded-lg text-amber-600 dark:text-amber-400 text-xs flex items-center gap-2">
-              <Sparkles size={14} className="shrink-0" />
-              <span>★ <strong>Supplier Set-off Mode:</strong> Clears the vendor bill balance by setting off directly against the selected Advance / Prepayment GL Account (e.g. 1450 Advance to Suppliers).</span>
+            <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-lg text-amber-600 dark:text-amber-400 text-xs space-y-2">
+              <div className="flex items-center gap-2">
+                <Sparkles size={14} className="shrink-0" />
+                <span>★ <strong>Supplier Set-off Mode:</strong> Clears the vendor bill balance by setting off against the selected Set-Off GL Account.</span>
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-amber-700 dark:text-amber-300 mb-1">
+                  Set-Off GL Account *
+                </label>
+                <select
+                  value={creditAccountId}
+                  onChange={e => setCreditAccountId(e.target.value)}
+                  className="w-full bg-surface border border-amber-500/40 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-primary outline-none"
+                >
+                  <option value="">-- Select Set-Off Account --</option>
+                  {accounts.map((acc: any) => (
+                    <option key={acc.id} value={acc.id}>
+                      {acc.code ? `${acc.code} - ` : ''}{acc.name} ({acc.type})
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
           )}
 
