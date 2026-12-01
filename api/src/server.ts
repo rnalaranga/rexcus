@@ -10860,6 +10860,23 @@ app.post('/api/purchasing/bills/:id/round-off', async (req, res) => {
     }
 
     await db.query('UPDATE supplier_bills SET paidAmount = ?, status = ? WHERE id = ?', [total, 'paid', billId]);
+    await db.query(
+      'INSERT INTO supplier_ledger (id, supplierId, date, type, amount, referenceNo, description, debit, credit, paymentMethod, voucherNo, billId) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [
+        `SL-RO-${Date.now()}`,
+        bill.supplierId || null,
+        today,
+        'payment',
+        absDiff,
+        jeId,
+        desc,
+        diff < 0 ? absDiff : 0,
+        diff > 0 ? absDiff : 0,
+        'Round Off',
+        jeId,
+        billId
+      ]
+    );
     res.json({ success: true, diff, journalEntryId: jeId });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
