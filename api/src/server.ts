@@ -10842,7 +10842,7 @@ app.post('/api/purchasing/bills/:id/round-off', async (req, res) => {
     if (diff > 0) {
       // Bill amount > paidAmount: clear remaining AP (Debit AP, Credit Round-Off Account)
       await db.query(
-        'INSERT INTO journal_lines (id, journalId, accountId, debit, credit, description, partyId, partyType) VALUES (?, ?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO journal_lines (id, entryId, accountId, debit, credit, description, partyId, partyType) VALUES (?, ?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?, ?)',
         [
           `JL-${jeId}-1`, jeId, 'acc_2000', absDiff, 0, desc, bill.supplierId || null, 'Supplier',
           `JL-${jeId}-2`, jeId, roundOffAccountId, 0, absDiff, desc, bill.supplierId || null, 'Supplier'
@@ -10851,7 +10851,7 @@ app.post('/api/purchasing/bills/:id/round-off', async (req, res) => {
     } else {
       // paidAmount > Bill amount: Debit Round-Off Account, Credit AP
       await db.query(
-        'INSERT INTO journal_lines (id, journalId, accountId, debit, credit, description, partyId, partyType) VALUES (?, ?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO journal_lines (id, entryId, accountId, debit, credit, description, partyId, partyType) VALUES (?, ?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?, ?)',
         [
           `JL-${jeId}-1`, jeId, roundOffAccountId, absDiff, 0, desc, bill.supplierId || null, 'Supplier',
           `JL-${jeId}-2`, jeId, 'acc_2000', 0, absDiff, desc, bill.supplierId || null, 'Supplier'
