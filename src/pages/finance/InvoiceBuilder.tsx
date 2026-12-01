@@ -2015,6 +2015,10 @@ export const InvoiceBuilder: React.FC = () => {
                       <option value="Credit / Debit Card">Credit / Debit Card</option>
                       <option value="Mobile Payment">Mobile Payment</option>
                       <option value="Online Payment">Online Payment</option>
+                      <option value="LC">LC</option>
+                      <option value="TT">TT</option>
+                      <option value="FOB">FOB</option>
+                      <option value="CIF">CIF</option>
                     </select>
                   </div>
 
