@@ -33,6 +33,8 @@ export const MultiBillSettlementModal: React.FC<MultiBillSettlementModalProps> =
 }) => {
   // Selected Supplier ID
   const [selectedSupplierId, setSelectedSupplierId] = useState<string>('');
+  const [postRoundOff, setPostRoundOff] = useState<boolean>(false);
+  const [roundOffAccountId, setRoundOffAccountId] = useState<string>('');
 
   // Payment Form Fields
   const [paymentDate, setPaymentDate] = useState<string>(
@@ -379,6 +381,27 @@ export const MultiBillSettlementModal: React.FC<MultiBillSettlementModalProps> =
             depositSlip: depositSlip || undefined,
             allocations: payloadAllocations
           });
+
+      const unallocatedAmt = Math.round(((parseFloat(totalAmount || '0') || 0) - totalAllocated) * 100) / 100;
+      if (postRoundOff && roundOffAccountId && unallocatedAmt > 0 && creditAccountId) {
+        const jeId = `JE-RO-${Date.now()}`;
+        await fetch(`${import.meta.env.VITE_API_URL || '/api'}/finance/journal-entries`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: jeId,
+            date: paymentDate,
+            reference: referenceNo || jeId,
+            description: `Payment Round-off (${activeSupplier?.company || activeSupplier?.name || selectedSupplierId})`,
+            totalAmount: unallocatedAmt,
+            status: 'posted',
+            lines: [
+              { accountId: roundOffAccountId, debit: unallocatedAmt, credit: 0, description: 'Payment Round-off' },
+              { accountId: creditAccountId, debit: 0, credit: unallocatedAmt, description: 'Payment Round-off' }
+            ]
+          })
+        });
+      }
 
       onSuccess(result);
       onClose();
@@ -829,6 +852,36 @@ export const MultiBillSettlementModal: React.FC<MultiBillSettlementModalProps> =
               </span>
             </div>
           </div>
+
+          {Math.round(((parseFloat(totalAmount || '0') || 0) - totalAllocated) * 100) / 100 > 0 && (
+            <div className="px-4 py-2.5 bg-indigo-500/10 border-t border-indigo-500/20 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <label className="flex items-center gap-2 text-xs font-semibold text-primary cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={postRoundOff}
+                  onChange={e => setPostRoundOff(e.target.checked)}
+                  className="rounded border-theme-subtle"
+                />
+                <span>
+                  Post Remaining ({formatCurrency(Math.round(((parseFloat(totalAmount || '0') || 0) - totalAllocated) * 100) / 100, true)}) to Round-Off GL Account
+                </span>
+              </label>
+              {postRoundOff && (
+                <select
+                  value={roundOffAccountId}
+                  onChange={e => setRoundOffAccountId(e.target.value)}
+                  className="bg-surface border border-indigo-500/40 rounded-lg px-2.5 py-1 text-xs text-primary outline-none min-w-[220px]"
+                >
+                  <option value="">-- Select Round-Off GL Account --</option>
+                  {accounts.map((acc: any) => (
+                    <option key={acc.id} value={acc.id}>
+                      {acc.code ? `${acc.code} - ` : ''}{acc.name} ({acc.type})
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Notes */}
@@ -856,7 +909,7 @@ export const MultiBillSettlementModal: React.FC<MultiBillSettlementModalProps> =
             disabled={submitting || totalAllocated <= 0}
             className="px-5 bg-amber-600 hover:bg-amber-700 text-white font-bold"
           >
-            {submitting ? 'Recording Settlement...' : `Confirm Payment of ${formatCurrency(totalAllocated || parseFloat(totalAmount || '0'))}`}
+            {submitting ? 'Recording Settlement...' : `Confirm Payment of ${formatCurrency(postRoundOff && roundOffAccountId ? (parseFloat(totalAmount || '0') || totalAllocated) : (totalAllocated || parseFloat(totalAmount || '0')))}`}
           </Button>
         </div>
       </form>
