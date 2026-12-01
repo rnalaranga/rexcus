@@ -1540,8 +1540,10 @@ async function runDatabaseSync() {
     await db.query(`INSERT IGNORE INTO chart_of_accounts (id, code, name, type, subtype, balance, isTaxAccount, includeInBalanceSheet, createdAt) VALUES ('acc_1450', '1450', 'Advance to Suppliers / Prepayments', 'Asset', 'Current Asset', 0.00, 0, 1, NOW())`);
     await db.query(`INSERT IGNORE INTO chart_of_accounts (id, code, name, type, subtype, balance, isTaxAccount, includeInBalanceSheet, createdAt) VALUES ('acc_1210', '1210', 'Accounts Receivable (USD)', 'Asset', 'Accounts Receivable', 0.00, 0, 1, NOW())`);
     await db.query(`INSERT IGNORE INTO chart_of_accounts (id, code, name, type, subtype, balance, isTaxAccount, includeInBalanceSheet, createdAt) VALUES ('acc_2010', '2010', 'Accounts Payable (USD)', 'Liability', 'Current Liability', 0.00, 0, 1, NOW())`);
+    await db.query(`INSERT IGNORE INTO chart_of_accounts (id, code, name, type, subtype, balance, isTaxAccount, includeInBalanceSheet, createdAt) VALUES ('acc_3010', '3010', 'USD Sales', 'Revenue', 'Sales', 0.00, 0, 1, NOW())`);
     await db.query(`INSERT INTO settings (id, val) VALUES ('usd_master_account_id', 'acc_1010') ON DUPLICATE KEY UPDATE val=val`);
     await db.query(`INSERT INTO settings (id, val) VALUES ('default_usd_ar_account_id', 'acc_1210') ON DUPLICATE KEY UPDATE val=val`);
+    await db.query(`INSERT INTO settings (id, val) VALUES ('default_usd_sales_account_id', 'acc_3010') ON DUPLICATE KEY UPDATE val=val`);
     await db.query(`INSERT INTO settings (id, val) VALUES ('default_supplier_advance_account_id', 'acc_1450') ON DUPLICATE KEY UPDATE val=val`);
     await db.query(`INSERT INTO settings (id, val) VALUES ('default_customer_advance_account_id', 'acc_2150') ON DUPLICATE KEY UPDATE val=val`);
     await db.query(`INSERT INTO settings (id, val) VALUES ('default_usd_ap_account_id', 'acc_2010') ON DUPLICATE KEY UPDATE val=val`);
@@ -11791,29 +11793,42 @@ app.post('/api/invoices', async (req, res) => {
     // Auto GL: Accrual Basis - Record Receivable & Sales
     try {
       const [invMapRows]: any = await db.query(
-        "SELECT id, val FROM settings WHERE id IN ('default_sales_account_id', 'default_ar_account_id', 'default_usd_ar_account_id', 'default_vat_output_account_id', 'default_sscl_payable_account_id', 'default_customer_advance_account_id', 'default_opening_equity_account_id')"
+        "SELECT id, val FROM settings WHERE id IN ('default_sales_account_id', 'default_usd_sales_account_id', 'default_ar_account_id', 'default_usd_ar_account_id', 'default_vat_output_account_id', 'default_sscl_payable_account_id', 'default_customer_advance_account_id', 'default_opening_equity_account_id')"
       );
       const invAccMap: Record<string, string> = {};
       (invMapRows || []).forEach((r: any) => { if (r.val) invAccMap[r.id] = r.val; });
-
-      let salesAccId = invAccMap.default_sales_account_id || null;
-      let salesAcc: any[] = [];
-      if (salesAccId) {
-        const [rows]: any = await db.query('SELECT id FROM chart_of_accounts WHERE id = ? LIMIT 1', [salesAccId]);
-        if (rows.length) salesAcc = rows;
-      }
-      if (salesAcc.length === 0) {
-        salesAcc = await db.query(
-          'SELECT id FROM chart_of_accounts WHERE (name LIKE "%Sales%" OR name LIKE "%Revenue%") AND type = "Revenue" LIMIT 1'
-        ) as any;
-        if (Array.isArray(salesAcc) && Array.isArray(salesAcc[0])) salesAcc = salesAcc[0];
-      }
 
       const isUsdInvoiceGL = Boolean(
         String(safeData.currency || data.currency || '').toUpperCase() === 'USD' ||
         safeData.invoiceType === 'commercial_invoice' ||
         safeData.taxProfileId === 'tp_export_zero_rated'
       );
+
+      let salesAccId = isUsdInvoiceGL
+        ? (invAccMap.default_usd_sales_account_id || 'acc_3010')
+        : (invAccMap.default_sales_account_id || null);
+      let salesAcc: any[] = [];
+      if (salesAccId) {
+        const [rows]: any = await db.query('SELECT id FROM chart_of_accounts WHERE id = ? LIMIT 1', [salesAccId]);
+        if (rows.length) salesAcc = rows;
+      }
+      if (isUsdInvoiceGL && salesAcc.length === 0) {
+        const [usdSalesQueried]: any = await db.query(
+          'SELECT id FROM chart_of_accounts WHERE (id = "acc_3010" OR code = "3010" OR (name LIKE "%USD%" AND name LIKE "%Sales%")) AND type = "Revenue" LIMIT 1'
+        );
+        if (usdSalesQueried && usdSalesQueried.length > 0) {
+          salesAcc = usdSalesQueried;
+        } else {
+          await db.query('INSERT IGNORE INTO chart_of_accounts (id, code, name, type, subtype, balance, isTaxAccount, includeInBalanceSheet, createdAt) VALUES ("acc_3010", "3010", "USD Sales", "Revenue", "Sales", 0, 0, 1, NOW())');
+          salesAcc = [{ id: 'acc_3010' }];
+        }
+      }
+      if (salesAcc.length === 0) {
+        salesAcc = await db.query(
+          'SELECT id FROM chart_of_accounts WHERE (name LIKE "%Sales%" OR name LIKE "%Revenue%") AND name NOT LIKE "%USD%" AND type = "Revenue" LIMIT 1'
+        ) as any;
+        if (Array.isArray(salesAcc) && Array.isArray(salesAcc[0])) salesAcc = salesAcc[0];
+      }
 
       let arAccId = isUsdInvoiceGL
         ? (invAccMap.default_usd_ar_account_id || 'acc_1210')
@@ -12309,12 +12324,58 @@ app.put('/api/invoices/:id', async (req, res) => {
             if (invSub <= 0 || (taxAmt > 0 && invSub >= invTotal)) {
               invSub = Math.max(0, Math.round((invTotal - taxAmt) * 100) / 100);
             }
-            const [arAcc]: any = await db.query(
-              'SELECT id FROM chart_of_accounts WHERE (id = "ACC-002" OR code = "1200" OR name LIKE "%Accounts Receivable%" OR name LIKE "%Receivable%") AND type = "Asset" ORDER BY CASE WHEN id = "ACC-002" THEN 1 WHEN code = "1200" THEN 2 ELSE 3 END LIMIT 1'
+            const isUsdInvSync = Boolean(
+              String(inv.currency || '').toUpperCase() === 'USD' ||
+              inv.invoiceType === 'commercial_invoice' ||
+              inv.taxProfileId === 'tp_export_zero_rated'
             );
-            const [salesAcc]: any = await db.query(
-              'SELECT id FROM chart_of_accounts WHERE (name LIKE "%Sales%" OR name LIKE "%Revenue%") AND type = "Revenue" LIMIT 1'
+            const [syncMapRows]: any = await db.query(
+              "SELECT id, val FROM settings WHERE id IN ('default_sales_account_id', 'default_usd_sales_account_id', 'default_ar_account_id', 'default_usd_ar_account_id')"
             );
+            const syncMap: Record<string, string> = {};
+            (syncMapRows || []).forEach((r: any) => { if (r.val) syncMap[r.id] = r.val; });
+
+            let arAcc: any[] = [];
+            const syncArId = isUsdInvSync ? (syncMap.default_usd_ar_account_id || 'acc_1210') : (syncMap.default_ar_account_id || null);
+            if (syncArId) {
+              const [r]: any = await db.query('SELECT id FROM chart_of_accounts WHERE id = ? LIMIT 1', [syncArId]);
+              if (r.length) arAcc = r;
+            }
+            if (isUsdInvSync && arAcc.length === 0) {
+              const [r]: any = await db.query('SELECT id FROM chart_of_accounts WHERE (id = "acc_1210" OR code = "1210" OR (name LIKE "%Receivable%" AND name LIKE "%USD%")) AND type = "Asset" LIMIT 1');
+              if (r.length) arAcc = r;
+              else {
+                await db.query('INSERT IGNORE INTO chart_of_accounts (id, code, name, type, subtype, balance, isTaxAccount, includeInBalanceSheet, createdAt) VALUES ("acc_1210", "1210", "Accounts Receivable (USD)", "Asset", "Accounts Receivable", 0, 0, 1, NOW())');
+                arAcc = [{ id: 'acc_1210' }];
+              }
+            }
+            if (arAcc.length === 0) {
+              const [r]: any = await db.query(
+                'SELECT id FROM chart_of_accounts WHERE (id = "ACC-002" OR code = "1200" OR name LIKE "%Accounts Receivable%" OR name LIKE "%Receivable%") AND name NOT LIKE "%USD%" AND type = "Asset" ORDER BY CASE WHEN id = "ACC-002" THEN 1 WHEN code = "1200" THEN 2 ELSE 3 END LIMIT 1'
+              );
+              arAcc = r || [];
+            }
+
+            let salesAcc: any[] = [];
+            const syncSalesId = isUsdInvSync ? (syncMap.default_usd_sales_account_id || 'acc_3010') : (syncMap.default_sales_account_id || null);
+            if (syncSalesId) {
+              const [r]: any = await db.query('SELECT id FROM chart_of_accounts WHERE id = ? LIMIT 1', [syncSalesId]);
+              if (r.length) salesAcc = r;
+            }
+            if (isUsdInvSync && salesAcc.length === 0) {
+              const [r]: any = await db.query('SELECT id FROM chart_of_accounts WHERE (id = "acc_3010" OR code = "3010" OR (name LIKE "%USD%" AND name LIKE "%Sales%")) AND type = "Revenue" LIMIT 1');
+              if (r.length) salesAcc = r;
+              else {
+                await db.query('INSERT IGNORE INTO chart_of_accounts (id, code, name, type, subtype, balance, isTaxAccount, includeInBalanceSheet, createdAt) VALUES ("acc_3010", "3010", "USD Sales", "Revenue", "Sales", 0, 0, 1, NOW())');
+                salesAcc = [{ id: 'acc_3010' }];
+              }
+            }
+            if (salesAcc.length === 0) {
+              const [r]: any = await db.query(
+                'SELECT id FROM chart_of_accounts WHERE (name LIKE "%Sales%" OR name LIKE "%Revenue%") AND name NOT LIKE "%USD%" AND type = "Revenue" LIMIT 1'
+              );
+              salesAcc = r || [];
+            }
             if (arAcc.length > 0 && salesAcc.length > 0) {
               const jeId = 'JE-' + Date.now().toString().slice(-5) + Math.floor(Math.random() * 100);
               const invDate = inv.date ? String(inv.date).slice(0, 10) : new Date().toISOString().slice(0, 10);
@@ -12685,7 +12746,32 @@ app.post('/api/invoices/:id/payments', async (req, res) => {
       // Check if invoice had an initial GL recognition (Sales / AR); if missing, create it so Sales Account reflects the revenue!
       const [existingJe]: any = await db.query('SELECT id FROM journal_entries WHERE reference = ? OR reference = ? LIMIT 1', [invoice.invoiceNo, invoice.id]);
       if (!existingJe || existingJe.length === 0) {
-        const [salesAcc]: any = await db.query('SELECT id FROM chart_of_accounts WHERE (name LIKE "%Sales%" OR name LIKE "%Revenue%") AND type = "Revenue" LIMIT 1');
+        let salesAcc: any[] = [];
+        if (isUSD) {
+          const [usdSalesSetting]: any = await db.query('SELECT val FROM settings WHERE id = "default_usd_sales_account_id" LIMIT 1');
+          const usdSalesId = usdSalesSetting?.[0]?.val || 'acc_3010';
+          const [foundUsdSales]: any = await db.query(
+            'SELECT id FROM chart_of_accounts WHERE (id = ? OR id = "acc_3010" OR code = "3010" OR (name LIKE "%USD%" AND name LIKE "%Sales%")) AND type = "Revenue" LIMIT 1',
+            [usdSalesId]
+          );
+          if (foundUsdSales && foundUsdSales.length > 0) {
+            salesAcc = foundUsdSales;
+          } else {
+            await db.query('INSERT IGNORE INTO chart_of_accounts (id, code, name, type, subtype, balance, isTaxAccount, includeInBalanceSheet, createdAt) VALUES ("acc_3010", "3010", "USD Sales", "Revenue", "Sales", 0, 0, 1, NOW())');
+            salesAcc = [{ id: 'acc_3010' }];
+          }
+        } else {
+          const [defSalesSetting]: any = await db.query('SELECT val FROM settings WHERE id = "default_sales_account_id" LIMIT 1');
+          const defSalesId = defSalesSetting?.[0]?.val || null;
+          if (defSalesId) {
+            const [r]: any = await db.query('SELECT id FROM chart_of_accounts WHERE id = ? LIMIT 1', [defSalesId]);
+            if (r.length) salesAcc = r;
+          }
+          if (salesAcc.length === 0) {
+            const [r]: any = await db.query('SELECT id FROM chart_of_accounts WHERE (name LIKE "%Sales%" OR name LIKE "%Revenue%") AND name NOT LIKE "%USD%" AND type = "Revenue" LIMIT 1');
+            salesAcc = r || [];
+          }
+        }
         if (salesAcc && salesAcc.length > 0 && arAcc && arAcc.length > 0) {
           const invJeId = 'JE-' + Date.now().toString().slice(-5) + Math.floor(Math.random() * 100);
           const invTotal = invoiceTotal > 0 ? invoiceTotal : paymentAmount;
@@ -12898,21 +12984,9 @@ app.post('/api/finance/receivables/settle', async (req, res) => {
       }
     }
 
-    let arAccountId = 'acc_1500';
-    const [arSetting]: any = await conn.query("SELECT val FROM settings WHERE id = 'default_ar_account_id' LIMIT 1");
-    if (arSetting.length > 0 && arSetting[0].val) {
-      arAccountId = arSetting[0].val;
-    } else {
-      const [arRows]: any = await conn.query(
-        'SELECT id, name FROM chart_of_accounts WHERE (name LIKE "%Receivable%" OR subtype = "Current Asset") AND type = "Asset" ORDER BY CASE WHEN name LIKE "%Trade%" THEN 1 ELSE 2 END LIMIT 1'
-      );
-      if (arRows.length > 0) {
-        arAccountId = arRows[0].id;
-      }
-    }
-
     const settledInvoiceNumbers: string[] = [];
     const updatedInvoicesList: any[] = [];
+    let isUsdSettlement = String(req.body.currency || '').toUpperCase() === 'USD';
 
     for (const alloc of validAllocations) {
       const allocAmt = Number(alloc.allocatedAmount);
@@ -12923,6 +12997,13 @@ app.post('/api/finance/receivables/settle', async (req, res) => {
 
       if (invRows.length === 0) continue;
       const inv = invRows[0];
+      if (
+        String(inv.currency || '').toUpperCase() === 'USD' ||
+        inv.taxProfileId === 'tp_export_zero_rated' ||
+        inv.invoiceType === 'commercial_invoice'
+      ) {
+        isUsdSettlement = true;
+      }
       const invTotal = Number(inv.total !== null && inv.total !== undefined ? inv.total : (inv.amount || 0));
       const prevPaid = Number(inv.paidAmount || 0);
       const newPaid = prevPaid + allocAmt;
@@ -12982,6 +13063,34 @@ app.post('/api/finance/receivables/settle', async (req, res) => {
 
     const settledInvoicesText = settledInvoiceNumbers.join(', ');
 
+    let arAccountId = 'acc_1500';
+    if (isUsdSettlement) {
+      const [usdArSetting]: any = await conn.query("SELECT val FROM settings WHERE id = 'default_usd_ar_account_id' LIMIT 1");
+      const usdArId = usdArSetting?.[0]?.val || 'acc_1210';
+      const [foundUsdAr]: any = await conn.query(
+        'SELECT id FROM chart_of_accounts WHERE (id = ? OR id = "acc_1210" OR code = "1210" OR (name LIKE "%Receivable%" AND name LIKE "%USD%")) AND type = "Asset" LIMIT 1',
+        [usdArId]
+      );
+      if (foundUsdAr && foundUsdAr.length > 0) {
+        arAccountId = foundUsdAr[0].id;
+      } else {
+        await conn.query('INSERT IGNORE INTO chart_of_accounts (id, code, name, type, subtype, balance, isTaxAccount, includeInBalanceSheet, createdAt) VALUES ("acc_1210", "1210", "Accounts Receivable (USD)", "Asset", "Accounts Receivable", 0, 0, 1, NOW())');
+        arAccountId = 'acc_1210';
+      }
+    } else {
+      const [arSetting]: any = await conn.query("SELECT val FROM settings WHERE id = 'default_ar_account_id' LIMIT 1");
+      if (arSetting.length > 0 && arSetting[0].val) {
+        arAccountId = arSetting[0].val;
+      } else {
+        const [arRows]: any = await conn.query(
+          'SELECT id, name FROM chart_of_accounts WHERE (name LIKE "%Receivable%" OR subtype = "Current Asset") AND name NOT LIKE "%USD%" AND type = "Asset" ORDER BY CASE WHEN name LIKE "%Trade%" THEN 1 ELSE 2 END LIMIT 1'
+        );
+        if (arRows.length > 0) {
+          arAccountId = arRows[0].id;
+        }
+      }
+    }
+
     // 1. Create Double-Entry GL Journal Entry (Debit Bank/Cash, Credit Accounts Receivable)
     await conn.query('INSERT INTO journal_entries SET ?', {
       id: journalId,
@@ -13037,6 +13146,7 @@ app.post('/api/finance/receivables/settle', async (req, res) => {
       customerName: customerName || 'Customer',
       totalQuotedAmount: numTotal,
       amount: numTotal,
+      currency: isUsdSettlement ? 'USD' : (req.body.currency || 'LKR'),
       balanceDue: 0,
       paymentMethod: paymentMethod || 'Bank Transfer',
       accountId: finalDepositAccountId,

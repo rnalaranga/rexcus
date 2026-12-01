@@ -1303,7 +1303,8 @@ export const ReceivablesHub: React.FC = () => {
                     const tot = Number(inv.total || inv.amount || 0);
                     const paid = Number(inv.paidAmount || 0);
                     const due = Math.max(0, tot - paid);
-                    const isInvUSD = inv.currency === 'USD' || inv.taxProfileId === 'tp_export_zero_rated';
+                    const isInvUSD = inv.currency === 'USD' || inv.currency === '$' || inv.taxProfileId === 'tp_export_zero_rated' || inv.isForeign;
+                    const invCurr = isInvUSD ? 'USD' : (inv.currency || 'LKR');
 
                     return (
                       <tr key={inv.id} className="hover:bg-surface2/30 transition-colors">
@@ -1330,13 +1331,13 @@ export const ReceivablesHub: React.FC = () => {
                           {inv.dueDate ? formatDate(inv.dueDate) : '-'}
                         </td>
                         <td className="px-4 py-3 text-right font-mono font-bold text-primary">
-                          {formatCurrency(tot, false, inv.currency || 'LKR')}
+                          {formatCurrency(tot, false, invCurr)}
                         </td>
                         <td className="px-4 py-3 text-right font-mono text-emerald-600">
-                          {paid > 0 ? formatCurrency(paid, false, inv.currency || 'LKR') : '-'}
+                          {paid > 0 ? formatCurrency(paid, false, invCurr) : '-'}
                         </td>
                         <td className="px-4 py-3 text-right font-mono font-black text-rose-600 dark:text-rose-400">
-                          {formatCurrency(due, false, inv.currency || 'LKR')}
+                          {formatCurrency(due, false, invCurr)}
                         </td>
                         <td className="px-3 py-3 text-center">
                           <TraceabilityDropdown

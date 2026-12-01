@@ -57,6 +57,14 @@ const MAPPING_SECTIONS: MappingSection[] = [
         defaultName: 'Sales Revenue'
       },
       {
+        key: 'default_usd_sales_account_id',
+        label: 'USD Sales Revenue Account',
+        description: 'Credited with net sales amount for USD / export invoices.',
+        typeFilter: 'Revenue',
+        defaultCode: '3010',
+        defaultName: 'USD Sales'
+      },
+      {
         key: 'default_customer_advance_account_id',
         label: 'Customer Advances / Unearned Revenue',
         description: 'Credited when advance payment is received prior to final invoice generation.',

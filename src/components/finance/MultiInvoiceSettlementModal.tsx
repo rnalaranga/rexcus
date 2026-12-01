@@ -96,13 +96,17 @@ export const MultiInvoiceSettlementModal: React.FC<MultiInvoiceSettlementModalPr
   }, [openInvoices, selectedCustomerId]);
 
   const isUSD = useMemo(() => {
-    return customerInvoices.some((inv: any) => 
-      inv.currency === 'USD' || 
-      inv.currency === '$' || 
-      inv.taxProfileId === 'tp_export_zero_rated' || 
-      inv.isForeign
+    return (
+      currentCustomer?.currency === 'USD' ||
+      currentCustomer?.isForeign ||
+      customerInvoices.some((inv: any) => 
+        inv.currency === 'USD' || 
+        inv.currency === '$' || 
+        inv.taxProfileId === 'tp_export_zero_rated' || 
+        inv.isForeign
+      )
     );
-  }, [customerInvoices]);
+  }, [customerInvoices, currentCustomer]);
   const settlementCurrency = isUSD ? 'USD' : 'LKR';
 
   // Default deposit account to first bank or cash account (prioritizes USD if foreign)
@@ -272,7 +276,7 @@ export const MultiInvoiceSettlementModal: React.FC<MultiInvoiceSettlementModalPr
     }
 
     if (isAllocationMismatch) {
-      setErrorMsg(`Allocated amount (${formatCurrency(totalAllocated)}) does not match Total Payment (${formatCurrency(numEnteredTotal)}).`);
+      setErrorMsg(`Allocated amount (${formatCurrency(totalAllocated, false, settlementCurrency)}) does not match Total Payment (${formatCurrency(numEnteredTotal, false, settlementCurrency)}).`);
       return;
     }
 
@@ -558,6 +562,13 @@ export const MultiInvoiceSettlementModal: React.FC<MultiInvoiceSettlementModalPr
                       const isSelected = allocated > 0;
                       const isFullySettled = Math.abs(allocated - inv.balanceDue) < 0.01;
                       const remDue = Math.max(0, inv.balanceDue - allocated);
+                      const invCurrency = (
+                        inv.currency === 'USD' ||
+                        inv.currency === '$' ||
+                        inv.taxProfileId === 'tp_export_zero_rated' ||
+                        inv.isForeign ||
+                        isUSD
+                      ) ? 'USD' : (inv.currency || 'LKR');
 
                       return (
                         <tr
@@ -600,17 +611,17 @@ export const MultiInvoiceSettlementModal: React.FC<MultiInvoiceSettlementModalPr
 
                           {/* Total Gross */}
                           <td className="py-2.5 px-3 text-right font-mono text-secondary">
-                            {formatCurrency(inv.calculatedTotal)}
+                            {formatCurrency(inv.calculatedTotal, false, invCurrency)}
                           </td>
 
                           {/* Already Paid */}
                           <td className="py-2.5 px-3 text-right font-mono text-emerald-600 dark:text-emerald-400">
-                            {inv.calculatedPaid > 0 ? formatCurrency(inv.calculatedPaid) : '—'}
+                            {inv.calculatedPaid > 0 ? formatCurrency(inv.calculatedPaid, false, invCurrency) : '—'}
                           </td>
 
                           {/* Balance Due */}
                           <td className="py-2.5 px-3 text-right font-mono font-bold text-rose-600 dark:text-rose-400">
-                            {formatCurrency(inv.balanceDue)}
+                            {formatCurrency(inv.balanceDue, false, invCurrency)}
                           </td>
 
                           {/* Allocated Amount Input & Pay Full */}
@@ -651,11 +662,11 @@ export const MultiInvoiceSettlementModal: React.FC<MultiInvoiceSettlementModalPr
                               </span>
                             ) : isSelected ? (
                               <span className="text-amber-600 dark:text-amber-400 text-[11px]">
-                                {formatCurrency(remDue)} (Partial)
+                                {formatCurrency(remDue, false, invCurrency)} (Partial)
                               </span>
                             ) : (
                               <span className="text-slate-500 text-[11px]">
-                                {formatCurrency(inv.balanceDue)}
+                                {formatCurrency(inv.balanceDue, false, invCurrency)}
                               </span>
                             )}
                           </td>
@@ -675,7 +686,7 @@ export const MultiInvoiceSettlementModal: React.FC<MultiInvoiceSettlementModalPr
             <div>
               <span className="text-muted block text-[10px] uppercase font-bold">Payment Received</span>
               <span className="font-mono font-black text-primary text-sm">
-                {formatCurrency(numEnteredTotal)}
+                {formatCurrency(numEnteredTotal, false, settlementCurrency)}
               </span>
             </div>
 
