@@ -10808,6 +10808,64 @@ app.get('/api/purchasing/pos/:id/bills', async (req, res) => {
   } catch (error: any) { res.status(500).json({ error: error.message }); }
 });
 
+app.post('/api/purchasing/bills/:id/round-off', async (req, res) => {
+  try {
+    const billId = req.params.id;
+    const { roundOffAccountId } = req.body || {};
+    if (!roundOffAccountId) {
+      return res.status(400).json({ error: 'roundOffAccountId is required' });
+    }
+    const [billRows]: any = await db.query('SELECT * FROM supplier_bills WHERE id = ?', [billId]);
+    if (!billRows || billRows.length === 0) {
+      return res.status(404).json({ error: 'Vendor bill not found' });
+    }
+    const bill = billRows[0];
+    const total = Number(bill.amount || 0);
+    const paid = Number(bill.paidAmount || 0);
+    const diff = Math.round((total - paid) * 100) / 100;
+    if (Math.abs(diff) < 0.001) {
+      await db.query('UPDATE supplier_bills SET status = ? WHERE id = ?', ['paid', billId]);
+      return res.json({ success: true, diff: 0, message: 'Bill already balanced' });
+    }
+
+    const absDiff = Math.abs(diff);
+    const jeId = `JE-RO-${Date.now()}`;
+    const refNo = bill.invoiceNo || bill.id;
+    const desc = `Round-off adjustment for Vendor Bill ${refNo} (${bill.id})`;
+    const today = new Date().toISOString().slice(0, 19).replace('T', ' ');
+
+    await db.query(
+      'INSERT INTO journal_entries (id, date, reference, description, totalAmount, createdBy, status) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [jeId, today, refNo, desc, absDiff, 'Admin', 'posted']
+    );
+
+    if (diff > 0) {
+      // Bill amount > paidAmount: clear remaining AP (Debit AP, Credit Round-Off Account)
+      await db.query(
+        'INSERT INTO journal_lines (id, journalEntryId, accountId, debit, credit, description, partyId, partyType) VALUES (?, ?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?, ?)',
+        [
+          `JL-${jeId}-1`, jeId, 'acc_2000', absDiff, 0, desc, bill.supplierId || null, 'Supplier',
+          `JL-${jeId}-2`, jeId, roundOffAccountId, 0, absDiff, desc, bill.supplierId || null, 'Supplier'
+        ]
+      );
+    } else {
+      // paidAmount > Bill amount: Debit Round-Off Account, Credit AP
+      await db.query(
+        'INSERT INTO journal_lines (id, journalEntryId, accountId, debit, credit, description, partyId, partyType) VALUES (?, ?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?, ?)',
+        [
+          `JL-${jeId}-1`, jeId, roundOffAccountId, absDiff, 0, desc, bill.supplierId || null, 'Supplier',
+          `JL-${jeId}-2`, jeId, 'acc_2000', 0, absDiff, desc, bill.supplierId || null, 'Supplier'
+        ]
+      );
+    }
+
+    await db.query('UPDATE supplier_bills SET paidAmount = ?, status = ? WHERE id = ?', [total, 'paid', billId]);
+    res.json({ success: true, diff, journalEntryId: jeId });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
 app.post('/api/purchasing/bills', async (req, res) => {
   try {
     const rawData = { ...req.body };

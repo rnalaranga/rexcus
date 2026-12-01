@@ -14,6 +14,7 @@ import { DataTable, Column } from '@/components/ui/DataTable';
 import { Badge } from '@/components/ui/Badge';
 import { useBills } from '@/hooks/usePurchasing';
 import { useSuppliers } from '@/hooks/useData';
+import { useAccounts } from '@/hooks/useFinance';
 import { formatCurrency, formatDate, openDataUriOrUrl } from '@/lib/utils';
 import { RecordBillPaymentModal } from '@/components/purchasing/RecordBillPaymentModal';
 import { MultiBillSettlementModal } from '@/components/purchasing/MultiBillSettlementModal';
@@ -51,11 +52,15 @@ export const VendorBills: React.FC = () => {
 
   const { data: bills = [], loading, refetch } = useBills();
   const { data: suppliers = [] } = useSuppliers();
+  const { data: accounts = [] } = useAccounts();
   const [vouchers, setVouchers] = useState<any[]>([]);
   const [printVoucher, setPrintVoucher] = useState<any | null>(null);
   const [editingVoucher, setEditingVoucher] = useState<any | null>(null);
   const [linkBill, setLinkBill] = useState<any | null>(null);
   const [linkingVoucherId, setLinkingVoucherId] = useState<string | null>(null);
+  const [roundOffBill, setRoundOffBill] = useState<any | null>(null);
+  const [roundOffAccountId, setRoundOffAccountId] = useState<string>('');
+  const [roundingOff, setRoundingOff] = useState(false);
 
   const loadVouchers = () => {
     getPaymentVouchers()
@@ -753,6 +758,23 @@ export const VendorBills: React.FC = () => {
                     </button>
                   )}
 
+                  {Math.abs(total - paid) > 0.001 && (
+                    <button
+                      type="button"
+                      data-no-row-click="true"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        closeDropdown();
+                        setRoundOffBill(row);
+                      }}
+                      className="w-full text-left px-3.5 py-1.5 text-xs text-indigo-600 dark:text-indigo-400 hover:bg-indigo-500/10 flex items-center gap-2 cursor-pointer transition-colors font-medium"
+                    >
+                      <CheckCircle2 size={13} className="text-indigo-500" />
+                      <span>Round Off &amp; Post to GL</span>
+                    </button>
+                  )}
+
                   {isAdmin && (
                     <div className="border-t border-theme-subtle/50 mt-1 pt-1">
                       <button
@@ -1142,6 +1164,75 @@ export const VendorBills: React.FC = () => {
               {vouchers.length === 0 && (
                 <div className="py-8 text-center text-muted text-xs">No payment vouchers found.</div>
               )}
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Round Off & Post to GL Modal */}
+      {roundOffBill && createPortal(
+        <div className="fixed inset-0 z-[10000] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-surface border border-theme-subtle rounded-2xl shadow-2xl w-full max-w-md overflow-hidden">
+            <div className="p-4 border-b border-theme-subtle flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-black text-primary">Round Off Bill &amp; Post to GL</h3>
+                <p className="text-[11px] text-muted mt-0.5">
+                  Bill #{roundOffBill.invoiceNo || roundOffBill.id} • Difference:{' '}
+                  <strong className="font-mono text-primary">
+                    {formatCurrency(Math.round((Number(roundOffBill.amount || roundOffBill.totalAmount || 0) - Number(roundOffBill.paidAmount || 0)) * 100) / 100)}
+                  </strong>
+                </p>
+              </div>
+              <button type="button" onClick={() => setRoundOffBill(null)} className="text-xs text-muted hover:text-primary px-2 py-1">✕</button>
+            </div>
+            <div className="p-4 space-y-3">
+              <div>
+                <label className="block text-[11px] font-bold text-muted uppercase mb-1">
+                  Select Chart of Accounts (Round-Off Account) *
+                </label>
+                <select
+                  value={roundOffAccountId}
+                  onChange={e => setRoundOffAccountId(e.target.value)}
+                  className="w-full bg-surface2 border border-theme-subtle rounded-lg px-3 py-2 text-xs text-primary outline-none"
+                >
+                  <option value="">-- Select Account --</option>
+                  {accounts.map((acc: any) => (
+                    <option key={acc.id} value={acc.id}>
+                      {acc.code ? `${acc.code} - ` : ''}{acc.name} ({acc.type})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <Button variant="ghost" size="sm" onClick={() => setRoundOffBill(null)}>Cancel</Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={!roundOffAccountId || roundingOff}
+                  onClick={async () => {
+                    try {
+                      setRoundingOff(true);
+                      const res = await fetch(`${import.meta.env.VITE_API_URL || '/api'}/purchasing/bills/${encodeURIComponent(roundOffBill.id)}/round-off`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ roundOffAccountId })
+                      });
+                      const data = await res.json();
+                      if (!res.ok) throw new Error(data.error || 'Round-off failed');
+                      toast(`Rounded off & posted to GL (${data.journalEntryId || 'Done'})`, 'success');
+                      setRoundOffBill(null);
+                      refetch();
+                    } catch (err: any) {
+                      toast(err.message || 'Failed to round off bill', 'error');
+                    } finally {
+                      setRoundingOff(false);
+                    }
+                  }}
+                >
+                  {roundingOff ? 'Posting...' : 'Confirm Round Off'}
+                </Button>
+              </div>
             </div>
           </div>
         </div>,
