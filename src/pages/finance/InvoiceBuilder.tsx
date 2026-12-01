@@ -1852,6 +1852,48 @@ export const InvoiceBuilder: React.FC = () => {
                   </p>
                 </div>
 
+                {/* Multi-Currency Selector */}
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-bold text-muted uppercase mb-1">Currency</label>
+                    <select
+                      value={currency}
+                      onChange={e => {
+                        const next = e.target.value;
+                        setCurrency(next);
+                        if (next === 'LKR') {
+                          setExchangeRate(1);
+                        } else if (exchangeRate <= 1) {
+                          setExchangeRate(next === 'USD' ? 310 : 1);
+                        }
+                      }}
+                      className={docInputClass}
+                    >
+                      <option value="LKR">LKR (Sri Lankan Rupee)</option>
+                      <option value="USD">USD (US Dollar)</option>
+                      <option value="EUR">EUR (Euro)</option>
+                      <option value="GBP">GBP (British Pound)</option>
+                      <option value="AUD">AUD (Australian Dollar)</option>
+                      <option value="SGD">SGD (Singapore Dollar)</option>
+                    </select>
+                  </div>
+                  {currency !== 'LKR' && (
+                    <div>
+                      <label className="block text-[10px] font-bold text-muted uppercase mb-1">
+                        Exchange Rate (1 {currency} = LKR)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        value={exchangeRate}
+                        onChange={e => setExchangeRate(Number(e.target.value) || 1)}
+                        className={`${docInputClass} font-mono`}
+                      />
+                    </div>
+                  )}
+                </div>
+
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[10px] font-bold text-muted uppercase mb-1">Date of Invoice</label>
@@ -1867,6 +1909,48 @@ export const InvoiceBuilder: React.FC = () => {
                   </div>
                 </div>
                 
+                {/* Multi-Currency Selector */}
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-bold text-muted uppercase mb-1">Currency</label>
+                    <select
+                      value={currency}
+                      onChange={e => {
+                        const next = e.target.value;
+                        setCurrency(next);
+                        if (next === 'LKR') {
+                          setExchangeRate(1);
+                        } else if (exchangeRate <= 1) {
+                          setExchangeRate(next === 'USD' ? 310 : 1);
+                        }
+                      }}
+                      className={docInputClass}
+                    >
+                      <option value="LKR">LKR (Sri Lankan Rupee)</option>
+                      <option value="USD">USD (US Dollar)</option>
+                      <option value="EUR">EUR (Euro)</option>
+                      <option value="GBP">GBP (British Pound)</option>
+                      <option value="AUD">AUD (Australian Dollar)</option>
+                      <option value="SGD">SGD (Singapore Dollar)</option>
+                    </select>
+                  </div>
+                  {currency !== 'LKR' && (
+                    <div>
+                      <label className="block text-[10px] font-bold text-muted uppercase mb-1">
+                        Exchange Rate (1 {currency} = LKR)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        value={exchangeRate}
+                        onChange={e => setExchangeRate(Number(e.target.value) || 1)}
+                        className={`${docInputClass} font-mono`}
+                      />
+                    </div>
+                  )}
+                </div>
+
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[10px] font-bold text-muted uppercase mb-1">Date of Supply</label>
@@ -1876,6 +1960,48 @@ export const InvoiceBuilder: React.FC = () => {
                     <label className="block text-[10px] font-bold text-muted uppercase mb-1">Place of Supply *</label>
                     <input type="text" value={placeOfSupply} onChange={e => setPlaceOfSupply(e.target.value)} placeholder="e.g. Negombo" className={docInputClass} />
                   </div>
+                </div>
+
+                {/* Multi-Currency Selector */}
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-bold text-muted uppercase mb-1">Currency</label>
+                    <select
+                      value={currency}
+                      onChange={e => {
+                        const next = e.target.value;
+                        setCurrency(next);
+                        if (next === 'LKR') {
+                          setExchangeRate(1);
+                        } else if (exchangeRate <= 1) {
+                          setExchangeRate(next === 'USD' ? 310 : 1);
+                        }
+                      }}
+                      className={docInputClass}
+                    >
+                      <option value="LKR">LKR (Sri Lankan Rupee)</option>
+                      <option value="USD">USD (US Dollar)</option>
+                      <option value="EUR">EUR (Euro)</option>
+                      <option value="GBP">GBP (British Pound)</option>
+                      <option value="AUD">AUD (Australian Dollar)</option>
+                      <option value="SGD">SGD (Singapore Dollar)</option>
+                    </select>
+                  </div>
+                  {currency !== 'LKR' && (
+                    <div>
+                      <label className="block text-[10px] font-bold text-muted uppercase mb-1">
+                        Exchange Rate (1 {currency} = LKR)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        value={exchangeRate}
+                        onChange={e => setExchangeRate(Number(e.target.value) || 1)}
+                        className={`${docInputClass} font-mono`}
+                      />
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">
