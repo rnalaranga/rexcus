@@ -201,14 +201,14 @@ export const BillBuilder: React.FC = () => {
           hasParsedItems &&
           Math.abs(parsedItemsSum - loadedAmount) < 0.1
         );
-        // Use net base amount when tax was added on top (not inclusive) so VAT is not added twice
-        if (hasTax && !effectiveIsInclusive) {
+        // When VAT/tax is enabled on an edited bill, Bill Base Amount must always be net (without VAT)
+        if (hasTax) {
           if (loadedSubtotal > 0) {
             setAmount(loadedSubtotal);
-          } else if (hasParsedItems && parsedItemsSum > 0) {
-            setAmount(parsedItemsSum);
           } else if (Number(existing.taxAmount || 0) > 0) {
             setAmount(Math.max(0, Math.round((loadedAmount - Number(existing.taxAmount || 0)) * 100) / 100));
+          } else if (hasParsedItems && parsedItemsSum > 0 && parsedItemsSum < loadedAmount) {
+            setAmount(parsedItemsSum);
           } else {
             setAmount(loadedAmount);
           }
@@ -243,7 +243,9 @@ export const BillBuilder: React.FC = () => {
             setTaxProfileId('tp_vat18');
           }
         }
-        if (effectiveIsInclusive || (existing.isTaxInclusive !== undefined && existing.isTaxInclusive !== null)) {
+        if (hasTax) {
+          setIsTaxInclusive(false);
+        } else if (effectiveIsInclusive || (existing.isTaxInclusive !== undefined && existing.isTaxInclusive !== null)) {
           setIsTaxInclusive(effectiveIsInclusive);
         }
         if (existing.hideVatSeparately !== undefined && existing.hideVatSeparately !== null) {
