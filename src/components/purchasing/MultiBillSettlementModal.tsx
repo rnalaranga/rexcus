@@ -35,6 +35,7 @@ export const MultiBillSettlementModal: React.FC<MultiBillSettlementModalProps> =
   const [selectedSupplierId, setSelectedSupplierId] = useState<string>('');
   const [postRoundOff, setPostRoundOff] = useState<boolean>(false);
   const [roundOffAccountId, setRoundOffAccountId] = useState<string>('');
+  const [roundOffSearch, setRoundOffSearch] = useState<string>('');
 
   // Payment Form Fields
   const [paymentDate, setPaymentDate] = useState<string>(
@@ -867,18 +868,46 @@ export const MultiBillSettlementModal: React.FC<MultiBillSettlementModalProps> =
                 </span>
               </label>
               {postRoundOff && (
-                <select
-                  value={roundOffAccountId}
-                  onChange={e => setRoundOffAccountId(e.target.value)}
-                  className="bg-surface border border-indigo-500/40 rounded-lg px-2.5 py-1 text-xs text-primary outline-none min-w-[220px]"
-                >
-                  <option value="">-- Select Round-Off GL Account --</option>
-                  {accounts.map((acc: any) => (
-                    <option key={acc.id} value={acc.id}>
-                      {acc.code ? `${acc.code} - ` : ''}{acc.name} ({acc.type})
-                    </option>
-                  ))}
-                </select>
+                <div className="relative min-w-[260px]">
+                  <input
+                    type="text"
+                    value={roundOffSearch}
+                    onChange={e => {
+                      setRoundOffSearch(e.target.value);
+                      if (!e.target.value) setRoundOffAccountId('');
+                    }}
+                    placeholder="Type to search Round-Off GL Account..."
+                    className="w-full bg-surface border border-indigo-500/40 rounded-lg px-2.5 py-1 text-xs text-primary outline-none"
+                  />
+                  {roundOffSearch.trim() && !accounts.some((a: any) => a.id === roundOffAccountId && `${a.code ? `${a.code} - ` : ''}${a.name}` === roundOffSearch) && (
+                    <div className="absolute right-0 left-0 bottom-full mb-1 max-h-40 overflow-y-auto bg-surface border border-theme-subtle rounded-lg shadow-xl z-50 divide-y divide-theme-subtle/50">
+                      {accounts
+                        .filter((acc: any) => {
+                          const q = roundOffSearch.trim().toLowerCase();
+                          return (
+                            String(acc.name || '').toLowerCase().includes(q) ||
+                            String(acc.code || '').toLowerCase().includes(q) ||
+                            String(acc.type || '').toLowerCase().includes(q)
+                          );
+                        })
+                        .slice(0, 12)
+                        .map((acc: any) => (
+                          <button
+                            key={acc.id}
+                            type="button"
+                            onClick={() => {
+                              setRoundOffAccountId(acc.id);
+                              setRoundOffSearch(`${acc.code ? `${acc.code} - ` : ''}${acc.name}`);
+                            }}
+                            className="w-full text-left px-2.5 py-1.5 text-xs flex items-center justify-between hover:bg-indigo-500/10 text-primary"
+                          >
+                            <span>{acc.code ? `${acc.code} - ` : ''}{acc.name}</span>
+                            <span className="text-[10px] text-muted uppercase">{acc.type}</span>
+                          </button>
+                        ))}
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           )}
