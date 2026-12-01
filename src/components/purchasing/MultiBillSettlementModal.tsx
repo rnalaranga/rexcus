@@ -392,7 +392,7 @@ export const MultiBillSettlementModal: React.FC<MultiBillSettlementModalProps> =
             id: jeId,
             date: paymentDate,
             reference: referenceNo || jeId,
-            description: `Payment Round-off (${activeSupplier?.company || activeSupplier?.name || selectedSupplierId})`,
+            description: `Payment Round-off (${supplier?.company || supplier?.name || selectedSupplierId})`,
             totalAmount: unallocatedAmt,
             status: 'posted',
             lines: [
