@@ -274,6 +274,58 @@ export const FinanceDashboard: React.FC = () => {
         </GlassCard>
       )}
 
+      {/* 2b. Data Snapshot & Calculation Breakdown */}
+      {dashboard && (
+        <GlassCard className="p-3.5 border border-theme-subtle bg-surface/60">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-secondary flex items-center gap-1.5">
+              <Info size={13} className="text-indigo-500" /> Calculation Snapshot (How These Values Are Derived)
+            </div>
+            <span className="text-[10px] text-muted">
+              LKR COA balances only • USD invoices/bills converted at doc exchange rate (default 310) • Drafts &amp; Proformas excluded
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+            <div className="rounded-lg bg-surface2/70 border border-theme-subtle px-3 py-2">
+              <div className="text-[10px] font-semibold uppercase text-muted">Cash &amp; Bank (LKR COA)</div>
+              <div className="font-mono font-bold text-emerald-600 dark:text-emerald-400 mt-0.5">{formatCurrency(cashNow)}</div>
+              {Number(dashboard?.usdSummary?.cashUsd || 0) > 0 && (
+                <div className="text-[10px] text-muted mt-0.5">
+                  + USD Cash (isolated): <span className="font-mono font-semibold text-primary">${Number(dashboard.usdSummary.cashUsd).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                </div>
+              )}
+            </div>
+            <div className="rounded-lg bg-surface2/70 border border-theme-subtle px-3 py-2">
+              <div className="text-[10px] font-semibold uppercase text-muted">Receivables (LKR AR COA)</div>
+              <div className="font-mono font-bold text-blue-600 dark:text-blue-400 mt-0.5">{formatCurrency(moneyIn)}</div>
+              {Number(dashboard?.usdSummary?.arUsd || 0) > 0 && (
+                <div className="text-[10px] text-muted mt-0.5">
+                  + USD AR (isolated): <span className="font-mono font-semibold text-primary">${Number(dashboard.usdSummary.arUsd).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                </div>
+              )}
+            </div>
+            <div className="rounded-lg bg-surface2/70 border border-theme-subtle px-3 py-2">
+              <div className="text-[10px] font-semibold uppercase text-muted">Payables (LKR AP COA)</div>
+              <div className="font-mono font-bold text-amber-600 dark:text-amber-400 mt-0.5">{formatCurrency(moneyOut)}</div>
+              {Number(dashboard?.usdSummary?.apUsd || 0) > 0 && (
+                <div className="text-[10px] text-muted mt-0.5">
+                  + USD AP (isolated): <span className="font-mono font-semibold text-primary">${Number(dashboard.usdSummary.apUsd).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                </div>
+              )}
+            </div>
+            <div className="rounded-lg bg-surface2/70 border border-theme-subtle px-3 py-2">
+              <div className="text-[10px] font-semibold uppercase text-muted">Net Position Formula</div>
+              <div className={`font-mono font-bold mt-0.5 ${netPosition >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                {formatCurrency(netPosition)}
+              </div>
+              <div className="text-[10px] text-muted mt-0.5">
+                Cash + Receivables − Payables
+              </div>
+            </div>
+          </div>
+        </GlassCard>
+      )}
+
       {/* 3. Four Big, Plain-English KPI Cards */}
       {dashboard && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
