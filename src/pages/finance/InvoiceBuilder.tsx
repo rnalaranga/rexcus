@@ -62,6 +62,7 @@ export const InvoiceBuilder: React.FC = () => {
   const [discountAmount, setDiscountAmount] = useState<number | string>(0);
   const [currency, setCurrency] = useState<string>('LKR');
   const [exchangeRate, setExchangeRate] = useState<number>(1);
+  const [shippingTerms, setShippingTerms] = useState<string>('');
   const [isEditing, setIsEditing] = useState(false);
   const [originalInvoiceId, setOriginalInvoiceId] = useState<string | null>(null);
   const [isCustomInvoiceNo, setIsCustomInvoiceNo] = useState(false);
@@ -168,6 +169,7 @@ export const InvoiceBuilder: React.FC = () => {
                 if (inv.discountAmount !== undefined) setDiscountAmount(inv.discountAmount);
                 if (inv.currency) setCurrency(inv.currency);
                 if (inv.exchangeRate) setExchangeRate(Number(inv.exchangeRate) || 1);
+                if (inv.shippingTerms) setShippingTerms(inv.shippingTerms);
                 if (inv.items) {
                   try {
                     const parsed = typeof inv.items === 'string' ? JSON.parse(inv.items) : inv.items;
@@ -1460,6 +1462,7 @@ export const InvoiceBuilder: React.FC = () => {
         invoiceType: isProforma ? 'proforma' : (currency === 'USD' || taxProfileId === 'tp_export_zero_rated' || selectedCustomer?.isForeign || selectedCustomer?.currency === 'USD' ? 'commercial_invoice' : 'tax_invoice'),
         currency: (taxProfileId === 'tp_export_zero_rated' || selectedCustomer?.isForeign || selectedCustomer?.currency === 'USD') ? 'USD' : (currency || 'LKR'),
         exchangeRate: Number(exchangeRate) || ((currency === 'USD' || taxProfileId === 'tp_export_zero_rated') ? 310 : 1),
+        shippingTerms: shippingTerms || null,
         taxBreakdown: JSON.stringify({ ...taxBreakdown, hideVatSeparately }),
         isTaxInclusive: isTaxInclusive ? 1 : 0,
         hideVatSeparately: hideVatSeparately ? 1 : 0,
@@ -1548,7 +1551,8 @@ export const InvoiceBuilder: React.FC = () => {
     invoiceType: isProforma ? 'proforma' : (currency === 'USD' || taxProfileId === 'tp_export_zero_rated' || selectedCustomer?.isForeign || selectedCustomer?.currency === 'USD' ? 'commercial_invoice' : 'tax_invoice'),
     docTitle: isProforma ? 'PROFORMA INVOICE' : undefined,
     currency: (taxProfileId === 'tp_export_zero_rated' || selectedCustomer?.isForeign || selectedCustomer?.currency === 'USD') ? 'USD' : (currency || 'LKR'),
-    exchangeRate: Number(exchangeRate) || ((currency === 'USD' || taxProfileId === 'tp_export_zero_rated') ? 310 : 1)
+    exchangeRate: Number(exchangeRate) || ((currency === 'USD' || taxProfileId === 'tp_export_zero_rated') ? 310 : 1),
+    shippingTerms
   };
 
   return (
@@ -2027,6 +2031,20 @@ export const InvoiceBuilder: React.FC = () => {
                     <div className="relative">
                       <input type="text" value={attention} onChange={e => setAttention(e.target.value)}
                         placeholder="Mr. / Ms." className={`${docInputClass} pr-7`} />
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold text-muted uppercase mb-1">Shipping Terms</label>
+                  <input
+                    type="text"
+                    value={shippingTerms}
+                    onChange={e => setShippingTerms(e.target.value)}
+                    placeholder="e.g. FOB Colombo, CIF, Ex-Works..."
+                    className={docInputClass}
+                  />
+                </div>
                       {selectedCustomer && (selectedCustomer.contacts?.length > 0 || selectedCustomer.name) && (
                         <>
                           <select 
