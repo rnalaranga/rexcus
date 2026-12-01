@@ -10666,7 +10666,7 @@ async function syncBillGLEntry(billData: any, ledgerDate: string) {
     if (!expAccId) expAccId = 'acc_4000';
 
     // Accounts Payable: Use USD AP account for USD bills, otherwise standard LKR AP account
-    const isUsdBill = String(bill.currency || '').toUpperCase() === 'USD';
+    const isUsdBill = String(billData.currency || '').toUpperCase() === 'USD';
     let apAccId: string | null = null;
     if (isUsdBill) {
       const [usdApSetting]: any = await db.query("SELECT val FROM settings WHERE id = 'default_usd_ap_account_id' LIMIT 1");
