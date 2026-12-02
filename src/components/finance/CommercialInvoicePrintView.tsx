@@ -46,6 +46,7 @@ export interface CommercialInvoicePrintViewProps {
   importerDetails?: string;
   items: CommercialInvoiceItem[];
   total: number;
+  discountAmount?: number;
   notes?: string;
   specialNote?: string;
 }
@@ -75,6 +76,7 @@ export const CommercialInvoicePrintView: React.FC<CommercialInvoicePrintViewProp
   customerAddress,
   items = [],
   total,
+  discountAmount = 0,
   notes,
   specialNote,
 }) => {
@@ -339,23 +341,52 @@ export const CommercialInvoicePrintView: React.FC<CommercialInvoicePrintViewProp
               </td>
             </tr>
 
-            {/* Sub Total Row */}
-            <tr style={{ background: '#f8fafc', borderTop: tableBorder }}>
-              <td colSpan={6} style={{ padding: '7px 10px', textAlign: 'right', borderRight: tableBorder, fontWeight: 800, fontSize: '11px' }}>
-                Sub Total ({currency})
-              </td>
-              <td
-                style={{
-                  padding: '7px 8px',
-                  textAlign: 'right',
-                  fontWeight: 900,
-                  fontSize: '11.5px',
-                  fontFamily: 'monospace',
-                }}
-              >
-                {fmtMoney(computedTotal)}
-              </td>
-            </tr>
+            {/* Sub Total / Discount / Total Rows */}
+            {Number(discountAmount || 0) > 0 ? (
+              <>
+                <tr style={{ background: '#f8fafc', borderTop: tableBorder }}>
+                  <td colSpan={6} style={{ padding: '6px 10px', textAlign: 'right', borderRight: tableBorder, fontWeight: 700, fontSize: '10.5px' }}>
+                    Sub Total ({currency})
+                  </td>
+                  <td style={{ padding: '6px 8px', textAlign: 'right', fontWeight: 700, fontSize: '11px', fontFamily: 'monospace' }}>
+                    {fmtMoney(items.reduce((s, it) => s + Number(it.total || (Number(it.qty || 0) * Number(it.unitPrice || 0))), 0))}
+                  </td>
+                </tr>
+                <tr style={{ background: '#f8fafc', borderTop: tableBorder }}>
+                  <td colSpan={6} style={{ padding: '6px 10px', textAlign: 'right', borderRight: tableBorder, fontWeight: 700, fontSize: '10.5px', color: '#b91c1c' }}>
+                    Discount ({currency})
+                  </td>
+                  <td style={{ padding: '6px 8px', textAlign: 'right', fontWeight: 700, fontSize: '11px', fontFamily: 'monospace', color: '#b91c1c' }}>
+                    -{fmtMoney(Number(discountAmount))}
+                  </td>
+                </tr>
+                <tr style={{ background: '#f8fafc', borderTop: tableBorder }}>
+                  <td colSpan={6} style={{ padding: '7px 10px', textAlign: 'right', borderRight: tableBorder, fontWeight: 800, fontSize: '11px' }}>
+                    Total ({currency})
+                  </td>
+                  <td style={{ padding: '7px 8px', textAlign: 'right', fontWeight: 900, fontSize: '11.5px', fontFamily: 'monospace' }}>
+                    {fmtMoney(computedTotal)}
+                  </td>
+                </tr>
+              </>
+            ) : (
+              <tr style={{ background: '#f8fafc', borderTop: tableBorder }}>
+                <td colSpan={6} style={{ padding: '7px 10px', textAlign: 'right', borderRight: tableBorder, fontWeight: 800, fontSize: '11px' }}>
+                  Sub Total ({currency})
+                </td>
+                <td
+                  style={{
+                    padding: '7px 8px',
+                    textAlign: 'right',
+                    fontWeight: 900,
+                    fontSize: '11.5px',
+                    fontFamily: 'monospace',
+                  }}
+                >
+                  {fmtMoney(computedTotal)}
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
 

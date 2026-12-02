@@ -2025,8 +2025,6 @@ export const InvoiceBuilder: React.FC = () => {
                       <option value="Online Payment">Online Payment</option>
                       <option value="LC">LC</option>
                       <option value="TT">TT</option>
-                      <option value="FOB">FOB</option>
-                      <option value="CIF">CIF</option>
                     </select>
                   </div>
 
@@ -2062,11 +2060,19 @@ export const InvoiceBuilder: React.FC = () => {
                   <label className="block text-[10px] font-bold text-muted uppercase mb-1">Shipping Terms</label>
                   <input
                     type="text"
+                    list="shipping-terms-list"
                     value={shippingTerms}
                     onChange={e => setShippingTerms(e.target.value)}
-                    placeholder="e.g. FOB Colombo, CIF, Ex-Works..."
+                    placeholder="Select or type (e.g. FOB, CIF, Ex-Works)..."
                     className={docInputClass}
                   />
+                  <datalist id="shipping-terms-list">
+                    <option value="FOB" />
+                    <option value="CIF" />
+                    <option value="Ex-Works" />
+                    <option value="CNF" />
+                    <option value="CFR" />
+                  </datalist>
                 </div>
 
                 {(currency === 'USD' || taxProfileId === 'tp_export_zero_rated' || selectedCustomer?.isForeign || selectedCustomer?.currency === 'USD') && (
