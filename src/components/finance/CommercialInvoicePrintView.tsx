@@ -417,10 +417,10 @@ export const CommercialInvoicePrintView: React.FC<CommercialInvoicePrintViewProp
           <div><strong>Account No</strong> - 1130095432</div>
         </div>
 
-        {/* Special Note (Commercial Invoice Only) */}
+        {/* Special Remarks (Commercial Invoice Only) */}
         {specialNote && (
           <div style={{ marginTop: '10px', padding: '8px 10px', border: tableBorder, fontSize: '10px', whiteSpace: 'pre-line' }}>
-            <strong>Special Note: </strong>
+            <strong>Special Remarks: </strong>
             {specialNote}
           </div>
         )}

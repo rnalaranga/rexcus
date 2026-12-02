@@ -2077,12 +2077,12 @@ export const InvoiceBuilder: React.FC = () => {
 
                 {(currency === 'USD' || taxProfileId === 'tp_export_zero_rated' || selectedCustomer?.isForeign || selectedCustomer?.currency === 'USD') && (
                   <div>
-                    <label className="block text-[10px] font-bold text-muted uppercase mb-1">Special Note (Commercial Invoice)</label>
+                    <label className="block text-[10px] font-bold text-muted uppercase mb-1">Special Remarks (Commercial Invoice)</label>
                     <textarea
                       rows={2}
                       value={specialNote}
                       onChange={e => setSpecialNote(e.target.value)}
-                      placeholder="Optional special note shown at bottom of Commercial Invoice..."
+                      placeholder="Optional special remarks shown at bottom of Commercial Invoice..."
                       className={docInputClass}
                     />
                   </div>
