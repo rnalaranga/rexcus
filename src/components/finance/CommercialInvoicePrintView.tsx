@@ -349,7 +349,7 @@ export const CommercialInvoicePrintView: React.FC<CommercialInvoicePrintViewProp
                     Sub Total ({currency})
                   </td>
                   <td style={{ padding: '6px 8px', textAlign: 'right', fontWeight: 700, fontSize: '11px', fontFamily: 'monospace' }}>
-                    {fmtMoney(items.reduce((s, it) => s + Number(it.total || (Number(it.qty || 0) * Number(it.unitPrice || 0))), 0))}
+                    {fmtMoney(items.reduce((s, it: any) => s + Number(it.total || (Number(it.qty || 0) * Number(it.unitPrice || 0))), 0))}
                   </td>
                 </tr>
                 <tr style={{ background: '#f8fafc', borderTop: tableBorder }}>
