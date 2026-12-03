@@ -386,7 +386,7 @@ export const MultiBillSettlementModal: React.FC<MultiBillSettlementModalProps> =
       const unallocatedAmt = Math.round(((parseFloat(totalAmount || '0') || 0) - totalAllocated) * 100) / 100;
       if (postRoundOff && roundOffAccountId && unallocatedAmt > 0 && creditAccountId) {
         const jeId = `JE-RO-${Date.now()}`;
-        await fetch(`${import.meta.env.VITE_API_URL || '/api'}/finance/journal-entries`, {
+        const roRes = await fetch(`${import.meta.env.VITE_API_URL || '/api'}/finance/journals`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -402,6 +402,10 @@ export const MultiBillSettlementModal: React.FC<MultiBillSettlementModalProps> =
             ]
           })
         });
+        if (!roRes.ok) {
+          const errData = await roRes.json().catch(() => ({}));
+          throw new Error(errData.error || 'Failed to post round-off GL entry');
+        }
       }
 
       onSuccess(result);
