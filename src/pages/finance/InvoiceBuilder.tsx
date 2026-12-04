@@ -1907,16 +1907,61 @@ export const InvoiceBuilder: React.FC = () => {
                 </div>
 
                 {!isProforma && (
-                  <div>
-                    <label className="block text-[10px] font-bold text-muted uppercase mb-1">Invoice Template</label>
-                    <select
-                      value={invoiceTemplate}
-                      onChange={e => setInvoiceTemplate(e.target.value as 'invoice' | 'commercial_invoice')}
-                      className={docInputClass}
-                    >
-                      <option value="invoice">Invoice</option>
-                      <option value="commercial_invoice">Commercial Invoice</option>
-                    </select>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[10px] font-bold text-muted uppercase mb-1">Invoice Template</label>
+                      <select
+                        value={invoiceTemplate}
+                        onChange={e => setInvoiceTemplate(e.target.value as 'invoice' | 'commercial_invoice')}
+                        className={docInputClass}
+                      >
+                        <option value="invoice">Invoice</option>
+                        <option value="commercial_invoice">Commercial Invoice</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-muted uppercase mb-1">Currency</label>
+                      <select
+                        value={currency}
+                        onChange={e => handleCurrencyChange(e.target.value)}
+                        className={docInputClass}
+                      >
+                        <option value="LKR">LKR (Rs.)</option>
+                        <option value="USD">USD ($)</option>
+                        <option value="EUR">EUR (€)</option>
+                        <option value="GBP">GBP (£)</option>
+                        <option value="AUD">AUD (A$)</option>
+                        <option value="SGD">SGD (S$)</option>
+                      </select>
+                    </div>
+                  </div>
+                )}
+
+                {currency !== 'LKR' && (
+                  <div className="bg-emerald-500/5 border border-emerald-500/30 rounded-lg p-2.5 space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <label className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 uppercase">
+                        Exchange Rate (1 {currency} = LKR)
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (exchangeRate > 1) convertItemPrices(1 / exchangeRate);
+                        }}
+                        className="text-[10px] font-bold text-indigo-500 hover:underline"
+                        title="Divide current LKR item prices by this exchange rate"
+                      >
+                        Convert LKR ÷ {exchangeRate}
+                      </button>
+                    </div>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0.01"
+                      value={exchangeRate}
+                      onChange={e => setExchangeRate(Number(e.target.value) || 1)}
+                      className={`${docInputClass} font-mono font-bold`}
+                    />
                   </div>
                 )}
 
@@ -2457,81 +2502,12 @@ export const InvoiceBuilder: React.FC = () => {
                   )}
                 </div>
 
-                {/* Currency & Exchange Rate Selector */}
-                <div className="py-2.5 px-3 bg-surface2/40 border border-theme-subtle rounded-xl mt-3 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-muted">Currency</span>
-                    <span className="text-[10px] font-mono font-bold text-primary">{currency}</span>
+                {currency !== 'LKR' && (
+                  <div className="py-2 px-3 bg-surface2/40 border border-theme-subtle rounded-xl mt-3 flex items-center justify-between text-[11px]">
+                    <span className="text-muted">LKR Equivalent ({currency} × {exchangeRate}):</span>
+                    <strong className="font-mono text-primary">{formatCurrency((total || subtotal) * (exchangeRate || 1), false, 'LKR')}</strong>
                   </div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => handleCurrencyChange('LKR')}
-                      className={`p-1.5 text-[11px] font-bold rounded-lg border transition-all text-center ${
-                        currency === 'LKR'
-                          ? 'bg-primary text-surface border-primary shadow-xs'
-                          : 'bg-surface text-muted hover:text-primary border-theme-subtle'
-                      }`}
-                    >
-                      LKR (Rs.)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleCurrencyChange('USD')}
-                      className={`p-1.5 text-[11px] font-bold rounded-lg border transition-all text-center ${
-                        currency === 'USD'
-                          ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
-                          : 'bg-surface text-muted hover:text-primary border-theme-subtle'
-                      }`}
-                    >
-                      USD ($)
-                    </button>
-                  </div>
-                  <select
-                    value={currency}
-                    onChange={e => handleCurrencyChange(e.target.value)}
-                    className="w-full bg-surface border border-theme-subtle px-2.5 py-1.5 rounded-lg text-xs font-semibold text-primary outline-none"
-                  >
-                    <option value="LKR">LKR (Sri Lankan Rupee)</option>
-                    <option value="USD">USD (US Dollar)</option>
-                    <option value="EUR">EUR (Euro)</option>
-                    <option value="GBP">GBP (British Pound)</option>
-                    <option value="AUD">AUD (Australian Dollar)</option>
-                    <option value="SGD">SGD (Singapore Dollar)</option>
-                  </select>
-                  {currency !== 'LKR' && (
-                    <div className="pt-2 border-t border-theme-subtle/50 space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <label className="text-[9.5px] font-bold text-emerald-600 dark:text-emerald-400 uppercase">
-                          Ex. Rate (1 {currency} = LKR)
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (exchangeRate > 1) convertItemPrices(1 / exchangeRate);
-                          }}
-                          className="text-[9.5px] font-bold text-indigo-500 hover:underline"
-                          title="Divide current LKR item prices by this exchange rate"
-                        >
-                          Convert LKR ÷ {exchangeRate}
-                        </button>
-                      </div>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0.01"
-                        value={exchangeRate}
-                        onChange={e => setExchangeRate(Number(e.target.value) || 1)}
-                        className="w-full bg-surface border border-emerald-500/40 px-2.5 py-1 rounded text-xs font-mono font-bold text-primary outline-none focus:border-emerald-500"
-                        placeholder="310.00"
-                      />
-                      <div className="text-[9.5px] text-muted flex items-center justify-between pt-0.5">
-                        <span>LKR Equivalent:</span>
-                        <strong className="font-mono text-primary">{formatCurrency((total || subtotal) * (exchangeRate || 1), false, 'LKR')}</strong>
-                      </div>
-                    </div>
-                  )}
-                </div>
+                )}
 
                 <div className="py-2 border-t border-theme-subtle space-y-3 mt-2">
                   <div className="flex items-center justify-between">
