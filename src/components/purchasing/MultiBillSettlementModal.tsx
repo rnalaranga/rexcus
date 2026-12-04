@@ -353,6 +353,9 @@ export const MultiBillSettlementModal: React.FC<MultiBillSettlementModalProps> =
     }
 
     setSubmitting(true);
+    const settlementAmount = (postRoundOff && roundOffAccountId && numTotal > totalAllocated)
+      ? Math.round(totalAllocated * 100) / 100
+      : numTotal;
     try {
       const result = editingVoucher
         ? await reallocateVendorPayment(editingVoucher.id || editingVoucher.voucherNo || 'BILL-REALLOC', {
@@ -362,9 +365,9 @@ export const MultiBillSettlementModal: React.FC<MultiBillSettlementModalProps> =
             creditAccountId: creditAccountId || undefined,
             debitAccountId: debitAccountId || undefined,
             notes: notes.trim() || undefined,
-            totalAmount: numTotal,
+            totalAmount: settlementAmount,
             allocations: payloadAllocations,
-            reverseBills: editingVoucher.reverseBills || (editingVoucher.relatedBillId ? [{ billId: editingVoucher.relatedBillId, amount: Number(editingVoucher.amount || numTotal) }] : undefined)
+            reverseBills: editingVoucher.reverseBills || (editingVoucher.relatedBillId ? [{ billId: editingVoucher.relatedBillId, amount: Number(editingVoucher.amount || settlementAmount) }] : undefined)
           })
         : await settleVendorOutstanding({
             supplierId: selectedSupplierId,
@@ -375,7 +378,7 @@ export const MultiBillSettlementModal: React.FC<MultiBillSettlementModalProps> =
             debitAccountId: debitAccountId || undefined,
             referenceNo: referenceNo.trim() || undefined,
             notes: notes.trim() || undefined,
-            totalAmount: numTotal,
+            totalAmount: settlementAmount,
             chequeNo: paymentMethod === 'Cheque' ? (chequeNo.trim() || referenceNo.trim()) : undefined,
             chequeDate: paymentMethod === 'Cheque' ? chequeDate : undefined,
             bankName: paymentMethod === 'Cheque' ? bankName.trim() : undefined,
