@@ -3395,9 +3395,9 @@ export const QuotationBuilder: React.FC = () => {
                         </button>
                         <button
                           type="button"
-                          onClick={() => setSelectedProfileId('tp_opt1_absorbed')}
+                          onClick={() => setSelectedProfileId('tp_vat18_absorbed')}
                           className={`px-2 py-1.5 text-[10px] font-bold rounded-lg border transition-all text-center leading-tight ${
-                            selectedProfileId === 'tp_opt1_absorbed'
+                            selectedProfileId === 'tp_opt1_absorbed' || selectedProfileId === 'tp_vat18_absorbed'
                               ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
                               : 'bg-surface text-muted hover:text-primary border-theme-subtle/70'
                           }`}
@@ -3837,7 +3837,7 @@ export const QuotationBuilder: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => {
-                        setSelectedProfileId('tp_opt1_absorbed');
+                        setSelectedProfileId('tp_vat18_absorbed');
                         if (lastEditedMargin === 'finalValue' && finalValInput) {
                           setTimeout(() => handleFinalValChange(finalValInput), 0);
                         }
