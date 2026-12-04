@@ -196,6 +196,7 @@ export interface BOM {
   manualMats: any[];
   procState: Record<string, { estHr: string; setTime: string; quoHr: string; hrRate?: number; setTimeRate?: number; rate?: number }>;
   attachments?: any[];
+  serviceChargePct?: number;
 }
 
 export const QuotationBuilder: React.FC = () => {
@@ -770,7 +771,8 @@ export const QuotationBuilder: React.FC = () => {
       collapsed: false,
       autoMats: [],
       manualMats: [],
-      procState: initProcState()
+      procState: initProcState(),
+      serviceChargePct: 2.5
     }])
   }
   
@@ -957,20 +959,24 @@ export const QuotationBuilder: React.FC = () => {
   
   let totalMaterialCost = 0;
   let totalMachiningCost = 0;
+  let totalServiceChargeAmt = 0;
 
   boms.forEach(b => {
     const autoMatTotal = b.autoMats.reduce((s, m) => s + Number(m.platePrice) + Number(m.shaftPrice), 0)
     const manualMatTotal = b.manualMats.reduce((s, m) => s + Number(m.qty) * Number(m.unitPrice), 0)
     totalMaterialCost += (autoMatTotal + manualMatTotal)
     
+    let bomMach = 0;
     if (b.procState) {
-        totalMachiningCost += Object.values(b.procState).reduce((s, p) => s + (Number(p.quoHr || 0) * Number(p.hrRate || p.rate || 0)) + (Number(p.setTime || 0) * Number(p.setTimeRate || 0)), 0)
+      bomMach = Object.values(b.procState).reduce((s, p) => s + (Number(p.quoHr || 0) * Number(p.hrRate || p.rate || 0)) + (Number(p.setTime || 0) * Number(p.setTimeRate || 0)), 0)
+      totalMachiningCost += bomMach
     }
+    const bomScPct = b.serviceChargePct !== undefined ? Number(b.serviceChargePct) : 2.5;
+    totalServiceChargeAmt += Math.round((autoMatTotal + manualMatTotal + bomMach) * (Math.max(0, bomScPct) / 100) * 100) / 100;
   })
 
   const baseJobCost = totalMaterialCost + totalMachiningCost
-  const serviceChargeAmt = Math.round(baseJobCost * (Math.max(0, Number(serviceChargePct) || 0) / 100) * 100) / 100
-  const jobTotalCost = baseJobCost + serviceChargeAmt
+  const jobTotalCost = baseJobCost + totalServiceChargeAmt
   const custSubtotal = custItems.reduce((s, i) => s + Number(i.qty) * Number(i.unitPrice), 0)
   const custDiscountAmt = custDiscountType === 'amount'
     ? Math.min(custSubtotal, Math.max(0, Number(custDiscountAmount) || 0))
@@ -1254,18 +1260,18 @@ export const QuotationBuilder: React.FC = () => {
   }, [boms]);
 
   const totalValidBomCost = useMemo(() => {
-    const rawSum = validBomsForQuote.reduce((sum, b) => {
+    return validBomsForQuote.reduce((sum, b) => {
       const autoMatTotal = b.autoMats.reduce((s: number, m: any) => s + Number(m.platePrice || 0) + Number(m.shaftPrice || 0), 0);
       const manualMatTotal = b.manualMats.reduce((s: number, m: any) => s + Number(m.qty || 0) * Number(m.unitPrice || 0), 0);
       let machCost = 0;
       if (b.procState) {
         machCost = Object.values(b.procState).reduce((s: number, p: any) => s + (Number(p.quoHr || 0) * Number(p.hrRate || p.rate || 0)) + (Number(p.setTime || 0) * Number(p.setTimeRate || 0)), 0);
       }
-      return sum + (autoMatTotal + manualMatTotal + machCost);
+      const bomBase = autoMatTotal + manualMatTotal + machCost;
+      const scPct = b.serviceChargePct !== undefined ? Math.max(0, Number(b.serviceChargePct) || 0) : 2.5;
+      return sum + bomBase + Math.round(bomBase * (scPct / 100) * 100) / 100;
     }, 0);
-    const scPct = Math.max(0, Number(serviceChargePct) || 0);
-    return Math.round(rawSum * (1 + scPct / 100) * 100) / 100;
-  }, [validBomsForQuote, serviceChargePct]);
+  }, [validBomsForQuote]);
 
   // Synchronized bidirectional handlers across %, Fixed Rs. Profit, and Final Inclusive Value:
   const handleMarginPctChange = (val: string) => {
@@ -1382,8 +1388,9 @@ export const QuotationBuilder: React.FC = () => {
             machCost = Object.values(b.procState).reduce((s: number, p: any) => s + (Number(p.quoHr || 0) * Number(p.hrRate || p.rate || 0)) + (Number(p.setTime || 0) * Number(p.setTimeRate || 0)), 0);
           }
           
-          const scPct = Math.max(0, Number(serviceChargePct) || 0);
-          const cost = (autoMatTotal + manualMatTotal + machCost) * (1 + scPct / 100);
+          const scPct = b.serviceChargePct !== undefined ? Math.max(0, Number(b.serviceChargePct) || 0) : 2.5;
+          const bomBase = autoMatTotal + manualMatTotal + machCost;
+          const cost = bomBase + Math.round(bomBase * (scPct / 100) * 100) / 100;
           let itemUnitPrice = 0;
 
           if (idx === count - 1) {
@@ -2771,7 +2778,10 @@ export const QuotationBuilder: React.FC = () => {
             if (bom.procState) {
                 machCost = Object.values(bom.procState).reduce((s, p) => s + (Number(p.quoHr || 0) * Number(p.hrRate || p.rate || 0)) + (Number(p.setTime || 0) * Number(p.setTimeRate || 0)), 0)
             }
-            const bomTotal = autoMatTotal + manualMatTotal + machCost;
+            const bomBaseCost = autoMatTotal + manualMatTotal + machCost;
+            const bomScPct = bom.serviceChargePct !== undefined ? Number(bom.serviceChargePct) : 2.5;
+            const bomScAmt = Math.round(bomBaseCost * (Math.max(0, bomScPct) / 100) * 100) / 100;
+            const bomTotal = bomBaseCost + bomScAmt;
 
             return (
             <GlassCard key={bom.id} className="p-0 overflow-hidden">
@@ -3008,8 +3018,22 @@ export const QuotationBuilder: React.FC = () => {
                       </div>
                     </div>
                   {/* BOM Cost Summary Bar */}
-                  <div className="flex justify-end pt-4 border-t border-theme-subtle">
-                    <div className="flex gap-8 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-4 pt-4 border-t border-theme-subtle">
+                    <div className="flex items-center gap-2 text-xs">
+                      <span className="text-muted font-semibold">Service Charge (%):</span>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0"
+                        value={bomScPct}
+                        onChange={e => updateBOM(bom.id, { serviceChargePct: Number(e.target.value) || 0 })}
+                        className="w-20 bg-surface2 border border-theme-subtle rounded-lg px-2 py-1 text-xs font-mono font-bold text-primary text-right outline-none"
+                      />
+                      <span className="font-mono text-muted">
+                        (+ {formatCurrency(bomScAmt, false, currency)})
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-6 text-xs">
                       <div>
                         <span className="text-muted mr-2">Materials:</span>
                         <span className="font-mono font-bold text-primary">{formatCurrency(autoMatTotal + manualMatTotal, false, currency)}</span>
@@ -3039,21 +3063,7 @@ export const QuotationBuilder: React.FC = () => {
           )}
 
           {boms.length > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-3 bg-surface border border-theme-subtle/40 rounded-xl">
-               <div className="flex items-center gap-2.5 text-xs">
-                 <span className="font-bold text-secondary uppercase tracking-wider text-[11px]">Service Charge (%)</span>
-                 <input
-                   type="number"
-                   step="0.1"
-                   min="0"
-                   value={serviceChargePct}
-                   onChange={e => setServiceChargePct(Number(e.target.value) || 0)}
-                   className="w-20 bg-surface2 border border-theme-subtle rounded-lg px-2.5 py-1 text-xs font-mono font-bold text-primary text-right outline-none"
-                 />
-                 <span className="font-mono text-xs text-muted">
-                   (+ {formatCurrency(serviceChargeAmt, false, currency)})
-                 </span>
-               </div>
+            <div className="flex justify-end px-5 py-3 bg-surface border border-theme-subtle/40 rounded-xl">
                <div className="flex items-center gap-4 text-sm">
                  <span className="font-bold text-secondary uppercase tracking-widest text-[11px]">All BOMs Grand Total</span>
                  <span className="font-mono font-black text-lg text-rex-500">{formatCurrency(jobTotalCost, false, currency)}</span>
