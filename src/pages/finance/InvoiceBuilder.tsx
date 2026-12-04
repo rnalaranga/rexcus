@@ -62,7 +62,7 @@ export const InvoiceBuilder: React.FC = () => {
   const [discountAmount, setDiscountAmount] = useState<number | string>(0);
   const [currency, setCurrency] = useState<string>('LKR');
   const [exchangeRate, setExchangeRate] = useState<number>(1);
-  const [invoiceTemplate, setInvoiceTemplate] = useState<'invoice' | 'tax_invoice' | 'commercial_invoice'>('invoice');
+  const [invoiceTemplate, setInvoiceTemplate] = useState<'invoice' | 'tax_invoice' | 'commercial_invoice'>('tax_invoice');
   const [shippingTerms, setShippingTerms] = useState<string>('');
   const [specialNote, setSpecialNote] = useState<string>('');
   const [isEditing, setIsEditing] = useState(false);
@@ -1174,7 +1174,7 @@ export const InvoiceBuilder: React.FC = () => {
         setInvoiceTemplate('commercial_invoice');
       } else if (next === 'LKR' && taxProfileId === 'tp_export_zero_rated') {
         setTaxProfileId('tp_vat18');
-        setInvoiceTemplate('invoice');
+        setInvoiceTemplate('tax_invoice');
       }
     }
   };
