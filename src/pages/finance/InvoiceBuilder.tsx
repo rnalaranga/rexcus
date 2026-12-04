@@ -62,7 +62,7 @@ export const InvoiceBuilder: React.FC = () => {
   const [discountAmount, setDiscountAmount] = useState<number | string>(0);
   const [currency, setCurrency] = useState<string>('LKR');
   const [exchangeRate, setExchangeRate] = useState<number>(1);
-  const [invoiceTemplate, setInvoiceTemplate] = useState<'invoice' | 'commercial_invoice'>('invoice');
+  const [invoiceTemplate, setInvoiceTemplate] = useState<'invoice' | 'tax_invoice' | 'commercial_invoice'>('invoice');
   const [shippingTerms, setShippingTerms] = useState<string>('');
   const [specialNote, setSpecialNote] = useState<string>('');
   const [isEditing, setIsEditing] = useState(false);
@@ -173,6 +173,8 @@ export const InvoiceBuilder: React.FC = () => {
                 if (inv.exchangeRate) setExchangeRate(Number(inv.exchangeRate) || 1);
                 if (inv.invoiceType === 'commercial_invoice') {
                   setInvoiceTemplate('commercial_invoice');
+                } else if (inv.invoiceType === 'tax_invoice') {
+                  setInvoiceTemplate('tax_invoice');
                 } else if (inv.invoiceType) {
                   setInvoiceTemplate('invoice');
                 }
@@ -1683,7 +1685,7 @@ export const InvoiceBuilder: React.FC = () => {
         <div className="flex-1 overflow-y-auto bg-slate-200/60 dark:bg-zinc-800/60 p-8">
           <div className="flex items-center justify-between max-w-3xl mx-auto mb-4">
             <p className="text-xs text-muted uppercase tracking-widest font-semibold">
-              Preview — {isProforma ? 'Proforma Invoice' : (invoiceTemplate === 'commercial_invoice' ? 'Commercial Invoice' : 'Invoice')}
+              Preview — {isProforma ? 'Proforma Invoice' : (invoiceTemplate === 'commercial_invoice' ? 'Commercial Invoice' : (invoiceTemplate === 'tax_invoice' ? 'Tax Invoice' : 'Invoice'))}
             </p>
             <button onClick={() => setShowPreview(false)} className="flex items-center gap-1.5 text-xs text-muted hover:text-primary px-3 py-1.5 rounded-md whitespace-nowrap shrink-0 border border-theme-subtle hover:bg-surface transition-colors">
               <X size={12} /> Close Preview
@@ -1912,10 +1914,11 @@ export const InvoiceBuilder: React.FC = () => {
                       <label className="block text-[10px] font-bold text-muted uppercase mb-1">Invoice Template</label>
                       <select
                         value={invoiceTemplate}
-                        onChange={e => setInvoiceTemplate(e.target.value as 'invoice' | 'commercial_invoice')}
+                        onChange={e => setInvoiceTemplate(e.target.value as 'invoice' | 'tax_invoice' | 'commercial_invoice')}
                         className={docInputClass}
                       >
                         <option value="invoice">Invoice</option>
+                        <option value="tax_invoice">Tax Invoice</option>
                         <option value="commercial_invoice">Commercial Invoice</option>
                       </select>
                     </div>

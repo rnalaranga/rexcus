@@ -717,8 +717,16 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
     (isSsclSeparate && Number(taxBreakdown?.tax1Amount) > 0)
   );
 
-  const invoiceTitle = isProforma ? 'PROFORMA INVOICE' : (invoiceType === 'invoice' ? 'INVOICE' : (isTaxShownSeparately ? 'TAX INVOICE' : 'INVOICE'));
-  const invoiceDocLabel = isProforma ? 'Proforma Invoice No. :' : (invoiceType === 'invoice' ? 'Invoice No. :' : (isTaxShownSeparately ? 'Tax Invoice No. :' : 'Invoice No. :'));
+  const invoiceTitle = isProforma
+    ? 'PROFORMA INVOICE'
+    : (invoiceType === 'invoice'
+      ? 'INVOICE'
+      : ((invoiceType === 'tax_invoice' && (isTaxShownSeparately || isForeignExport || isUSD)) || isTaxShownSeparately ? 'TAX INVOICE' : 'INVOICE'));
+  const invoiceDocLabel = isProforma
+    ? 'Proforma Invoice No. :'
+    : (invoiceType === 'invoice'
+      ? 'Invoice No. :'
+      : ((invoiceType === 'tax_invoice' && (isTaxShownSeparately || isForeignExport || isUSD)) || isTaxShownSeparately ? 'Tax Invoice No. :' : 'Invoice No. :'));
   const logoSrc = resolveFileUrl(company?.company_logo || company?.logo || company?.companyLogo || '') || '/rex-logo.png';
 
   return (
