@@ -2563,11 +2563,13 @@ app.get(['/api/settings/backup-db', '/api/database/backup'], async (req, res) =>
       ];
 
       const dump = spawn(mysqldumpBin, args);
+      let wroteBytes = false;
+      dump.stdout.on('data', (chunk) => {
+        wroteBytes = true;
+        res.write(chunk);
+      });
 
-      dump.stdout.pipe(res);
-
-      dump.on('error', async (err) => {
-        console.warn('mysqldump spawn failed, switching to JS fallback:', err.message);
+      const runFallback = async () => {
         try {
           const fallbackSql = await generateSqlBackupFallback(db);
           if (!res.headersSent) {
@@ -2578,6 +2580,21 @@ app.get(['/api/settings/backup-db', '/api/database/backup'], async (req, res) =>
         } catch (fbErr: any) {
           if (!res.headersSent) res.status(500).json({ error: fbErr.message });
           else res.end();
+        }
+      };
+
+      dump.on('error', async (err) => {
+        console.warn('mysqldump spawn failed, switching to JS fallback:', err.message);
+        if (!wroteBytes) await runFallback();
+        else res.end();
+      });
+
+      dump.on('close', async (code) => {
+        if (code !== 0 && !wroteBytes) {
+          console.warn(`mysqldump exited with code ${code}, switching to JS fallback`);
+          await runFallback();
+        } else {
+          res.end();
         }
       });
 
