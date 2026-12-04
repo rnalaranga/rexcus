@@ -3385,7 +3385,7 @@ export const QuotationBuilder: React.FC = () => {
                           type="button"
                           onClick={() => setSelectedProfileId('tp_vat18')}
                           className={`px-2 py-1.5 text-[10px] font-bold rounded-lg border transition-all text-center leading-tight ${
-                            selectedProfileId === 'tp_vat18' || selectedProfile?.name?.toLowerCase().includes('vat only')
+                            selectedProfileId === 'tp_vat18'
                               ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
                               : 'bg-surface text-muted hover:text-primary border-theme-subtle/70'
                           }`}
