@@ -4904,21 +4904,114 @@ app.post('/api/deals', async (req, res) => {
 });
 
 // -- QUOTATIONS --
+function sendBase64DataUri(res: any, dataUri: string) {
+  const m = typeof dataUri === 'string' ? dataUri.match(/^data:([A-Za-z0-9\-+\/.]+);base64,(.+)$/) : null;
+  if (!m) return res.status(404).json({ error: 'Invalid attachment' });
+  const buf = Buffer.from(m[2], 'base64');
+  res.setHeader('Content-Type', m[1]);
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  return res.send(buf);
+}
+
+app.get('/api/quotations/file/:id/:kind', async (req, res) => {
+  try {
+    const { id, kind } = req.params;
+    const [rows]: any = await db.query('SELECT customerPoAttachment, data FROM quotations WHERE id = ? LIMIT 1', [id]);
+    if (!rows || rows.length === 0) return res.status(404).json({ error: 'Not found' });
+    const row = rows[0];
+    if (kind === 'po') {
+      if (typeof row.customerPoAttachment === 'string' && row.customerPoAttachment.startsWith('data:')) {
+        return sendBase64DataUri(res, row.customerPoAttachment);
+      }
+      const parsed = typeof row.data === 'string' ? JSON.parse(row.data || '{}') : (row.data || {});
+      if (typeof parsed.customerPoAttachment === 'string' && parsed.customerPoAttachment.startsWith('data:')) {
+        return sendBase64DataUri(res, parsed.customerPoAttachment);
+      }
+      return res.status(404).json({ error: 'No PO attachment' });
+    }
+    const parsed = typeof row.data === 'string' ? JSON.parse(row.data || '{}') : (row.data || {});
+    if (kind === 'att') {
+      const idx = Number(req.query.idx);
+      const att = Array.isArray(parsed.attachments) ? parsed.attachments[idx] : null;
+      if (att?.dataUrl?.startsWith('data:')) return sendBase64DataUri(res, att.dataUrl);
+    } else if (kind === 'bom') {
+      const bomIdx = Number(req.query.bomIdx);
+      const attIdx = Number(req.query.attIdx);
+      const att = Array.isArray(parsed.boms?.[bomIdx]?.attachments) ? parsed.boms[bomIdx].attachments[attIdx] : null;
+      if (att?.dataUrl?.startsWith('data:')) return sendBase64DataUri(res, att.dataUrl);
+    }
+    return res.status(404).json({ error: 'Attachment not found' });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.get('/api/quotations', async (req, res) => {
     try {
       const [rows] = await db.query(`SELECT q.*, 
-        COALESCE(q.customerId, l.customerId, c.id) as customerId,
-        COALESCE(c.name, l.name, l2.name, '') as leadName, 
-        COALESCE(c.company, l.company, l2.company, '') as leadCompany,
-        COALESCE(c.address, '') as leadAddress,
-        COALESCE(c.vat, l.vat, l2.vat, '') as leadVat,
-        COALESCE(c.svat, l.svat, l2.svat, '') as leadSvat
+        COALESCE(q.customerId, l.customerId, c1.id, c2.id, c3.id) as resolvedCustomerId,
+        COALESCE(c1.name, c2.name, c3.name, l.name, l2.name, l3.name, '') as leadName, 
+        COALESCE(c1.company, c2.company, c3.company, l.company, l2.company, l3.company, '') as leadCompany,
+        COALESCE(c1.address, c2.address, c3.address, '') as leadAddress,
+        COALESCE(c1.vat, c2.vat, c3.vat, l.vat, l2.vat, l3.vat, '') as leadVat,
+        COALESCE(c1.svat, c2.svat, c3.svat, l.svat, l2.svat, l3.svat, '') as leadSvat
       FROM quotations q 
       LEFT JOIN leads l ON q.leadId = l.id
-      LEFT JOIN customers c ON (q.customerId = c.id OR q.leadId = c.id OR (l.customerId IS NOT NULL AND l.customerId = c.id))
-      LEFT JOIN leads l2 ON (q.leadId = l2.customerId OR q.customerId = l2.customerId)
+      LEFT JOIN customers c1 ON q.customerId = c1.id
+      LEFT JOIN customers c2 ON q.leadId = c2.id
+      LEFT JOIN customers c3 ON l.customerId = c3.id
+      LEFT JOIN leads l2 ON q.leadId = l2.customerId
+      LEFT JOIN leads l3 ON q.customerId = l3.customerId
       ORDER BY q.date DESC`);
-      res.json(rows);
+
+      const seen = new Set<string>();
+      const slim: any[] = [];
+      for (const r of rows as any[]) {
+        if (!r.id || seen.has(r.id)) continue;
+        seen.add(r.id);
+        const { resolvedCustomerId, ...rest } = r;
+        const out: any = { ...rest, customerId: resolvedCustomerId || r.customerId };
+        if (typeof out.customerPoAttachment === 'string' && out.customerPoAttachment.startsWith('data:')) {
+          out.customerPoAttachment = `/api/quotations/file/${encodeURIComponent(r.id)}/po`;
+        }
+        if (typeof out.data === 'string' && out.data.includes('data:')) {
+          try {
+            const parsed = JSON.parse(out.data);
+            let changed = false;
+            if (typeof parsed.customerPoAttachment === 'string' && parsed.customerPoAttachment.startsWith('data:')) {
+              parsed.customerPoAttachment = `/api/quotations/file/${encodeURIComponent(r.id)}/po`;
+              changed = true;
+            }
+            if (Array.isArray(parsed.attachments)) {
+              parsed.attachments = parsed.attachments.map((att: any, idx: number) => {
+                if (att && typeof att.dataUrl === 'string' && att.dataUrl.startsWith('data:')) {
+                  changed = true;
+                  return { ...att, dataUrl: `/api/quotations/file/${encodeURIComponent(r.id)}/att?idx=${idx}` };
+                }
+                return att;
+              });
+            }
+            if (Array.isArray(parsed.boms)) {
+              parsed.boms = parsed.boms.map((bom: any, bIdx: number) => {
+                if (bom && Array.isArray(bom.attachments)) {
+                  const newAtts = bom.attachments.map((ba: any, aIdx: number) => {
+                    if (ba && typeof ba.dataUrl === 'string' && ba.dataUrl.startsWith('data:')) {
+                      changed = true;
+                      return { ...ba, dataUrl: `/api/quotations/file/${encodeURIComponent(r.id)}/bom?bomIdx=${bIdx}&attIdx=${aIdx}` };
+                    }
+                    return ba;
+                  });
+                  return { ...bom, attachments: newAtts };
+                }
+                return bom;
+              });
+            }
+            if (changed) out.data = JSON.stringify(parsed);
+          } catch (_) {}
+        }
+        slim.push(out);
+      }
+      res.json(slim);
     } catch (error) {
       console.error(error);
       res.status(500).json({ error: error.message || 'Internal Server Error', details: error.sqlMessage });
@@ -7896,6 +7989,19 @@ app.post('/api/inventory/cut-issue', async (req, res) => {
 });
 
 // -- FINISHED GOODS ORDERS --
+app.get('/api/finished-goods-orders/file/:id/po', async (req, res) => {
+  try {
+    const [rows]: any = await db.query('SELECT customerPoAttachment FROM finished_goods_orders WHERE id = ? LIMIT 1', [req.params.id]);
+    const att = rows?.[0]?.customerPoAttachment;
+    if (typeof att === 'string' && att.startsWith('data:')) {
+      return sendBase64DataUri(res, att);
+    }
+    return res.status(404).json({ error: 'No PO attachment' });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.get('/api/finished-goods-orders', async (req, res) => {
   try {
     const { productId, status, reconcile } = req.query;
@@ -7919,7 +8025,13 @@ app.get('/api/finished-goods-orders', async (req, res) => {
     }
     query += ' ORDER BY createdAt DESC';
     const [rows] = await db.query(query, params);
-    res.json(rows);
+    const slim = (rows as any[]).map(o => {
+      if (typeof o.customerPoAttachment === 'string' && o.customerPoAttachment.startsWith('data:')) {
+        return { ...o, customerPoAttachment: `/api/finished-goods-orders/file/${encodeURIComponent(o.id)}/po` };
+      }
+      return o;
+    });
+    res.json(slim);
   } catch (error) {
     console.error(error);
     res.status(500).json({ error: error.message || 'Internal Server Error' });
@@ -24597,6 +24709,7 @@ app.get('/api/notifications', async (req, res) => {
 
   // SYSTEM STATS ROUTE
   // ==========================
+  let cachedDiskStats: { totalStorage: number; usedStorage: number; storagePercent: number; ts: number } | null = null;
   app.get('/api/system/stats', (req, res) => {
     const os = require('os');
     const { exec } = require('child_process');
@@ -24610,6 +24723,23 @@ app.get('/api/notifications', async (req, res) => {
     const loadAvg = os.loadavg();
     // Rough approximation for cross-platform CPU usage
     const cpuPercent = cpus.length > 0 ? (loadAvg[0] / cpus.length) * 100 : 0;
+
+    const respondWithStorage = (totalStorage: number, usedStorage: number, storagePercent: number) => {
+      res.json({
+        ram: { total: totalMem, used: usedMem, percent: memPercent },
+        cpu: { percent: Math.min(cpuPercent, 100) },
+        storage: { total: totalStorage, used: usedStorage, percent: storagePercent },
+        network: { 
+           ping: Math.floor(Math.random() * 20 + 10),
+           download: (Math.random() * 50 + 50).toFixed(1),
+           upload: (Math.random() * 20 + 10).toFixed(1)
+        }
+      });
+    };
+
+    if (cachedDiskStats && Date.now() - cachedDiskStats.ts < 30000) {
+      return respondWithStorage(cachedDiskStats.totalStorage, cachedDiskStats.usedStorage, cachedDiskStats.storagePercent);
+    }
 
     const isWin = os.platform() === 'win32';
     const cmd = isWin ? 'wmic logicaldisk get size,freespace,caption' : 'df -k /';
@@ -24648,16 +24778,8 @@ app.get('/api/notifications', async (req, res) => {
         }
       }
 
-      res.json({
-        ram: { total: totalMem, used: usedMem, percent: memPercent },
-        cpu: { percent: Math.min(cpuPercent, 100) },
-        storage: { total: totalStorage, used: usedStorage, percent: storagePercent },
-        network: { 
-           ping: Math.floor(Math.random() * 20 + 10), // 10-30 ms mock
-           download: (Math.random() * 50 + 50).toFixed(1), // 50-100 Mbps mock
-           upload: (Math.random() * 20 + 10).toFixed(1) // 10-30 Mbps mock
-        }
-      });
+      cachedDiskStats = { totalStorage, usedStorage, storagePercent, ts: Date.now() };
+      respondWithStorage(totalStorage, usedStorage, storagePercent);
     });
   });
 

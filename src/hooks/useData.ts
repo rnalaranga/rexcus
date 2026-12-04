@@ -3,7 +3,9 @@ import * as api from '@/lib/api';
 
 // Global in-memory cache store for high-performance SWR (Stale-While-Revalidate)
 const dataCache: Record<string, { data: any[]; timestamp: number }> = {};
+const inFlight: Record<string, Promise<any[]> | undefined> = {};
 const listeners: Record<string, Set<() => void>> = {};
+const DEFAULT_STALE_MS = 15000;
 
 export function invalidateDataCache(key?: string) {
   if (key) {
@@ -12,7 +14,11 @@ export function invalidateDataCache(key?: string) {
         delete dataCache[k];
       }
     });
-    // Trigger any active hooks listening for this key
+    Object.keys(inFlight).forEach(k => {
+      if (k === key || k.startsWith(key)) {
+        delete inFlight[k];
+      }
+    });
     Object.keys(listeners).forEach(k => {
       if (k === key || k.startsWith(key)) {
         listeners[k]?.forEach(fn => {
@@ -22,6 +28,7 @@ export function invalidateDataCache(key?: string) {
     });
   } else {
     Object.keys(dataCache).forEach(k => delete dataCache[k]);
+    Object.keys(inFlight).forEach(k => delete inFlight[k]);
     Object.keys(listeners).forEach(k => {
       listeners[k]?.forEach(fn => {
         try { fn(); } catch (e) { console.warn(e); }
@@ -38,333 +45,148 @@ function registerListener(key: string, fn: () => void) {
   };
 }
 
-export function useCustomers() {
-  const [data, setData] = useState<any[]>(() => dataCache['customers']?.data || []);
-  const [loading, setLoading] = useState(() => !dataCache['customers']);
-
-  const refetch = useCallback(() => {
-    return api.fetchCustomers().then(d => {
+function fetchWithCache(key: string, fetcher: () => Promise<any>, force = false): Promise<any[]> {
+  const cached = dataCache[key];
+  if (!force && cached && Date.now() - cached.timestamp < DEFAULT_STALE_MS) {
+    return Promise.resolve(cached.data);
+  }
+  if (!force && inFlight[key]) {
+    return inFlight[key]!;
+  }
+  const p = fetcher()
+    .then(d => {
       const arr = Array.isArray(d) ? d : [];
-      dataCache['customers'] = { data: arr, timestamp: Date.now() };
+      dataCache[key] = { data: arr, timestamp: Date.now() };
+      return arr;
+    })
+    .catch(err => {
+      console.error(`Failed to fetch ${key}:`, err);
+      return dataCache[key]?.data || [];
+    })
+    .finally(() => {
+      if (inFlight[key] === p) delete inFlight[key];
+    });
+  inFlight[key] = p;
+  return p;
+}
+
+function useCachedResource(key: string, fetcher: () => Promise<any>, enabled = true, listenInvalidations = false) {
+  const [data, setData] = useState<any[]>(() => dataCache[key]?.data || []);
+  const [loading, setLoading] = useState(() => enabled && !dataCache[key]);
+
+  const load = useCallback((force = false) => {
+    if (!enabled) return Promise.resolve([]);
+    return fetchWithCache(key, fetcher, force).then(arr => {
       setData(arr);
       setLoading(false);
       return arr;
-    }).catch(err => {
-      console.error('Failed to fetch customers:', err);
-      setLoading(false);
-      return dataCache['customers']?.data || [];
     });
-  }, []);
+  }, [key, enabled]);
 
-  useEffect(() => { refetch(); }, [refetch]);
+  const refetch = useCallback(() => load(true), [load]);
+
+  useEffect(() => {
+    load(false);
+    if (!listenInvalidations) return;
+    return registerListener(key, () => {
+      load(true);
+    });
+  }, [load, key, listenInvalidations]);
 
   return { data, setData, loading, refetch };
 }
 
+export function useCustomers() {
+  return useCachedResource('customers', api.fetchCustomers);
+}
+
 export function useLeads() {
-  const [data, setData] = useState<any[]>(() => dataCache['leads']?.data || []);
-  const [loading, setLoading] = useState(() => !dataCache['leads']);
-
-  const refetch = useCallback(() => {
-    return api.fetchLeads().then(d => {
-      const arr = Array.isArray(d) ? d : [];
-      dataCache['leads'] = { data: arr, timestamp: Date.now() };
-      setData(arr);
-      setLoading(false);
-      return arr;
-    }).catch(err => {
-      console.error('Failed to fetch leads:', err);
-      setLoading(false);
-      return dataCache['leads']?.data || [];
-    });
-  }, []);
-
-  useEffect(() => { refetch(); }, [refetch]);
-
-  return { data, loading, refetch };
+  return useCachedResource('leads', api.fetchLeads);
 }
 
 export function useDeals() {
-  const [data, setData] = useState<any[]>(() => dataCache['deals']?.data || []);
-  const [loading, setLoading] = useState(() => !dataCache['deals']);
-
-  const refetch = useCallback(() => {
-    return api.fetchDeals().then(d => {
-      const arr = Array.isArray(d) ? d : [];
-      dataCache['deals'] = { data: arr, timestamp: Date.now() };
-      setData(arr);
-      setLoading(false);
-      return arr;
-    }).catch(err => {
-      console.error('Failed to fetch deals:', err);
-      setLoading(false);
-      return dataCache['deals']?.data || [];
-    });
-  }, []);
-
-  useEffect(() => { refetch(); }, [refetch]);
-
+  const { data, loading, refetch } = useCachedResource('deals', api.fetchDeals);
   return { data, loading, refetch };
 }
 
 export function useInventory() {
-  const [data, setData] = useState<any[]>(() => dataCache['inventory']?.data || []);
-  const [loading, setLoading] = useState(() => !dataCache['inventory']);
-
-  const refetch = useCallback(() => {
-    return api.fetchInventory().then(d => {
-      const arr = Array.isArray(d) ? d : [];
-      dataCache['inventory'] = { data: arr, timestamp: Date.now() };
-      setData(arr);
-      setLoading(false);
-      return arr;
-    }).catch(err => {
-      console.error('Failed to fetch inventory:', err);
-      setLoading(false);
-      return dataCache['inventory']?.data || [];
-    });
-  }, []);
-
-  useEffect(() => { refetch(); }, [refetch]);
-
+  const { data, loading, refetch } = useCachedResource('inventory', api.fetchInventory);
   return { data, loading, refetch };
 }
 
 export function useStockLedger(inventoryId: string) {
-  const cacheKey = `stock_ledger_${inventoryId}`;
-  const [data, setData] = useState<any[]>(() => dataCache[cacheKey]?.data || []);
-  const [loading, setLoading] = useState(() => !dataCache[cacheKey]);
-
-  const refetch = useCallback(() => {
-    if (!inventoryId) return Promise.resolve([]);
-    return api.fetchStockLedger(inventoryId).then(d => {
-      const arr = Array.isArray(d) ? d : [];
-      dataCache[cacheKey] = { data: arr, timestamp: Date.now() };
-      setData(arr);
-      setLoading(false);
-      return arr;
-    }).catch(() => {
-      setLoading(false);
-      return dataCache[cacheKey]?.data || [];
-    });
-  }, [inventoryId, cacheKey]);
-
-  useEffect(() => { refetch(); }, [refetch]);
-
+  const { data, loading, refetch } = useCachedResource(
+    `stock_ledger_${inventoryId}`,
+    () => api.fetchStockLedger(inventoryId),
+    Boolean(inventoryId)
+  );
   return { data, loading, refetch };
 }
 
 export function useSuppliers() {
-  const [data, setData] = useState<any[]>(() => dataCache['suppliers']?.data || []);
-  const [loading, setLoading] = useState(() => !dataCache['suppliers']);
-
-  const refetch = useCallback(() => {
-    return api.fetchSuppliers().then(d => {
-      const arr = Array.isArray(d) ? d : [];
-      dataCache['suppliers'] = { data: arr, timestamp: Date.now() };
-      setData(arr);
-      setLoading(false);
-      return arr;
-    }).catch(err => {
-      console.error('Failed to fetch suppliers:', err);
-      setLoading(false);
-      return dataCache['suppliers']?.data || [];
-    });
-  }, []);
-
-  useEffect(() => { refetch(); }, [refetch]);
-
+  const { data, loading, refetch } = useCachedResource('suppliers', api.fetchSuppliers);
   return { data, loading, refetch };
 }
 
 export function useSupplierLedger(supplierId: string) {
-  const cacheKey = `supplier_ledger_${supplierId}`;
-  const [data, setData] = useState<any[]>(() => dataCache[cacheKey]?.data || []);
-  const [loading, setLoading] = useState(() => !dataCache[cacheKey]);
-
-  const refetch = useCallback(() => {
-    if (!supplierId) return Promise.resolve([]);
-    return api.fetchSupplierLedger(supplierId).then(d => {
-      const arr = Array.isArray(d) ? d : [];
-      dataCache[cacheKey] = { data: arr, timestamp: Date.now() };
-      setData(arr);
-      setLoading(false);
-      return arr;
-    }).catch(() => {
-      setLoading(false);
-      return dataCache[cacheKey]?.data || [];
-    });
-  }, [supplierId, cacheKey]);
-
-  useEffect(() => { refetch(); }, [refetch]);
-
-  return { data, loading, refetch, setData };
+  return useCachedResource(
+    `supplier_ledger_${supplierId}`,
+    () => api.fetchSupplierLedger(supplierId),
+    Boolean(supplierId)
+  );
 }
 
 export function useFollowups() {
-  const [data, setData] = useState<any[]>(() => dataCache['followups']?.data || []);
-  const [loading, setLoading] = useState(() => !dataCache['followups']);
-
-  const refetch = useCallback(() => {
-    return api.fetchFollowups().then(d => {
-      const arr = Array.isArray(d) ? d : [];
-      dataCache['followups'] = { data: arr, timestamp: Date.now() };
-      setData(arr);
-      setLoading(false);
-      return arr;
-    }).catch(() => {
-      setLoading(false);
-      return dataCache['followups']?.data || [];
-    });
-  }, []);
-
-  useEffect(() => { refetch(); }, [refetch]);
-
+  const { data, loading, refetch } = useCachedResource('followups', api.fetchFollowups);
   return { data, loading, refetch };
 }
 
 export function useInvoices() {
-  const [data, setData] = useState<any[]>(() => dataCache['invoices']?.data || []);
-  const [loading, setLoading] = useState(() => !dataCache['invoices']);
-
-  const refetch = useCallback(() => {
-    return api.fetchInvoices().then(d => {
-      const arr = Array.isArray(d) ? d : [];
-      dataCache['invoices'] = { data: arr, timestamp: Date.now() };
-      setData(arr);
-      setLoading(false);
-      return arr;
-    }).catch(() => {
-      setLoading(false);
-      return dataCache['invoices']?.data || [];
-    });
-  }, []);
-
-  useEffect(() => { refetch(); }, [refetch]);
-
+  const { data, loading, refetch } = useCachedResource('invoices', api.fetchInvoices);
   return { data, loading, refetch };
 }
 
 export function useQuotations() {
-  const [data, setData] = useState<any[]>(() => dataCache['quotations']?.data || []);
-  const [loading, setLoading] = useState(() => !dataCache['quotations']);
-
-  const refetch = useCallback(() => {
-    return api.fetchQuotations().then(d => {
-      const arr = Array.isArray(d) ? d : [];
-      dataCache['quotations'] = { data: arr, timestamp: Date.now() };
-      setData(arr);
-      setLoading(false);
-      return arr;
-    }).catch(err => {
-      console.error('Failed to fetch quotations:', err);
-      setLoading(false);
-      return dataCache['quotations']?.data || [];
-    });
-  }, []);
-
-  useEffect(() => { 
-    refetch();
-    const unregister = registerListener('quotations', () => {
-      refetch();
-    });
-    return unregister;
-  }, [refetch]);
-
+  const { data, loading, refetch } = useCachedResource('quotations', api.fetchQuotations, true, true);
   return { data, loading, refetch };
 }
 
 export const useMachiningOperations = () => {
   const [data, setData] = useState<any[]>(() => dataCache['machining_operations']?.data || []);
   const [loading, setLoading] = useState(() => !dataCache['machining_operations']);
-  const [error, setError] = useState<Error|null>(null);
+  const [error, setError] = useState<Error | null>(null);
 
-  const fetch = useCallback(async () => {
+  const load = useCallback(async (force = false) => {
     try {
       if (!dataCache['machining_operations']) setLoading(true);
-      const res = await api.fetchMachiningOperations();
-      const arr = Array.isArray(res) ? res : [];
-      dataCache['machining_operations'] = { data: arr, timestamp: Date.now() };
+      const arr = await fetchWithCache('machining_operations', api.fetchMachiningOperations, force);
       setData(arr);
-    } catch(e: any) {
+      return arr;
+    } catch (e: any) {
       setError(e);
+      return dataCache['machining_operations']?.data || [];
     } finally {
       setLoading(false);
     }
   }, []);
 
-  useEffect(() => { fetch(); }, [fetch]);
+  const refetch = useCallback(() => load(true), [load]);
 
-  return { data, loading, error, refetch: fetch };
+  useEffect(() => { load(false); }, [load]);
+
+  return { data, loading, error, refetch };
 };
 
 export function useFinishedGoodsOrders(params?: { productId?: string; status?: string }) {
   const cacheKey = `fgo_${params?.productId || ''}_${params?.status || ''}`;
-  const [data, setData] = useState<any[]>(() => dataCache[cacheKey]?.data || []);
-  const [loading, setLoading] = useState(() => !dataCache[cacheKey]);
-
-  const refetch = useCallback(() => {
-    return api.fetchFinishedGoodsOrders(params).then(d => {
-      const arr = Array.isArray(d) ? d : [];
-      dataCache[cacheKey] = { data: arr, timestamp: Date.now() };
-      setData(arr);
-      setLoading(false);
-      return arr;
-    }).catch(err => {
-      console.error('Failed to fetch finished goods orders:', err);
-      setLoading(false);
-      return dataCache[cacheKey]?.data || [];
-    });
-  }, [params?.productId, params?.status, cacheKey]);
-
-  useEffect(() => { refetch(); }, [refetch]);
-
-  return { data, setData, loading, refetch };
+  return useCachedResource(cacheKey, () => api.fetchFinishedGoodsOrders(params));
 }
 
 export function useStockRemnants(params?: { materialName?: string; status?: string }) {
   const cacheKey = `remnants_${params?.materialName || ''}_${params?.status || ''}`;
-  const [data, setData] = useState<any[]>(() => dataCache[cacheKey]?.data || []);
-  const [loading, setLoading] = useState(() => !dataCache[cacheKey]);
-
-  const refetch = useCallback(() => {
-    return api.fetchStockRemnants(params).then(d => {
-      const arr = Array.isArray(d) ? d : [];
-      dataCache[cacheKey] = { data: arr, timestamp: Date.now() };
-      setData(arr);
-      setLoading(false);
-      return arr;
-    }).catch(err => {
-      console.error('Failed to fetch stock remnants:', err);
-      setLoading(false);
-      return dataCache[cacheKey]?.data || [];
-    });
-  }, [params?.materialName, params?.status, cacheKey]);
-
-  useEffect(() => { refetch(); }, [refetch]);
-
-  return { data, setData, loading, refetch };
+  return useCachedResource(cacheKey, () => api.fetchStockRemnants(params));
 }
 
 export function useWorkOrders() {
-  const [data, setData] = useState<any[]>(() => dataCache['work_orders']?.data || []);
-  const [loading, setLoading] = useState(() => !dataCache['work_orders']);
-
-  const refetch = useCallback(() => {
-    return api.fetchWorkOrders().then(d => {
-      const arr = Array.isArray(d) ? d : [];
-      dataCache['work_orders'] = { data: arr, timestamp: Date.now() };
-      setData(arr);
-      setLoading(false);
-      return arr;
-    }).catch(err => {
-      console.error("Failed to fetch work orders:", err);
-      setLoading(false);
-      return dataCache['work_orders']?.data || [];
-    });
-  }, []);
-
-  useEffect(() => { refetch(); }, [refetch]);
-
-  return { data, setData, loading, refetch };
+  return useCachedResource('work_orders', api.fetchWorkOrders);
 }
