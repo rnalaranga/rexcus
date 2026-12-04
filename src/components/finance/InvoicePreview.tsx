@@ -223,7 +223,8 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
   const rawCurrency = String(propCurrency || customer?.currency || (isForeignExport ? 'USD' : (company?.currency || 'LKR'))).trim().toUpperCase();
   const invoiceCurrency = isForeignExport && (rawCurrency === 'LKR' || !rawCurrency) ? 'USD' : rawCurrency;
   const isUSD = invoiceCurrency === 'USD' || invoiceCurrency === '$';
-  const currSymbol = isUSD ? '$' : 'Rs.';
+  const currSymbolMap: Record<string, string> = { USD: '$', '$': '$', EUR: '€', GBP: '£', AUD: 'A$', SGD: 'S$', LKR: 'Rs.' };
+  const currSymbol = currSymbolMap[invoiceCurrency] || `${invoiceCurrency} `;
   const parsedDiscountAmount = Number(discountAmount || 0);
   const rawItemsTotal = items.reduce((sum: number, it: any) => sum + (Number(it.qty || 0) * Number(it.unitPrice || 0)), 0);
   const effectiveGrossAmount = Number(propGrossAmount) > 0 ? Number(propGrossAmount) : rawItemsTotal;
@@ -716,8 +717,8 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
     (isSsclSeparate && Number(taxBreakdown?.tax1Amount) > 0)
   );
 
-  const invoiceTitle = isProforma ? 'PROFORMA INVOICE' : (isTaxShownSeparately ? 'TAX INVOICE' : 'INVOICE');
-  const invoiceDocLabel = isProforma ? 'Proforma Invoice No. :' : (isTaxShownSeparately ? 'Tax Invoice No. :' : 'Invoice No. :');
+  const invoiceTitle = isProforma ? 'PROFORMA INVOICE' : (invoiceType === 'invoice' ? 'INVOICE' : (isTaxShownSeparately ? 'TAX INVOICE' : 'INVOICE'));
+  const invoiceDocLabel = isProforma ? 'Proforma Invoice No. :' : (invoiceType === 'invoice' ? 'Invoice No. :' : (isTaxShownSeparately ? 'Tax Invoice No. :' : 'Invoice No. :'));
   const logoSrc = resolveFileUrl(company?.company_logo || company?.logo || company?.companyLogo || '') || '/rex-logo.png';
 
   return (

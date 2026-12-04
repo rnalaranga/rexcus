@@ -62,6 +62,7 @@ export const InvoiceBuilder: React.FC = () => {
   const [discountAmount, setDiscountAmount] = useState<number | string>(0);
   const [currency, setCurrency] = useState<string>('LKR');
   const [exchangeRate, setExchangeRate] = useState<number>(1);
+  const [invoiceTemplate, setInvoiceTemplate] = useState<'invoice' | 'commercial_invoice'>('invoice');
   const [shippingTerms, setShippingTerms] = useState<string>('');
   const [specialNote, setSpecialNote] = useState<string>('');
   const [isEditing, setIsEditing] = useState(false);
@@ -170,6 +171,11 @@ export const InvoiceBuilder: React.FC = () => {
                 if (inv.discountAmount !== undefined) setDiscountAmount(inv.discountAmount);
                 if (inv.currency) setCurrency(inv.currency);
                 if (inv.exchangeRate) setExchangeRate(Number(inv.exchangeRate) || 1);
+                if (inv.invoiceType === 'commercial_invoice') {
+                  setInvoiceTemplate('commercial_invoice');
+                } else if (inv.invoiceType) {
+                  setInvoiceTemplate('invoice');
+                }
                 if (inv.shippingTerms) setShippingTerms(inv.shippingTerms);
                 if (inv.specialNote) setSpecialNote(inv.specialNote);
                 if (inv.items) {
@@ -320,6 +326,7 @@ export const InvoiceBuilder: React.FC = () => {
             );
             if (isOrderUsd) {
               setCurrency('USD');
+              setInvoiceTemplate('commercial_invoice');
               setTaxProfileId('tp_export_zero_rated');
             } else if (ord.currency) {
               setCurrency(ord.currency);
@@ -1134,17 +1141,49 @@ export const InvoiceBuilder: React.FC = () => {
       .catch(() => {});
   }, []);
 
+  const convertItemPrices = (factor: number) => {
+    if (!factor || factor === 1 || !isFinite(factor)) return;
+    setItems(prev => prev.map(it => ({
+      ...it,
+      unitPrice: Math.round(Number(it.unitPrice || 0) * factor * 100) / 100
+    })));
+    if (discountType === 'amount' && Number(discountAmount || 0) > 0) {
+      setDiscountAmount(Math.round(Number(discountAmount || 0) * factor * 100) / 100);
+    }
+  };
+
+  const handleCurrencyChange = (nextCurrency: string, explicitRate?: number) => {
+    const next = String(nextCurrency || 'LKR').toUpperCase();
+    const prev = String(currency || 'LKR').toUpperCase();
+    const prevRate = prev === 'LKR' ? 1 : (Number(exchangeRate) > 0 ? Number(exchangeRate) : (prev === 'USD' ? 310 : 1));
+    const nextRate = next === 'LKR'
+      ? 1
+      : (explicitRate && explicitRate > 0 ? explicitRate : (Number(exchangeRate) > 1 ? Number(exchangeRate) : (next === 'USD' ? 310 : 1)));
+
+    if (prev !== next && prevRate !== nextRate && prevRate > 0 && nextRate > 0) {
+      convertItemPrices(prevRate / nextRate);
+    }
+
+    setCurrency(next);
+    setExchangeRate(nextRate);
+    if (!isEditing) {
+      if (next === 'USD') {
+        setTaxProfileId('tp_export_zero_rated');
+        setInvoiceTemplate('commercial_invoice');
+      } else if (next === 'LKR' && taxProfileId === 'tp_export_zero_rated') {
+        setTaxProfileId('tp_vat18');
+        setInvoiceTemplate('invoice');
+      }
+    }
+  };
+
   // Fetch next invoice number (YYMMM_CUSPREFIX_REXF_xxxx for Commercial USD, YYMMM_REX_xxxx for normal)
   const buildNextInvNoUrl = (overrideCustId?: string, overrideCustPrefix?: string, forceCommercial?: boolean) => {
     const isPi = Boolean(String(docNo || '').startsWith('PI-'));
     const isComm =
       forceCommercial !== undefined
         ? forceCommercial
-        : !isPi &&
-          (currency === 'USD' ||
-            taxProfileId === 'tp_export_zero_rated' ||
-            Boolean(selectedCustomer?.isForeign) ||
-            selectedCustomer?.currency === 'USD');
+        : !isPi && invoiceTemplate === 'commercial_invoice';
     const base = `${import.meta.env.VITE_API_URL || '/api'}/invoices/next-number`;
     if (!isComm) return base;
     const params = new URLSearchParams({ type: 'commercial_invoice' });
@@ -1168,7 +1207,7 @@ export const InvoiceBuilder: React.FC = () => {
         const mmm = d.toLocaleString('en-US', { month: 'short' }).toUpperCase();
         setDocNo(`${yy}${mmm}_REX_0001`);
       });
-  }, [isEditing, isCustomInvoiceNo, currency, taxProfileId, customerId, selectedCustomer?.prefix, selectedCustomer?.isForeign, selectedCustomer?.currency, date]);
+  }, [isEditing, isCustomInvoiceNo, currency, invoiceTemplate, taxProfileId, customerId, selectedCustomer?.prefix, selectedCustomer?.isForeign, selectedCustomer?.currency, date]);
 
   const handleGenerateNextNumber = async () => {
     try {
@@ -1200,6 +1239,8 @@ export const InvoiceBuilder: React.FC = () => {
       if (resolvedCustVat) setCustomerVat(resolvedCustVat);
       if (!isEditing && (selectedCustomer.isForeign || selectedCustomer.currency === 'USD')) {
         setCurrency('USD');
+        if (exchangeRate <= 1) setExchangeRate(310);
+        setInvoiceTemplate('commercial_invoice');
         setTaxProfileId('tp_export_zero_rated');
       }
 
@@ -1461,9 +1502,9 @@ export const InvoiceBuilder: React.FC = () => {
         taxType, 
         taxProfileId, 
         isProforma: isProforma ? 1 : 0,
-        invoiceType: isProforma ? 'proforma' : (currency === 'USD' || taxProfileId === 'tp_export_zero_rated' || selectedCustomer?.isForeign || selectedCustomer?.currency === 'USD' ? 'commercial_invoice' : 'tax_invoice'),
-        currency: (taxProfileId === 'tp_export_zero_rated' || selectedCustomer?.isForeign || selectedCustomer?.currency === 'USD') ? 'USD' : (currency || 'LKR'),
-        exchangeRate: Number(exchangeRate) || ((currency === 'USD' || taxProfileId === 'tp_export_zero_rated') ? 310 : 1),
+        invoiceType: isProforma ? 'proforma' : invoiceTemplate,
+        currency: currency || 'LKR',
+        exchangeRate: currency === 'LKR' ? 1 : (Number(exchangeRate) || (currency === 'USD' ? 310 : 1)),
         shippingTerms: shippingTerms || null,
         specialNote: specialNote || null,
         taxBreakdown: JSON.stringify({ ...taxBreakdown, hideVatSeparately }),
@@ -1551,10 +1592,10 @@ export const InvoiceBuilder: React.FC = () => {
     discountAmount: discountAmt,
     grossAmount,
     isProforma: isProforma,
-    invoiceType: isProforma ? 'proforma' : (currency === 'USD' || taxProfileId === 'tp_export_zero_rated' || selectedCustomer?.isForeign || selectedCustomer?.currency === 'USD' ? 'commercial_invoice' : 'tax_invoice'),
+    invoiceType: isProforma ? 'proforma' : invoiceTemplate,
     docTitle: isProforma ? 'PROFORMA INVOICE' : undefined,
-    currency: (taxProfileId === 'tp_export_zero_rated' || selectedCustomer?.isForeign || selectedCustomer?.currency === 'USD') ? 'USD' : (currency || 'LKR'),
-    exchangeRate: Number(exchangeRate) || ((currency === 'USD' || taxProfileId === 'tp_export_zero_rated') ? 310 : 1),
+    currency: currency || 'LKR',
+    exchangeRate: currency === 'LKR' ? 1 : (Number(exchangeRate) || (currency === 'USD' ? 310 : 1)),
     shippingTerms,
     specialNote
   };
@@ -1602,7 +1643,7 @@ export const InvoiceBuilder: React.FC = () => {
       {/* Offscreen preview container so Print / Export PDF work even while in Builder mode */}
       {!showPreview && (
         <div style={{ position: 'fixed', left: '-99999px', top: 0, width: '210mm', opacity: 0, pointerEvents: 'none' }}>
-          {!isProforma && (previewProps.currency === 'USD' || previewProps.invoiceType === 'commercial_invoice') ? (
+          {!isProforma && invoiceTemplate === 'commercial_invoice' ? (
             <CommercialInvoicePrintView
               docNo={previewProps.docNo}
               date={previewProps.date}
@@ -1611,15 +1652,17 @@ export const InvoiceBuilder: React.FC = () => {
               quotationNo={previewProps.quotationNo}
               dispatchNo={previewProps.dispatchNo}
               modeOfPayment={previewProps.modeOfPayment}
-              priceBasis={(previewProps as any).priceBasis || 'FOB'}
-              currency="USD"
+              priceBasis={shippingTerms || (previewProps as any).priceBasis || 'FOB'}
+              currency={previewProps.currency}
               customer={previewProps.customer}
               customerAddress={previewProps.customerAddress}
               customerPhone={previewProps.customerPhone}
               customerVat={previewProps.customerVat}
               items={previewProps.items}
               total={previewProps.total}
+              discountAmount={previewProps.discountAmount}
               notes={previewProps.notes}
+              specialNote={previewProps.specialNote}
             />
           ) : (
             <InvoicePreview {...previewProps} />
@@ -1640,14 +1683,14 @@ export const InvoiceBuilder: React.FC = () => {
         <div className="flex-1 overflow-y-auto bg-slate-200/60 dark:bg-zinc-800/60 p-8">
           <div className="flex items-center justify-between max-w-3xl mx-auto mb-4">
             <p className="text-xs text-muted uppercase tracking-widest font-semibold">
-              Preview — Statutory {isTaxShownSeparately ? 'Tax Invoice' : 'Invoice'} (Gazette No. 2481/22)
+              Preview — {isProforma ? 'Proforma Invoice' : (invoiceTemplate === 'commercial_invoice' ? 'Commercial Invoice' : 'Invoice')}
             </p>
             <button onClick={() => setShowPreview(false)} className="flex items-center gap-1.5 text-xs text-muted hover:text-primary px-3 py-1.5 rounded-md whitespace-nowrap shrink-0 border border-theme-subtle hover:bg-surface transition-colors">
               <X size={12} /> Close Preview
             </button>
           </div>
           <div className="bg-white rounded-xl shadow-2xl overflow-hidden max-w-3xl mx-auto text-black">
-            {!isProforma && (previewProps.currency === 'USD' || previewProps.invoiceType === 'commercial_invoice') ? (
+            {!isProforma && invoiceTemplate === 'commercial_invoice' ? (
               <CommercialInvoicePrintView
                 docNo={previewProps.docNo}
                 date={previewProps.date}
@@ -1656,15 +1699,17 @@ export const InvoiceBuilder: React.FC = () => {
                 quotationNo={previewProps.quotationNo}
                 dispatchNo={previewProps.dispatchNo}
                 modeOfPayment={previewProps.modeOfPayment}
-                priceBasis={(previewProps as any).priceBasis || 'FOB'}
-                currency="USD"
+                priceBasis={shippingTerms || (previewProps as any).priceBasis || 'FOB'}
+                currency={previewProps.currency}
                 customer={previewProps.customer}
                 customerAddress={previewProps.customerAddress}
                 customerPhone={previewProps.customerPhone}
                 customerVat={previewProps.customerVat}
                 items={previewProps.items}
                 total={previewProps.total}
+                discountAmount={previewProps.discountAmount}
                 notes={previewProps.notes}
+                specialNote={previewProps.specialNote}
               />
             ) : (
               <InvoicePreview {...previewProps} />
@@ -1740,10 +1785,11 @@ export const InvoiceBuilder: React.FC = () => {
                     if (cust) {
                       const isForeignCust = Boolean(cust.isForeign || cust.currency === 'USD');
                       if (isForeignCust) {
-                        setCurrency('USD');
+                        handleCurrencyChange('USD');
+                        setInvoiceTemplate('commercial_invoice');
                         setTaxProfileId('tp_export_zero_rated');
                       } else {
-                        setCurrency(cust.currency || 'LKR');
+                        handleCurrencyChange(cust.currency || 'LKR');
                         if (taxProfileId === 'tp_export_zero_rated') {
                           setTaxProfileId('tp_vat18');
                         }
@@ -1827,7 +1873,7 @@ export const InvoiceBuilder: React.FC = () => {
                 <div className="bg-surface2/50 border border-theme-subtle rounded-lg p-2.5 space-y-1.5">
                   <div className="flex items-center justify-between">
                     <label className="block text-[10px] font-bold text-muted uppercase">
-                      {isTaxShownSeparately ? 'Tax Invoice No.' : 'Invoice No.'}
+                      {isProforma ? 'Proforma Invoice No.' : 'Invoice No.'}
                     </label>
                     <div className="flex items-center gap-1.5">
                       {isCustomInvoiceNo && (
@@ -1860,47 +1906,19 @@ export const InvoiceBuilder: React.FC = () => {
                   </p>
                 </div>
 
-                {/* Multi-Currency Selector */}
-                <div className="grid grid-cols-2 gap-3">
+                {!isProforma && (
                   <div>
-                    <label className="block text-[10px] font-bold text-muted uppercase mb-1">Currency</label>
+                    <label className="block text-[10px] font-bold text-muted uppercase mb-1">Invoice Template</label>
                     <select
-                      value={currency}
-                      onChange={e => {
-                        const next = e.target.value;
-                        setCurrency(next);
-                        if (next === 'LKR') {
-                          setExchangeRate(1);
-                        } else if (exchangeRate <= 1) {
-                          setExchangeRate(next === 'USD' ? 310 : 1);
-                        }
-                      }}
+                      value={invoiceTemplate}
+                      onChange={e => setInvoiceTemplate(e.target.value as 'invoice' | 'commercial_invoice')}
                       className={docInputClass}
                     >
-                      <option value="LKR">LKR (Sri Lankan Rupee)</option>
-                      <option value="USD">USD (US Dollar)</option>
-                      <option value="EUR">EUR (Euro)</option>
-                      <option value="GBP">GBP (British Pound)</option>
-                      <option value="AUD">AUD (Australian Dollar)</option>
-                      <option value="SGD">SGD (Singapore Dollar)</option>
+                      <option value="invoice">Invoice</option>
+                      <option value="commercial_invoice">Commercial Invoice</option>
                     </select>
                   </div>
-                  {currency !== 'LKR' && (
-                    <div>
-                      <label className="block text-[10px] font-bold text-muted uppercase mb-1">
-                        Exchange Rate (1 {currency} = LKR)
-                      </label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0.01"
-                        value={exchangeRate}
-                        onChange={e => setExchangeRate(Number(e.target.value) || 1)}
-                        className={`${docInputClass} font-mono`}
-                      />
-                    </div>
-                  )}
-                </div>
+                )}
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
@@ -1916,48 +1934,6 @@ export const InvoiceBuilder: React.FC = () => {
                     <input type="date" value={dueDate} onChange={e => setDueDate(e.target.value)} className={docInputClass} />
                   </div>
                 </div>
-                
-                {/* Multi-Currency Selector */}
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[10px] font-bold text-muted uppercase mb-1">Currency</label>
-                    <select
-                      value={currency}
-                      onChange={e => {
-                        const next = e.target.value;
-                        setCurrency(next);
-                        if (next === 'LKR') {
-                          setExchangeRate(1);
-                        } else if (exchangeRate <= 1) {
-                          setExchangeRate(next === 'USD' ? 310 : 1);
-                        }
-                      }}
-                      className={docInputClass}
-                    >
-                      <option value="LKR">LKR (Sri Lankan Rupee)</option>
-                      <option value="USD">USD (US Dollar)</option>
-                      <option value="EUR">EUR (Euro)</option>
-                      <option value="GBP">GBP (British Pound)</option>
-                      <option value="AUD">AUD (Australian Dollar)</option>
-                      <option value="SGD">SGD (Singapore Dollar)</option>
-                    </select>
-                  </div>
-                  {currency !== 'LKR' && (
-                    <div>
-                      <label className="block text-[10px] font-bold text-muted uppercase mb-1">
-                        Exchange Rate (1 {currency} = LKR)
-                      </label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0.01"
-                        value={exchangeRate}
-                        onChange={e => setExchangeRate(Number(e.target.value) || 1)}
-                        className={`${docInputClass} font-mono`}
-                      />
-                    </div>
-                  )}
-                </div>
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
@@ -1968,48 +1944,6 @@ export const InvoiceBuilder: React.FC = () => {
                     <label className="block text-[10px] font-bold text-muted uppercase mb-1">Place of Supply *</label>
                     <input type="text" value={placeOfSupply} onChange={e => setPlaceOfSupply(e.target.value)} placeholder="e.g. Negombo" className={docInputClass} />
                   </div>
-                </div>
-
-                {/* Multi-Currency Selector */}
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[10px] font-bold text-muted uppercase mb-1">Currency</label>
-                    <select
-                      value={currency}
-                      onChange={e => {
-                        const next = e.target.value;
-                        setCurrency(next);
-                        if (next === 'LKR') {
-                          setExchangeRate(1);
-                        } else if (exchangeRate <= 1) {
-                          setExchangeRate(next === 'USD' ? 310 : 1);
-                        }
-                      }}
-                      className={docInputClass}
-                    >
-                      <option value="LKR">LKR (Sri Lankan Rupee)</option>
-                      <option value="USD">USD (US Dollar)</option>
-                      <option value="EUR">EUR (Euro)</option>
-                      <option value="GBP">GBP (British Pound)</option>
-                      <option value="AUD">AUD (Australian Dollar)</option>
-                      <option value="SGD">SGD (Singapore Dollar)</option>
-                    </select>
-                  </div>
-                  {currency !== 'LKR' && (
-                    <div>
-                      <label className="block text-[10px] font-bold text-muted uppercase mb-1">
-                        Exchange Rate (1 {currency} = LKR)
-                      </label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0.01"
-                        value={exchangeRate}
-                        onChange={e => setExchangeRate(Number(e.target.value) || 1)}
-                        className={`${docInputClass} font-mono`}
-                      />
-                    </div>
-                  )}
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">
@@ -2532,11 +2466,7 @@ export const InvoiceBuilder: React.FC = () => {
                   <div className="grid grid-cols-2 gap-1.5">
                     <button
                       type="button"
-                      onClick={() => {
-                        setCurrency('LKR');
-                        setExchangeRate(1);
-                        if (taxProfileId === 'tp_export_zero_rated') setTaxProfileId('tp_vat18');
-                      }}
+                      onClick={() => handleCurrencyChange('LKR')}
                       className={`p-1.5 text-[11px] font-bold rounded-lg border transition-all text-center ${
                         currency === 'LKR'
                           ? 'bg-primary text-surface border-primary shadow-xs'
@@ -2547,31 +2477,49 @@ export const InvoiceBuilder: React.FC = () => {
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        setCurrency('USD');
-                        setTaxProfileId('tp_export_zero_rated');
-                      }}
+                      onClick={() => handleCurrencyChange('USD')}
                       className={`p-1.5 text-[11px] font-bold rounded-lg border transition-all text-center ${
                         currency === 'USD'
                           ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
                           : 'bg-surface text-muted hover:text-primary border-theme-subtle'
                       }`}
                     >
-                      USD ($ Export)
+                      USD ($)
                     </button>
                   </div>
-                  {currency === 'USD' && (
-                    <div className="pt-2 border-t border-theme-subtle/50 space-y-1">
+                  <select
+                    value={currency}
+                    onChange={e => handleCurrencyChange(e.target.value)}
+                    className="w-full bg-surface border border-theme-subtle px-2.5 py-1.5 rounded-lg text-xs font-semibold text-primary outline-none"
+                  >
+                    <option value="LKR">LKR (Sri Lankan Rupee)</option>
+                    <option value="USD">USD (US Dollar)</option>
+                    <option value="EUR">EUR (Euro)</option>
+                    <option value="GBP">GBP (British Pound)</option>
+                    <option value="AUD">AUD (Australian Dollar)</option>
+                    <option value="SGD">SGD (Singapore Dollar)</option>
+                  </select>
+                  {currency !== 'LKR' && (
+                    <div className="pt-2 border-t border-theme-subtle/50 space-y-1.5">
                       <div className="flex items-center justify-between">
                         <label className="text-[9.5px] font-bold text-emerald-600 dark:text-emerald-400 uppercase">
-                          Ex. Rate (1 USD = LKR)
+                          Ex. Rate (1 {currency} = LKR)
                         </label>
-                        <span className="text-[9px] text-muted font-mono">Central Bank / Bank Rate</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (exchangeRate > 1) convertItemPrices(1 / exchangeRate);
+                          }}
+                          className="text-[9.5px] font-bold text-indigo-500 hover:underline"
+                          title="Divide current LKR item prices by this exchange rate"
+                        >
+                          Convert LKR ÷ {exchangeRate}
+                        </button>
                       </div>
                       <input
                         type="number"
                         step="0.01"
-                        min="1"
+                        min="0.01"
                         value={exchangeRate}
                         onChange={e => setExchangeRate(Number(e.target.value) || 1)}
                         className="w-full bg-surface border border-emerald-500/40 px-2.5 py-1 rounded text-xs font-mono font-bold text-primary outline-none focus:border-emerald-500"
