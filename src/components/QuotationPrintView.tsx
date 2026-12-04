@@ -113,10 +113,15 @@ export const QuotationPrintView = ({ data, type, lead, settings, hidePrices = fa
     (data.selectedProfile?.tax1_name && /vat/i.test(data.selectedProfile.tax1_name) && (!data.selectedProfile.tax2_name || Number(data.selectedProfile.tax2_rate || 0) === 0))
   );
 
+  const isAbsorbedVatOnly = Boolean(
+    data.selectedProfile?.id === 'tp_vat18_absorbed' ||
+    (isVatOnly && data.selectedProfile?.tax2_show_separately === 0)
+  );
+
   const isSsclHidden = !isVatOnly && Boolean(data.taxEnabled && data.selectedProfile && data.selectedProfile.tax1_show_separately === 0 && Number(data.selectedProfile.tax1_rate) > 0 && !/vat/i.test(data.selectedProfile.tax1_name || ''));
-  const isVatHidden = !isVatOnly && Boolean(data.taxEnabled && data.selectedProfile && data.selectedProfile.tax2_show_separately === 0 && Number(data.selectedProfile.tax2_rate) > 0);
+  const isVatHidden = Boolean(data.taxEnabled && data.selectedProfile && (isAbsorbedVatOnly || (!isVatOnly && data.selectedProfile.tax2_show_separately === 0 && Number(data.selectedProfile.tax2_rate) > 0)));
   const isSsclSeparate = !isVatOnly && Boolean(data.taxEnabled && data.selectedProfile && data.selectedProfile.tax1_show_separately === 1 && Number(data.selectedProfile.tax1_rate) > 0 && !/vat/i.test(data.selectedProfile.tax1_name || ''));
-  const isVatSeparate = Boolean(data.taxEnabled && data.selectedProfile && (isVatOnly || (data.selectedProfile.tax2_show_separately === 1 && Number(data.selectedProfile.tax2_rate) > 0) || (data.selectedProfile.tax1_show_separately === 1 && /vat/i.test(data.selectedProfile.tax1_name || ''))));
+  const isVatSeparate = Boolean(data.taxEnabled && data.selectedProfile && !isAbsorbedVatOnly && (isVatOnly || (data.selectedProfile.tax2_show_separately === 1 && Number(data.selectedProfile.tax2_rate) > 0) || (data.selectedProfile.tax1_show_separately === 1 && /vat/i.test(data.selectedProfile.tax1_name || ''))));
 
   let t1Rate = !isVatOnly ? (Number(data.selectedProfile?.tax1_rate || 0) / 100) : 0;
   let t2Rate = Number(data.selectedProfile?.tax2_rate || 0) / 100;
