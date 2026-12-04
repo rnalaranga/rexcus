@@ -241,6 +241,7 @@ export const QuotationBuilder: React.FC = () => {
   const { data: taxProfiles } = useTaxProfiles()
   const [taxEnabled, setTaxEnabled] = useState(true)
   const [selectedProfileId, setSelectedProfileId] = useState<string>('tp_vat18')
+  const [serviceChargePct, setServiceChargePct] = useState<number>(2.5)
 
   useEffect(() => {
     if (taxProfiles && taxProfiles.length > 0) {
@@ -967,7 +968,9 @@ export const QuotationBuilder: React.FC = () => {
     }
   })
 
-  const jobTotalCost = totalMaterialCost + totalMachiningCost
+  const baseJobCost = totalMaterialCost + totalMachiningCost
+  const serviceChargeAmt = Math.round(baseJobCost * (Math.max(0, Number(serviceChargePct) || 0) / 100) * 100) / 100
+  const jobTotalCost = baseJobCost + serviceChargeAmt
   const custSubtotal = custItems.reduce((s, i) => s + Number(i.qty) * Number(i.unitPrice), 0)
   const custDiscountAmt = custDiscountType === 'amount'
     ? Math.min(custSubtotal, Math.max(0, Number(custDiscountAmount) || 0))
@@ -1071,6 +1074,7 @@ export const QuotationBuilder: React.FC = () => {
     if (snap.customerAddress || snap.address) setCustomerAddress(snap.customerAddress || snap.address)
     setTaxEnabled(snap.taxEnabled ?? true)
     setSelectedProfileId(snap.selectedProfileId || 'tp_vat18')
+    if (snap.serviceChargePct !== undefined) setServiceChargePct(Number(snap.serviceChargePct))
     setJobItems(snap.jobItems || [])
     setAttachments(snap.attachments || [])
     
@@ -1140,7 +1144,7 @@ export const QuotationBuilder: React.FC = () => {
         linkedProductQuoteId: linkedProductQuoteId || null,
         linkedQuoteNo: linkedProductQuoteNo || null,
         linkedQuoteId: linkedProductQuoteId || null,
-        taxEnabled, selectedProfileId,
+        taxEnabled, selectedProfileId, serviceChargePct,
         boms,
         custItems, custTerms, custValidity, custDelivery,
         custDiscount: custDiscountType === 'percent' ? custDiscount : (custSubtotal > 0 ? Number(((custDiscountAmt / custSubtotal) * 100).toFixed(2)) : 0),
@@ -1661,7 +1665,7 @@ export const QuotationBuilder: React.FC = () => {
         bankDetails: selectedBank ? JSON.stringify(selectedBank) : (bankDetailId === 'none' ? 'none' : null),
         custTotals: { subtotal: custSubtotal, discount: custDiscountAmt, total: custTotal, withSSCL: custWithSSCL },
         jobTotals: { totalMaterialCost, totalMachiningCost, totalCost: jobTotalCost, withSSCL: jobWithSSCL },
-        taxEnabled, selectedProfileId, selectedProfile, custSscl, custVat, jobSscl, jobVat,
+        taxEnabled, selectedProfileId, serviceChargePct, selectedProfile, custSscl, custVat, jobSscl, jobVat,
         currency: currency || 'LKR',
         exchangeRate: Number((currencies.find(c => c.code === currency) || {}).exchangeRate || 1),
         customerCompany: currentEntity?.company || selectedCustomer?.company || selectedLead?.company || currentEntity?.name || customerName,
@@ -1841,7 +1845,7 @@ export const QuotationBuilder: React.FC = () => {
     try {
       const snapshot: any = {
         docNo, issueNo, issueDate, quoDate, jobQty, subject,
-        taxEnabled, selectedProfileId,
+        taxEnabled, selectedProfileId, serviceChargePct,
         boms,
         custItems, custTerms, custValidity, custDelivery,
         custDiscount: custDiscountType === 'percent' ? custDiscount : (custSubtotal > 0 ? Number(((custDiscountAmt / custSubtotal) * 100).toFixed(2)) : 0),
@@ -3032,7 +3036,21 @@ export const QuotationBuilder: React.FC = () => {
           )}
 
           {boms.length > 0 && (
-            <div className="flex justify-end px-5 py-3 bg-surface border border-theme-subtle/40 rounded-xl">
+            <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-3 bg-surface border border-theme-subtle/40 rounded-xl">
+               <div className="flex items-center gap-2.5 text-xs">
+                 <span className="font-bold text-secondary uppercase tracking-wider text-[11px]">Service Charge (%)</span>
+                 <input
+                   type="number"
+                   step="0.1"
+                   min="0"
+                   value={serviceChargePct}
+                   onChange={e => setServiceChargePct(Number(e.target.value) || 0)}
+                   className="w-20 bg-surface2 border border-theme-subtle rounded-lg px-2.5 py-1 text-xs font-mono font-bold text-primary text-right outline-none"
+                 />
+                 <span className="font-mono text-xs text-muted">
+                   (+ {formatCurrency(serviceChargeAmt, false, currency)})
+                 </span>
+               </div>
                <div className="flex items-center gap-4 text-sm">
                  <span className="font-bold text-secondary uppercase tracking-widest text-[11px]">All BOMs Grand Total</span>
                  <span className="font-mono font-black text-lg text-rex-500">{formatCurrency(jobTotalCost, false, currency)}</span>
@@ -4037,7 +4055,7 @@ export const QuotationBuilder: React.FC = () => {
           boms,
           fullSnapshot: {
             docNo, issueNo, issueDate, quoDate, jobQty, subject,
-            taxEnabled, selectedProfileId,
+            taxEnabled, selectedProfileId, serviceChargePct,
             boms,
             custItems, custTerms, custValidity, custDelivery, custDiscount,
             custDiscountType, custDiscountAmount,
