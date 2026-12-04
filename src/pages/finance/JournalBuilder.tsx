@@ -113,10 +113,10 @@ export const JournalBuilder: React.FC = () => {
     setLines(prev => prev.filter(l => l.id !== id));
   };
 
-  const totalDebit  = lines.reduce((s, l) => s + Number(l.debit  || 0), 0);
-  const totalCredit = lines.reduce((s, l) => s + Number(l.credit || 0), 0);
-  const isBalanced  = totalDebit === totalCredit && totalDebit > 0;
-  const difference  = Math.abs(totalDebit - totalCredit);
+  const totalDebit  = Math.round(lines.reduce((s, l) => s + Number(l.debit  || 0), 0) * 100) / 100;
+  const totalCredit = Math.round(lines.reduce((s, l) => s + Number(l.credit || 0), 0) * 100) / 100;
+  const difference  = Math.round(Math.abs(totalDebit - totalCredit) * 100) / 100;
+  const isBalanced  = difference < 0.01 && totalDebit > 0;
 
   const handleSave = async () => {
     if (!isBalanced) {
