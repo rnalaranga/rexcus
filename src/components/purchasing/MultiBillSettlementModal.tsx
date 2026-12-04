@@ -347,7 +347,7 @@ export const MultiBillSettlementModal: React.FC<MultiBillSettlementModalProps> =
     }
 
     const diff = Math.abs(numTotal - totalAllocated);
-    if (diff > 0.05) {
+    if (diff > 0.05 && !(postRoundOff && roundOffAccountId && numTotal > totalAllocated)) {
       setErrorMsg(`Allocated total (${formatCurrency(totalAllocated)}) does not match Payment Amount (${formatCurrency(numTotal)}). Click "Auto-Allocate" or adjust.`);
       return;
     }
