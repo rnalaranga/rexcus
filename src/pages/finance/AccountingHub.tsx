@@ -822,7 +822,11 @@ export const AccountingHub: React.FC = () => {
                     <tr className="border-t-2 border-theme font-bold">
                       <td colSpan={5} className="py-3 px-3 text-xs uppercase tracking-wider text-muted">Closing Balance</td>
                       <td className="py-3 px-3 text-right font-mono text-primary text-sm">
-                        {formatCurrency(Number(ledgerData.account?.balance || 0), false, getAccCurrency(ledgerData.account))}
+                        {formatCurrency(
+                          Number(ledgerData.lines[ledgerData.lines.length - 1]?.runningBalance ?? ledgerData.account?.balance ?? 0),
+                          false,
+                          getAccCurrency(ledgerData.account)
+                        )}
                       </td>
                       <td />
                     </tr>
