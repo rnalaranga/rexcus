@@ -1115,15 +1115,17 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
                 );
               })()}
 
-              {/* TOTAL VALUE OF SUPPLY */}
-              <tr style={{ borderBottom: tableBorder }}>
-                <td colSpan={4} style={{ padding: '7px 10px', textAlign: 'left', fontWeight: '700', borderRight: tableBorder }}>
-                  {isVatHidden ? 'Total Value of Supply (VAT Included):' : (effectiveDiscountAmt > 0 ? 'Total Net Value of Supply:' : 'Total Value of Supply:')}
-                </td>
-                <td style={{ padding: '7px 8px', textAlign: 'right', fontWeight: '700' }}>
-                  {(isTaxInclusive ? subtotal : (subtotal * itemMultiplier)).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                </td>
-              </tr>
+              {/* TOTAL VALUE OF SUPPLY (only when VAT/SSCL breakdown is shown separately) */}
+              {!isVatHidden && (
+                <tr style={{ borderBottom: tableBorder }}>
+                  <td colSpan={4} style={{ padding: '7px 10px', textAlign: 'left', fontWeight: '700', borderRight: tableBorder }}>
+                    {effectiveDiscountAmt > 0 ? 'Total Net Value of Supply:' : 'Total Value of Supply:'}
+                  </td>
+                  <td style={{ padding: '7px 8px', textAlign: 'right', fontWeight: '700' }}>
+                    {(isTaxInclusive ? subtotal : (subtotal * itemMultiplier)).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </td>
+                </tr>
+              )}
 
               {/* Option 3: SSCL Amount (Separate line) - Strictly suppressed on Proforma */}
               {isSsclSeparate && Number(taxBreakdown?.tax1Amount) > 0 && (
@@ -1152,7 +1154,7 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
               {/* TOTAL CONSIDERATION */}
               <tr style={{ borderBottom: tableBorder }}>
                 <td colSpan={4} style={{ padding: '7px 10px', textAlign: 'left', fontWeight: '700', borderRight: tableBorder }}>
-                  {isVatHidden ? 'Total Amount / Consideration (VAT Included):' : 'Total Amount/consideration including VAT:'}
+                  {isVatHidden ? 'Total Amount:' : 'Total Amount/consideration including VAT:'}
                 </td>
                 <td style={{ padding: '7px 8px', textAlign: 'right', fontWeight: '700' }}>
                   {total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
