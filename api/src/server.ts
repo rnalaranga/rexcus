@@ -9962,30 +9962,7 @@ app.post('/api/purchasing/pos/:id/advance-payment', async (req, res) => {
       await conn.query('INSERT INTO supplier_ledger SET ?', cleanSlPayload);
     }
 
-    // 5. If Cash payment, also record in cashbook_entries for Daily Cashbook
-    if (paymentMethod === 'Cash') {
-      try {
-        const cbId = `CB-ADV-${Date.now().toString().slice(-6)}`;
-        await conn.query('INSERT INTO cashbook_entries SET ?', {
-          id: cbId,
-          date: formattedDate,
-          time: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }),
-          entryType: 'OUT',
-          amount: numAmount,
-          particulars: `PO Advance Voucher ${voucherNo} (PO #${poId}): ${supplierName}`,
-          accountId: finalDebitAccId,
-          cashAccountId: finalCreditAccId,
-          referenceNo: voucherNo,
-          partyName: supplierName,
-          createdBy: data.preparedBy || 'Accounts Officer',
-          status: 'approved',
-          source: 'desktop',
-          voucherNo
-        });
-      } catch (cbErr) {
-        console.warn('Cashbook entry warning for PO advance:', cbErr);
-      }
-    }
+    // Note: JE-PV-* in journal_entries already appears in Daily Cashbook; avoid duplicate CB-ADV-* row in cashbook_entries.
 
     // 6. Post General Ledger Journal Entry (Debit: Supplier Advance / AP, Credit: Bank / Cash)
     const journalId = `JE-${voucherNo}`;
