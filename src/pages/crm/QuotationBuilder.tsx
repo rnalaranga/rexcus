@@ -3098,11 +3098,11 @@ export const QuotationBuilder: React.FC = () => {
                     <thead>
                       <tr className="bg-surface/50 border-b border-theme-subtle/30 text-[10px] uppercase tracking-wider text-muted font-bold">
                         <th className="px-4 py-2.5 w-12 text-center">#</th>
-                        <th className="px-3 py-2.5 min-w-[300px] w-full">Description</th>
-                        <th className="px-3 py-2.5 w-24">Qty</th>
-                        <th className="px-3 py-2.5 w-44 min-w-[170px] whitespace-nowrap">Unit Price ({currency === 'USD' ? '$' : 'Rs.'})</th>
-                        <th className="px-4 py-2.5 w-36 text-right">Total ({currency === 'USD' ? '$' : 'Rs.'})</th>
-                        <th className="px-3 py-2.5 w-28">Notes</th>
+                        <th className="px-3 py-2.5 min-w-[260px]">Description</th>
+                        <th className="px-3 py-2.5 w-20 min-w-[80px]">Qty</th>
+                        <th className="px-3 py-2.5 w-52 min-w-[200px] whitespace-nowrap">Unit Price ({currency === 'USD' ? '$' : 'Rs.'})</th>
+                        <th className="px-4 py-2.5 w-40 min-w-[150px] text-right">Total ({currency === 'USD' ? '$' : 'Rs.'})</th>
+                        <th className="px-3 py-2.5 w-28 min-w-[110px]">Notes</th>
                         <th className="px-3 py-2.5 w-10"></th>
                       </tr>
                     </thead>
@@ -3137,8 +3137,8 @@ export const QuotationBuilder: React.FC = () => {
                               </div>
                             </div>
                           </td>
-                          <td className="p-0"><input type="number" min="0" onKeyDown={e => { if(e.key === '-' || e.key === 'e') e.preventDefault() }} value={item.qty} onChange={e => updateCustItem(item.id, 'qty', Number(e.target.value))} className={tableInputClass + " group-hover:bg-transparent"} /></td>
-                          <td className="p-0"><input type="number" min="0" onKeyDown={e => { if(e.key === '-' || e.key === 'e') e.preventDefault() }} value={item.unitPrice} onChange={e => updateCustItem(item.id, 'unitPrice', Number(e.target.value))} className={tableInputClass + " group-hover:bg-transparent"} /></td>
+                          <td className="p-0 min-w-[80px]"><input type="number" min="0" onKeyDown={e => { if(e.key === '-' || e.key === 'e') e.preventDefault() }} value={item.qty} onChange={e => updateCustItem(item.id, 'qty', Number(e.target.value))} className={tableInputClass + " min-w-[80px] group-hover:bg-transparent"} /></td>
+                          <td className="p-0 min-w-[200px]"><input type="number" min="0" onKeyDown={e => { if(e.key === '-' || e.key === 'e') e.preventDefault() }} value={item.unitPrice} onChange={e => updateCustItem(item.id, 'unitPrice', Number(e.target.value))} className={tableInputClass + " min-w-[200px] font-mono text-right group-hover:bg-transparent"} /></td>
                           <td className="px-4 py-2 text-right font-mono text-[11px] font-semibold text-primary">{formatCurrency(item.qty * item.unitPrice, false, currency)}</td>
                           <td className="p-0"><input type="text" value={item.note} onChange={e => updateCustItem(item.id, 'note', e.target.value)} placeholder="Optional note" className={tableInputClass + " group-hover:bg-transparent text-muted"} /></td>
                           <td className="px-3 py-2 text-center"><button onClick={() => removeCustItem(item.id)} className="text-muted/50 hover:text-red-500 hover:bg-red-500/10 p-1.5 rounded transition-colors opacity-0 group-hover:opacity-100"><Trash2 size={13} /></button></td>
