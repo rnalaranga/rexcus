@@ -43,6 +43,8 @@ export const AccountingHub: React.FC = () => {
   const [activeTab, setActiveTab] = useState<Tab>('coa');
   const [search, setSearch] = useState('');
   const [filterType, setFilterType] = useState('All');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
   const [showAddAccount, setShowAddAccount] = useState(false);
   const [editAccount, setEditAccount] = useState<any>(null);
   const [ledgerAccount, setLedgerAccount] = useState<any>(null);
@@ -70,13 +72,49 @@ export const AccountingHub: React.FC = () => {
   if (filterType !== 'All') filteredCOA = filteredCOA.filter(a => a.type === filterType);
 
 
-  const filteredJournals = journals.filter(j => [j.id, j.reference, j.description].some(v => v?.toLowerCase().includes(search.toLowerCase())));
+  const hasDateFilter = Boolean(startDate || endDate);
 
-  const openLedger = async (account: any) => {
+  const filteredJournals = journals.filter((j: any) => {
+    const matchesSearch = [j.id, j.reference, j.description].some(v => v?.toLowerCase().includes(search.toLowerCase()));
+    if (!matchesSearch) return false;
+    const jDate = String(j.date || '').slice(0, 10);
+    if (startDate && jDate && jDate < startDate) return false;
+    if (endDate && jDate && jDate > endDate) return false;
+    return true;
+  });
+
+  const periodMovements = new Map<string, number>();
+  if (hasDateFilter) {
+    journals.forEach((j: any) => {
+      if (j.status === 'draft') return;
+      const jDate = String(j.date || '').slice(0, 10);
+      if (startDate && jDate < startDate) return;
+      if (endDate && jDate > endDate) return;
+      const accById = new Map(accounts.map((a: any) => [String(a.id), a]));
+      (j.lines || []).forEach((l: any) => {
+        const a: any = accById.get(String(l.accountId));
+        const isDebitNormal = !a || a.type === 'Asset' || a.type === 'Expense';
+        const delta = isDebitNormal ? (Number(l.debit || 0) - Number(l.credit || 0)) : (Number(l.credit || 0) - Number(l.debit || 0));
+        periodMovements.set(String(l.accountId), (periodMovements.get(String(l.accountId)) || 0) + delta);
+      });
+    });
+  }
+
+  const getDisplayBalance = (acc: any) => {
+    if (!hasDateFilter) return Number(acc.balance || 0);
+    return Math.round((periodMovements.get(String(acc.id)) || 0) * 100) / 100;
+  };
+
+  const openLedger = async (account: any, overrideStart?: string, overrideEnd?: string) => {
+    const sDate = overrideStart !== undefined ? overrideStart : startDate;
+    const eDate = overrideEnd !== undefined ? overrideEnd : endDate;
     setLedgerAccount(account);
     setLedgerLoading(true);
     setLedgerData(null);
-    const data = await fetchAccountLedger(account.id);
+    const data = await fetchAccountLedger(account.id, {
+      startDate: sDate || undefined,
+      endDate: eDate || undefined
+    });
     setLedgerData(data);
     setLedgerLoading(false);
   };
@@ -348,6 +386,69 @@ export const AccountingHub: React.FC = () => {
             ))}
           </>
         )}
+        {(activeTab === 'coa' || activeTab === 'journals') && (
+          <>
+            <div className="w-px h-6 bg-theme-subtle mx-2" />
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="text-[11px] font-semibold text-muted">Date:</span>
+              <input
+                type="date"
+                value={startDate}
+                onChange={e => { setStartDate(e.target.value); setJournalPage(1); }}
+                className="bg-surface border border-theme-subtle rounded px-2 py-1 text-xs text-primary outline-none"
+                title="From Date"
+              />
+              <span className="text-xs text-muted">–</span>
+              <input
+                type="date"
+                value={endDate}
+                onChange={e => { setEndDate(e.target.value); setJournalPage(1); }}
+                className="bg-surface border border-theme-subtle rounded px-2 py-1 text-xs text-primary outline-none"
+                title="To Date"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const now = new Date();
+                  const y = now.getFullYear();
+                  const m = String(now.getMonth() + 1).padStart(2, '0');
+                  const lastDay = new Date(y, now.getMonth() + 1, 0).getDate();
+                  setStartDate(`${y}-${m}-01`);
+                  setEndDate(`${y}-${m}-${String(lastDay).padStart(2, '0')}`);
+                  setJournalPage(1);
+                }}
+                className="px-2 py-1 text-[11px] font-semibold rounded border border-theme-subtle bg-surface hover:bg-surface2 text-secondary"
+              >
+                This Month
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const now = new Date();
+                  const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+                  const y = prev.getFullYear();
+                  const m = String(prev.getMonth() + 1).padStart(2, '0');
+                  const lastDay = new Date(y, prev.getMonth() + 1, 0).getDate();
+                  setStartDate(`${y}-${m}-01`);
+                  setEndDate(`${y}-${m}-${String(lastDay).padStart(2, '0')}`);
+                  setJournalPage(1);
+                }}
+                className="px-2 py-1 text-[11px] font-semibold rounded border border-theme-subtle bg-surface hover:bg-surface2 text-secondary"
+              >
+                Last Month
+              </button>
+              {hasDateFilter && (
+                <button
+                  type="button"
+                  onClick={() => { setStartDate(''); setEndDate(''); setJournalPage(1); }}
+                  className="px-2 py-1 text-[11px] font-semibold rounded border border-rose-500/30 bg-rose-500/10 text-rose-500 hover:bg-rose-500/20"
+                >
+                  Clear (All)
+                </button>
+              )}
+            </div>
+          </>
+        )}
       </GlassCard>
 
       {/* COA Card View */}
@@ -357,7 +458,7 @@ export const AccountingHub: React.FC = () => {
             const accs = groupedCOA[type];
             if (accs.length === 0 && filterType !== 'All' && filterType !== type) return null;
             if (accs.length === 0) return null;
-            const totalBalance = accs.reduce((s, a) => s + Number(a.balance || 0), 0);
+            const totalBalance = accs.reduce((s, a) => s + getDisplayBalance(a), 0);
             return (
               <div key={type}>
                 {/* Type Header */}
@@ -384,7 +485,7 @@ export const AccountingHub: React.FC = () => {
                       return Object.entries(subGroups).sort(([a], [b]) => a.localeCompare(b)).map(([sub, subAccs]: [string, any]) => {
                         const groupKey = `${type}-${sub}`;
                         const isCollapsed = collapsedGroups[groupKey];
-                        const subTotal = (subAccs as any[]).reduce((s: number, a: any) => s + Number(a.balance || 0), 0);
+                        const subTotal = (subAccs as any[]).reduce((s: number, a: any) => s + getDisplayBalance(a), 0);
                         
                         return (
                           <div key={sub} className="border-b border-theme-subtle/50 last:border-0">
@@ -433,7 +534,7 @@ export const AccountingHub: React.FC = () => {
                                     {/* Balance */}
                                     <div className="text-right flex-shrink-0">
                                       <p className={`text-sm font-bold font-mono ${accCur === 'USD' ? 'text-blue-600 dark:text-blue-400' : 'text-primary'}`}>
-                                        {formatCurrency(Number(acc.balance || 0), false, accCur)}
+                                        {formatCurrency(getDisplayBalance(acc), false, accCur)}
                                       </p>
                                     </div>
 
