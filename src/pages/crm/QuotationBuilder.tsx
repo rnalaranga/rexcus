@@ -1254,7 +1254,7 @@ export const QuotationBuilder: React.FC = () => {
   }, [boms]);
 
   const totalValidBomCost = useMemo(() => {
-    return validBomsForQuote.reduce((sum, b) => {
+    const rawSum = validBomsForQuote.reduce((sum, b) => {
       const autoMatTotal = b.autoMats.reduce((s: number, m: any) => s + Number(m.platePrice || 0) + Number(m.shaftPrice || 0), 0);
       const manualMatTotal = b.manualMats.reduce((s: number, m: any) => s + Number(m.qty || 0) * Number(m.unitPrice || 0), 0);
       let machCost = 0;
@@ -1263,7 +1263,9 @@ export const QuotationBuilder: React.FC = () => {
       }
       return sum + (autoMatTotal + manualMatTotal + machCost);
     }, 0);
-  }, [validBomsForQuote]);
+    const scPct = Math.max(0, Number(serviceChargePct) || 0);
+    return Math.round(rawSum * (1 + scPct / 100) * 100) / 100;
+  }, [validBomsForQuote, serviceChargePct]);
 
   // Synchronized bidirectional handlers across %, Fixed Rs. Profit, and Final Inclusive Value:
   const handleMarginPctChange = (val: string) => {
@@ -1380,7 +1382,8 @@ export const QuotationBuilder: React.FC = () => {
             machCost = Object.values(b.procState).reduce((s: number, p: any) => s + (Number(p.quoHr || 0) * Number(p.hrRate || p.rate || 0)) + (Number(p.setTime || 0) * Number(p.setTimeRate || 0)), 0);
           }
           
-          const cost = autoMatTotal + manualMatTotal + machCost;
+          const scPct = Math.max(0, Number(serviceChargePct) || 0);
+          const cost = (autoMatTotal + manualMatTotal + machCost) * (1 + scPct / 100);
           let itemUnitPrice = 0;
 
           if (idx === count - 1) {
