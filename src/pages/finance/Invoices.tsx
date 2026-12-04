@@ -1214,7 +1214,8 @@ export const Invoices: React.FC = () => {
                   (viewInvoice.orderNo && o.orderNo === viewInvoice.orderNo) ||
                   (viewInvoice.orderId && (String(o.id) === String(viewInvoice.orderId) || String(o.orderNo) === String(viewInvoice.orderId)))
                 );
-                const isCommercial = !isProf && Boolean(
+                const explicitStandard = viewInvoice.invoiceType === 'invoice' || viewInvoice.invoiceType === 'tax_invoice';
+                const isCommercial = !isProf && !explicitStandard && Boolean(
                   viewInvoice.invoiceType === 'commercial_invoice' ||
                   viewInvoice.currency === 'USD' ||
                   linkedOrder?.currency === 'USD' ||
@@ -1254,8 +1255,8 @@ export const Invoices: React.FC = () => {
                       quotationNo={viewInvoice.quotationNo || viewInvoice.quotationId || ''}
                       dispatchNo={viewInvoice.dispatchNo || ''}
                       modeOfPayment={viewInvoice.modeOfPayment || 'T/T'}
-                      priceBasis={viewInvoice.priceBasis || 'FOB'}
-                      currency="USD"
+                      priceBasis={viewInvoice.shippingTerms || viewInvoice.priceBasis || 'FOB'}
+                      currency={viewInvoice.currency || 'USD'}
                       customer={{
                         ...custInfo,
                         address: custInfo.address || viewInvoice.customerAddress || viewInvoice.deliveryAddress || '',
@@ -1265,7 +1266,9 @@ export const Invoices: React.FC = () => {
                       customerVat={viewInvoice.customerVat || custInfo.vat || ''}
                       items={parsedItems}
                       total={Number(viewInvoice.total)}
+                      discountAmount={Number(viewInvoice.discountAmount || 0)}
                       notes={viewInvoice.notes || ''}
+                      specialNote={viewInvoice.specialNote || ''}
                     />
                   );
                 }
@@ -1275,6 +1278,7 @@ export const Invoices: React.FC = () => {
                 template="government"
                 isProforma={Boolean(viewInvoice.isProforma || viewInvoice.invoiceType === 'proforma' || String(viewInvoice.id || '').startsWith('PI-'))}
                 invoiceType={viewInvoice.invoiceType || (viewInvoice.isProforma ? 'proforma' : 'tax_invoice')}
+                currency={viewInvoice.currency || 'LKR'}
                 docNo={viewInvoice.invoiceNo || viewInvoice.id}
                 date={viewInvoice.date}
                 dueDate={viewInvoice.dueDate}
