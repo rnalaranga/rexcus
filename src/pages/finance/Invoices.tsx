@@ -1278,7 +1278,6 @@ export const Invoices: React.FC = () => {
                 template="government"
                 isProforma={Boolean(viewInvoice.isProforma || viewInvoice.invoiceType === 'proforma' || String(viewInvoice.id || '').startsWith('PI-'))}
                 invoiceType={viewInvoice.invoiceType || (viewInvoice.isProforma ? 'proforma' : 'tax_invoice')}
-                currency={viewInvoice.currency || 'LKR'}
                 docNo={viewInvoice.invoiceNo || viewInvoice.id}
                 date={viewInvoice.date}
                 dueDate={viewInvoice.dueDate}
@@ -1351,7 +1350,7 @@ export const Invoices: React.FC = () => {
                     (custInfo as any)?.isForeign ||
                     (custInfo as any)?.currency === 'USD'
                   );
-                  const resolvedCur = isForeignExport ? 'USD' : (viewInvoice.currency || linkedOrder?.currency || (custInfo as any)?.currency || 'LKR');
+                  const resolvedCur = viewInvoice.currency || (isForeignExport ? 'USD' : (linkedOrder?.currency || (custInfo as any)?.currency || 'LKR'));
                   const resolvedRate = Number(viewInvoice.exchangeRate || linkedOrder?.exchangeRate || (resolvedCur === 'USD' ? 310 : 1));
 
                   const rawDisc = Number(viewInvoice.discount ?? linkedOrder?.discount ?? 0);
