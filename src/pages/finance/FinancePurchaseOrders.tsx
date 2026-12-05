@@ -1,6 +1,6 @@
-import React, { useMemo, useState } from 'react'
+import React, { useMemo, useState, useEffect } from 'react'
 import {
-  ShoppingCart, ShieldAlert, Eye, Printer, Download, RefreshCw, X, Search, Building2
+  ShoppingCart, ShieldAlert, Eye, Printer, Download, RefreshCw, X, Search, Building2, CreditCard
 } from 'lucide-react'
 import { GlassCard } from '@/components/ui/GlassCard'
 import { Badge } from '@/components/ui/Badge'
@@ -9,11 +9,15 @@ import { SearchBar } from '@/components/ui/SearchBar'
 import { DataTable, Column } from '@/components/ui/DataTable'
 import { Modal } from '@/components/ui/Modal'
 import { POPrintView } from '@/components/purchasing/POPrintView'
+import { RecordPoAdvanceModal } from '@/components/purchasing/RecordPoAdvanceModal'
+import { PaymentVoucherPrintModal } from '@/components/finance/PaymentVoucherPrintModal'
 import { PageHelpButton } from '@/components/help/PageHelpButton'
 import { useAuth } from '@/contexts/AuthContext'
 import { useSettings } from '@/contexts/SettingsContext'
-import { usePurchaseOrders } from '@/hooks/usePurchasing'
+import { useDialog } from '@/components/ui/DialogProvider'
+import { usePurchaseOrders, useGRNs, useBills } from '@/hooks/usePurchasing'
 import { useSuppliers } from '@/hooks/useData'
+import { getPaymentVouchers } from '@/lib/api'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import { printElement } from '@/lib/printElement'
 import { exportToPdf } from '@/lib/exportToPdf'
@@ -34,7 +38,10 @@ const parseItemsArray = (raw: any): any[] => {
 export const FinancePurchaseOrders: React.FC = () => {
   const { user, can } = useAuth()
   const { settings } = useSettings()
+  const { toast } = useDialog()
   const { data: pos = [], loading, refetch } = usePurchaseOrders()
+  const { data: grns = [] } = useGRNs()
+  const { data: bills = [], refetch: refetchBills } = useBills()
   const { data: suppliers = [] } = useSuppliers()
 
   const [search, setSearch] = useState('')
@@ -43,6 +50,19 @@ export const FinancePurchaseOrders: React.FC = () => {
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
   const [printPoData, setPrintPoData] = useState<{ po: any; supplier: any } | null>(null)
+  const [advancePo, setAdvancePo] = useState<any | null>(null)
+  const [printVoucher, setPrintVoucher] = useState<any | null>(null)
+  const [vouchers, setVouchers] = useState<any[]>([])
+
+  const loadVouchers = () => {
+    getPaymentVouchers()
+      .then((res: any) => setVouchers(Array.isArray(res) ? res : []))
+      .catch(() => setVouchers([]))
+  }
+
+  useEffect(() => {
+    loadVouchers()
+  }, [])
 
   const hasFinanceAccess = Boolean(
     can('finance.reports.view') ||
@@ -141,24 +161,52 @@ export const FinancePurchaseOrders: React.FC = () => {
     )
   }
 
+  const getMatchedAdvanceVouchers = (row: any) => {
+    if (Array.isArray(row.advanceVouchers) && row.advanceVouchers.length > 0) return row.advanceVouchers
+    return vouchers.filter((v: any) =>
+      v.category === 'PO Advance Payment' &&
+      ((v.relatedBillNo && (v.relatedBillNo.includes(row.id) || (row.poNo && v.relatedBillNo.includes(row.poNo)))) ||
+       (v.description && (v.description.includes(row.id) || (row.poNo && v.description.includes(row.poNo)))))
+    )
+  }
+
   const columns: Column<any>[] = [
     {
       key: 'id',
       header: 'PO # & Date',
       sortable: true,
       render: (_, row) => (
-        <div className="min-w-0 leading-tight space-y-0.5">
+        <div className="min-w-0 leading-tight space-y-1">
           <button
             type="button"
             onClick={() => setPrintPoData({ po: row, supplier: getSupplier(row.supplierId) })}
-            className="text-xs font-mono font-black text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+            className="text-xs font-mono font-black text-blue-600 dark:text-blue-400 hover:underline cursor-pointer block"
           >
-            {row.id}
+            {row.poNo || row.id}
           </button>
           <div className="text-[10px] text-muted font-mono">
             {formatDate(row.date)}
-            {row.expectedDate ? ` • Exp ${formatDate(row.expectedDate)}` : ''}
+            {(row.expectedDate || row.expectedDeliveryDate) ? ` • Exp ${formatDate(row.expectedDate || row.expectedDeliveryDate)}` : ''}
           </div>
+          {(row.mrId || row.woNo || row.paymentTerms) && (
+            <div className="flex items-center gap-1 flex-wrap">
+              {row.mrId && (
+                <span className="px-1.5 py-0.2 rounded text-[9px] font-mono bg-surface2 text-secondary border border-theme-subtle">
+                  MR: {row.mrId}
+                </span>
+              )}
+              {row.woNo && (
+                <span className="px-1.5 py-0.2 rounded text-[9px] font-mono bg-purple-500/10 text-purple-600 border border-purple-500/20">
+                  WO: {row.woNo}
+                </span>
+              )}
+              {row.paymentTerms && (
+                <span className="px-1.5 py-0.2 rounded text-[9px] bg-surface2 text-muted border border-theme-subtle">
+                  {row.paymentTerms}
+                </span>
+              )}
+            </div>
+          )}
         </div>
       ),
     },
@@ -169,48 +217,106 @@ export const FinancePurchaseOrders: React.FC = () => {
       render: (_, row) => {
         const sup = getSupplier(row.supplierId)
         return (
-          <div className="min-w-0 max-w-[220px]">
+          <div className="min-w-0 max-w-[230px]">
             <p className="text-xs font-bold text-primary uppercase truncate">
-              {sup?.name || row.supplierId || 'Unknown Supplier'}
+              {sup?.company || sup?.name || row.supplierName || row.supplierId || 'Unknown Supplier'}
             </p>
-            {sup?.phone && <p className="text-[11px] text-muted truncate">{sup.phone}</p>}
+            {sup?.phone && <p className="text-[10.5px] text-muted truncate">{sup.phone}</p>}
+            {sup?.vat && <p className="text-[10px] text-muted font-mono truncate">VAT: {sup.vat}</p>}
           </div>
         )
       },
     },
     {
       key: 'items',
-      header: 'Items',
+      header: 'Items & Qty / Receipt',
       render: (_, row) => {
         const items = parseItemsArray(row.items)
         const first = items[0]
+        const totalQty = items.reduce((s: number, it: any) => s + Number(it.qty || it.quantity || 0), 0)
+        const poGrns = (grns || []).filter((g: any) => !g.isCustomerSample && (g.poId === row.id || (Array.isArray(g.poIds) && g.poIds.includes(row.id))))
+        const recQty = poGrns.reduce((s: number, g: any) => {
+          const gItems = parseItemsArray(g.items)
+          return s + gItems.reduce((gs: number, gi: any) => gs + Number(gi.receivedQty || gi.qty || gi.quantity || 0), 0)
+        }, 0)
         return (
-          <div className="text-xs text-secondary max-w-[240px] truncate">
-            {items.length === 0
-              ? '—'
-              : items.length === 1
-              ? first?.name || first?.description || '1 item'
-              : `${first?.name || first?.description || 'Item'} (+${items.length - 1} more)`}
+          <div className="text-xs text-secondary max-w-[260px] space-y-0.5">
+            <div className="truncate font-medium text-primary">
+              {items.length === 0
+                ? '—'
+                : items.length === 1
+                ? first?.desc || first?.name || first?.description || '1 item'
+                : `${first?.desc || first?.name || first?.description || 'Item'} (+${items.length - 1} more)`}
+            </div>
+            <div className="text-[10.5px] font-mono text-muted">
+              {totalQty > 0 ? `${totalQty.toFixed(2)} pcs` : `${items.length} line(s)`} • {totalQty > 0 ? `${recQty} / ${totalQty} received` : `${poGrns.length} GRN(s)`}
+            </div>
           </div>
         )
       },
     },
     {
       key: 'totalAmount',
-      header: 'Total Amount',
+      header: 'Value & Tax / Advance',
       align: 'right',
       sortable: true,
       render: (v, row) => {
         const isUsd = String(row.currency || '').toUpperCase() === 'USD'
-        const formatted = isUsd
-          ? `$${Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-          : formatCurrency(Number(v || 0))
+        const fmtAmt = (amt: number, compact = false) =>
+          isUsd
+            ? `$${Number(amt || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+            : formatCurrency(amt, compact)
+        const advPaid = Number(row.advancePaid || 0)
+        const advVouchers = getMatchedAdvanceVouchers(row)
+        const matchedBills = (bills || []).filter((b: any) => b.poId === row.id || (row.invoiceNos && row.invoiceNos.includes(b.invoiceNo)))
+        const billPaid = matchedBills.reduce((s: number, b: any) => s + Number(b.paidAmount || 0), 0)
+        const taxRate = Number(row.taxRate || 0)
         return (
-          <div className="text-right font-mono">
-            <span className="text-xs font-black text-primary">{formatted}</span>
-            {Number(row.advancePaid || 0) > 0 && (
-              <div className="text-[10px] text-emerald-500 font-semibold">
-                Adv Paid: {isUsd ? `$${Number(row.advancePaid).toFixed(2)}` : formatCurrency(Number(row.advancePaid), true)}
+          <div className="text-right font-mono space-y-1">
+            <div className="flex items-center justify-end gap-1">
+              {isUsd && (
+                <span className="px-1.5 py-0.2 rounded text-[9px] font-mono font-black bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-500/30">
+                  USD
+                </span>
+              )}
+              <span className="text-xs font-black text-primary">{fmtAmt(Number(v || 0))}</span>
+            </div>
+            {(row.taxProfileId || taxRate > 0) && (
+              <div>
+                <span className="inline-block px-1.5 py-0.2 rounded text-[9px] bg-surface2 text-muted border border-theme-subtle">
+                  {row.taxProfileId === 'tp_vat18' ? 'VAT 18%' : row.taxProfileId === 'tp_vat18_absorbed' ? 'VAT Incl.' : taxRate > 0 ? `Tax ${taxRate}%` : 'Tax'}
+                </span>
+              </div>
+            )}
+            {advPaid > 0 && (
+              <div>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    if (advVouchers.length > 0) {
+                      const latestV = advVouchers[advVouchers.length - 1]
+                      const sup = getSupplier(row.supplierId)
+                      setPrintVoucher({
+                        ...latestV,
+                        payeeName: sup?.company || sup?.name || row.supplierName || row.supplierId,
+                        category: 'PO Advance Payment',
+                        relatedBillNo: `PO: ${row.poNo || row.id}`,
+                      })
+                    } else {
+                      setAdvancePo(row)
+                    }
+                  }}
+                  className="inline-block px-1.5 py-0.5 rounded text-[9.5px] font-mono font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500/25 cursor-pointer"
+                  title="Click to View / Print Advance Payment Receipt"
+                >
+                  Adv Paid: {fmtAmt(advPaid, true)}
+                </button>
+              </div>
+            )}
+            {billPaid > 0 && billPaid > advPaid && (
+              <div className="text-[9.5px] text-blue-600 font-semibold">
+                Bill Paid: {fmtAmt(billPaid, true)}
               </div>
             )}
           </div>
@@ -234,19 +340,45 @@ export const FinancePurchaseOrders: React.FC = () => {
     },
     {
       key: 'actions',
-      header: 'View',
+      header: 'Actions',
       align: 'right',
-      render: (_, row) => (
-        <Button
-          variant="ghost"
-          size="sm"
-          icon={Eye}
-          onClick={() => setPrintPoData({ po: row, supplier: getSupplier(row.supplierId) })}
-          className="text-xs text-blue-500 hover:text-blue-400"
-        >
-          View PO
-        </Button>
-      ),
+      render: (_, row) => {
+        const advVouchers = getMatchedAdvanceVouchers(row)
+        const latestAdv = advVouchers.length > 0 ? advVouchers[advVouchers.length - 1] : null
+        const sup = getSupplier(row.supplierId)
+        return (
+          <div className="flex items-center justify-end gap-1.5">
+            <Button
+              variant="outline"
+              size="sm"
+              icon={CreditCard}
+              onClick={() => setAdvancePo(row)}
+              className="h-7 text-[11px] text-emerald-600 border-emerald-500/30 hover:bg-emerald-500/10"
+            >
+              Pay Advance
+            </Button>
+            {latestAdv && (
+              <Button
+                variant="outline"
+                size="sm"
+                icon={Printer}
+                onClick={() =>
+                  setPrintVoucher({
+                    ...latestAdv,
+                    payeeName: sup?.company || sup?.name || row.supplierName || row.supplierId,
+                    category: 'PO Advance Payment',
+                    relatedBillNo: `PO: ${row.poNo || row.id}`,
+                  })
+                }
+                className="h-7 text-[11px] text-purple-600 border-purple-500/30 hover:bg-purple-500/10"
+                title={`View / Print Advance Receipt (${latestAdv.voucherNo})`}
+              >
+                Receipt ({latestAdv.voucherNo})
+              </Button>
+            )}
+          </div>
+        )
+      },
     },
   ]
 
@@ -424,6 +556,35 @@ export const FinancePurchaseOrders: React.FC = () => {
           </div>
         )}
       </Modal>
+
+      {/* Record PO Advance Payment & Issue Payment Voucher Modal */}
+      {advancePo && (
+        <RecordPoAdvanceModal
+          isOpen={Boolean(advancePo)}
+          onClose={() => setAdvancePo(null)}
+          po={advancePo}
+          supplierName={
+            getSupplier(advancePo.supplierId)?.company ||
+            getSupplier(advancePo.supplierId)?.name ||
+            advancePo.supplierName ||
+            advancePo.supplierId
+          }
+          toast={toast}
+          onSuccess={() => {
+            refetch()
+            refetchBills()
+            loadVouchers()
+          }}
+          onPrintVoucher={(v) => setPrintVoucher(v)}
+        />
+      )}
+
+      {/* Print PO Advance Payment Voucher Modal */}
+      <PaymentVoucherPrintModal
+        isOpen={Boolean(printVoucher)}
+        onClose={() => setPrintVoucher(null)}
+        voucher={printVoucher}
+      />
     </div>
   )
 }
