@@ -16,6 +16,7 @@ import { useBills, usePurchaseOrders, useGRNs, useMaterialRequests } from '@/hoo
 import { useSuppliers, useWorkOrders } from '@/hooks/useData';
 import { TraceabilityDropdown, TraceNode } from '@/components/TraceabilityDropdown';
 import { RecordBillPaymentModal } from '@/components/purchasing/RecordBillPaymentModal';
+import { RecordPoAdvanceModal } from '@/components/purchasing/RecordPoAdvanceModal';
 import { MultiBillSettlementModal } from '@/components/purchasing/MultiBillSettlementModal';
 import { PaymentVoucherPrintModal } from '@/components/finance/PaymentVoucherPrintModal';
 import { getPaymentVouchers } from '@/lib/api';
@@ -33,6 +34,7 @@ export const PayablesHub: React.FC = () => {
   const [agingData, setAgingData] = useState<any[]>([]);
   const [loadingAging, setLoadingAging] = useState(true);
   const [paymentBill, setPaymentBill] = useState<any | null>(null);
+  const [advancePo, setAdvancePo] = useState<any | null>(null);
   const [showMultiSettlement, setShowMultiSettlement] = useState<boolean>(false);
   const [editingVoucher, setEditingVoucher] = useState<any | null>(null);
   const [multiSettlementSupplier, setMultiSettlementSupplier] = useState<any | null>(null);
@@ -692,30 +694,132 @@ export const PayablesHub: React.FC = () => {
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="bg-surface2/70 border-b border-theme-subtle text-[10px] uppercase font-bold text-muted tracking-wider">
-                    <th className="py-3 px-4">PO #</th>
-                    <th className="py-3 px-4">Date</th>
-                    <th className="py-3 px-4">Supplier</th>
-                    <th className="py-3 px-4 text-right">Total</th>
+                    <th className="py-3 px-4">PO # &amp; Date</th>
+                    <th className="py-3 px-4">Supplier &amp; Items</th>
+                    <th className="py-3 px-4 text-right">Qty &amp; Receipt</th>
+                    <th className="py-3 px-4 text-right">Value &amp; Advance</th>
                     <th className="py-3 px-4 text-center">Status</th>
+                    <th className="py-3 px-4 text-center">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-theme-subtle/50">
-                  {filteredAndSortedPOs.slice((posPage - 1) * pageSize, posPage * pageSize).map((p: any) => (
-                    <tr key={p.id} className="hover:bg-surface2/40 transition-colors">
-                      <td className="py-3 px-4 font-mono font-bold text-primary">{p.poNo || p.id}</td>
-                      <td className="py-3 px-4 font-mono text-muted">{formatDate(p.date)}</td>
-                      <td className="py-3 px-4 font-semibold text-primary">{p.supplierName || p.supplier || '—'}</td>
-                      <td className="py-3 px-4 text-right font-mono font-bold text-primary">{formatCurrency(Number(p.totalAmount || p.total || 0))}</td>
-                      <td className="py-3 px-4 text-center">
-                        <Badge variant={p.status === 'Received' || p.status === 'Completed' ? 'success' : 'warning'}>
-                          {p.status || 'Pending'}
-                        </Badge>
-                      </td>
-                    </tr>
-                  ))}
+                  {filteredAndSortedPOs.slice((posPage - 1) * pageSize, posPage * pageSize).map((p: any) => {
+                    const parseArr = (raw: any) => {
+                      if (Array.isArray(raw)) return raw;
+                      try { const res = JSON.parse(raw || '[]'); return Array.isArray(res) ? res : []; } catch { return []; }
+                    };
+                    const items = parseArr(p.items);
+                    const totalQty = items.reduce((s: number, it: any) => s + Number(it.qty || it.quantity || 0), 0);
+                    const poGrns = grns.filter((g: any) => !g.isCustomerSample && (g.poId === p.id || (Array.isArray(g.poIds) && g.poIds.includes(p.id))));
+                    const recQty = poGrns.reduce((s: number, g: any) => {
+                      const gItems = parseArr(g.items);
+                      return s + gItems.reduce((gs: number, gi: any) => gs + Number(gi.receivedQty || gi.qty || gi.quantity || 0), 0);
+                    }, 0);
+                    const isUsd = String(p.currency || '').toUpperCase() === 'USD';
+                    const fmtPoAmt = (amt: number, compact = false) =>
+                      isUsd
+                        ? `$${Number(amt || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                        : formatCurrency(amt, compact);
+                    const advPaid = Number(p.advancePaid || 0);
+                    const advVouchers: any[] = Array.isArray(p.advanceVouchers) && p.advanceVouchers.length > 0
+                      ? p.advanceVouchers
+                      : vouchers.filter((v: any) =>
+                          v.category === 'PO Advance Payment' &&
+                          ((v.relatedBillNo && (v.relatedBillNo.includes(p.id) || (p.poNo && v.relatedBillNo.includes(p.poNo)))) ||
+                           (v.description && (v.description.includes(p.id) || (p.poNo && v.description.includes(p.poNo)))))
+                        );
+                    const latestAdvVoucher = advVouchers.length > 0 ? advVouchers[advVouchers.length - 1] : null;
+                    const matchedBills = bills.filter((b: any) => b.poId === p.id);
+                    const billPaid = matchedBills.reduce((s: number, b: any) => s + Number(b.paidAmount || 0), 0);
+                    const itemSummary = items.slice(0, 2).map((it: any) => it.desc || it.description || it.name).filter(Boolean).join(', ');
+                    const st = String(p.status || 'Pending');
+
+                    return (
+                      <tr key={p.id} className="hover:bg-surface2/40 transition-colors">
+                        <td className="py-3 px-4">
+                          <div className="font-mono font-bold text-primary">{p.poNo || p.id}</div>
+                          <div className="text-[10.5px] text-muted font-mono mt-0.5">
+                            {formatDate(p.date)}{p.expectedDeliveryDate ? ` • Due: ${formatDate(p.expectedDeliveryDate)}` : ''}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 max-w-[260px]">
+                          <div className="font-semibold text-primary truncate">{p.supplierName || getSupplierName(p.supplierId)}</div>
+                          <div className="text-[10.5px] text-muted truncate mt-0.5">
+                            {items.length} item(s){itemSummary ? ` • ${itemSummary}${items.length > 2 ? '...' : ''}` : ''}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono">
+                          <span className="font-bold text-primary block">{totalQty > 0 ? `${totalQty.toFixed(2)} pcs` : `${items.length} line(s)`}</span>
+                          <span className="text-[10.5px] text-muted block mt-0.5">
+                            {totalQty > 0 ? `${recQty} / ${totalQty} received` : `${poGrns.length} GRN(s)`}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          <div className="flex items-center justify-end gap-1">
+                            {isUsd && (
+                              <span className="px-1.5 py-0.2 rounded text-[9px] font-mono font-black bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-500/30">
+                                USD
+                              </span>
+                            )}
+                            <span className="font-mono font-bold text-primary">{fmtPoAmt(Number(p.totalAmount || p.total || 0))}</span>
+                          </div>
+                          {advPaid > 0 && (
+                            <div className="mt-1">
+                              <span className="inline-block px-1.5 py-0.5 rounded text-[9.5px] font-mono font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
+                                Adv Paid: {fmtPoAmt(advPaid, true)}
+                              </span>
+                            </div>
+                          )}
+                          {billPaid > 0 && billPaid > advPaid && (
+                            <div className="mt-1">
+                              <span className="inline-block px-1.5 py-0.5 rounded text-[9.5px] font-mono font-bold bg-blue-500/10 text-blue-600 border border-blue-500/25">
+                                Bill Paid: {fmtPoAmt(billPaid, true)}
+                              </span>
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-center">
+                          <Badge variant={/received|completed/i.test(st) ? 'success' : /approved|ordered/i.test(st) ? 'info' : 'warning'}>
+                            {st}
+                          </Badge>
+                        </td>
+                        <td className="py-3 px-4 text-center">
+                          <div className="flex items-center justify-center gap-1.5 flex-wrap">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              icon={CreditCard}
+                              onClick={() => setAdvancePo(p)}
+                              className="h-7 text-[11px] text-emerald-600 border-emerald-500/30 hover:bg-emerald-500/10"
+                              title="Pay Vendor Advance for this PO"
+                            >
+                              Pay Advance
+                            </Button>
+                            {latestAdvVoucher && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                icon={Printer}
+                                onClick={() => setPrintVoucher({
+                                  ...latestAdvVoucher,
+                                  payeeName: p.supplierName || getSupplierName(p.supplierId),
+                                  category: 'PO Advance Payment',
+                                  relatedBillNo: `PO: ${p.poNo || p.id}`,
+                                })}
+                                className="h-7 text-[11px] text-purple-600 border-purple-500/30 hover:bg-purple-500/10"
+                                title={`View / Print Advance Receipt (${latestAdvVoucher.voucherNo})`}
+                              >
+                                Receipt ({latestAdvVoucher.voucherNo})
+                              </Button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                   {filteredAndSortedPOs.length === 0 && (
                     <tr>
-                      <td colSpan={5} className="py-10 text-center text-muted">No purchase orders found.</td>
+                      <td colSpan={6} className="py-10 text-center text-muted">No purchase orders found.</td>
                     </tr>
                   )}
                 </tbody>
@@ -885,6 +989,22 @@ export const PayablesHub: React.FC = () => {
             loadAging();
             toast?.(editingVoucher ? 'Payment reallocated & GL updated!' : 'Vendor bills settled successfully!', 'success');
           }}
+        />
+      )}
+
+      {advancePo && (
+        <RecordPoAdvanceModal
+          isOpen={Boolean(advancePo)}
+          onClose={() => setAdvancePo(null)}
+          po={advancePo}
+          supplierName={advancePo.supplierName || getSupplierName(advancePo.supplierId)}
+          toast={toast}
+          onSuccess={() => {
+            refetchPOs();
+            refetchBills();
+            getPaymentVouchers().then((res: any) => setVouchers(Array.isArray(res) ? res : [])).catch(() => {});
+          }}
+          onPrintVoucher={(v) => setPrintVoucher(v)}
         />
       )}
 
