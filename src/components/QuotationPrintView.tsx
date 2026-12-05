@@ -172,7 +172,10 @@ export const QuotationPrintView = ({ data, type, lead, settings, hidePrices = fa
       multiplier = 1;
     }
   } else {
-    if (isVatOnly) {
+    if (isVatOnly && isAbsorbedVatOnly) {
+      // VAT Only Absorbed (not separate): add VAT rate to unit prices so qty * unitPrice === total
+      multiplier = 1 + t2Rate;
+    } else if (isVatOnly) {
       // VAT Only Separate: SSCL is 0 (NOT added to unit prices or cost), multiplier is strictly 1
       multiplier = 1;
     } else if (isSsclHidden && isVatHidden) {
@@ -183,6 +186,9 @@ export const QuotationPrintView = ({ data, type, lead, settings, hidePrices = fa
       const isOpt4Included = data.selectedProfile?.id === 'tp_opt4_sscl_included_vat_sep' || data.selectedProfile?.name?.toLowerCase().includes('sscl included');
       // For Option 4: prices already include SSCL, so multiplier is strictly 1 (do NOT add SSCL again)
       multiplier = isOpt4Included ? 1 : (1 + t1Rate);
+    } else if (!isSsclHidden && isVatHidden) {
+      // VAT absorbed into unit prices while SSCL is not hidden
+      multiplier = 1 + t2Rate;
     } else {
       // Option 3: Base unit prices, both taxes separate
       multiplier = 1;
@@ -191,15 +197,19 @@ export const QuotationPrintView = ({ data, type, lead, settings, hidePrices = fa
 
   const rawWithSSCL = Number(custTotals.withSSCL || custTotals.total || 0);
   let displaySscl = isVatOnly ? 0 : Number(data.custSscl || 0);
-  let displayVat = Number(data.custVat || 0);
-  if (isVatOnly && displayVat === 0) {
+  let displayVat = isAbsorbedVatOnly ? 0 : Number(data.custVat || 0);
+  if (isVatOnly && !isAbsorbedVatOnly && displayVat === 0) {
     displayVat = Number((Number(custTotals.total || custTotals.subtotal || 0) * t2Rate).toFixed(2));
   }
   let displaySubtotal = Number(custTotals.subtotal || 0);
   let displayDiscount = Number(custTotals.discount || 0);
   let displayGrandTotal = quotationType === 'job' 
     ? Number(jobTotals.withSSCL || 0) 
-    : (isVatOnly ? (Number(custTotals.total || custTotals.subtotal || 0) + displayVat) : rawWithSSCL);
+    : (isVatOnly
+        ? (isAbsorbedVatOnly
+            ? Number((Number(custTotals.total || custTotals.subtotal || 0) * (1 + t2Rate)).toFixed(2))
+            : (Number(custTotals.total || custTotals.subtotal || 0) + displayVat))
+        : rawWithSSCL);
 
   if (isProductQuote && data.taxEnabled && data.selectedProfile && quotationType !== 'job') {
     displayGrandTotal = rawWithSSCL;
@@ -741,7 +751,7 @@ export const QuotationPrintView = ({ data, type, lead, settings, hidePrices = fa
               {/* Sub Total */}
               <tr className="border-t border-b border-black print-no-break h-6 text-[11px]">
                 <td colSpan={2} className="text-right font-bold pr-6">
-                  {isSsclHidden && isVatHidden 
+                  {(isSsclHidden && isVatHidden) || isAbsorbedVatOnly
                     ? 'Total Value of Supply' 
                     : 'Sub Total'}
                 </td>

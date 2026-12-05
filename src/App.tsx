@@ -60,6 +60,7 @@ const CostCenters = lazy(() => import('@/pages/finance/CostCenters').then(m => (
 const TaxReport = lazy(() => import('@/pages/finance/TaxReport').then(m => ({ default: m.TaxReport })))
 const CustomReportBuilder = lazy(() => import('@/pages/finance/CustomReportBuilder').then(m => ({ default: m.CustomReportBuilder })))
 const FinanceDashboard = lazy(() => import('@/pages/finance/FinanceDashboard').then(m => ({ default: m.FinanceDashboard })))
+const FinancePurchaseOrders = lazy(() => import('@/pages/finance/FinancePurchaseOrders').then(m => ({ default: m.FinancePurchaseOrders })))
 
 // Lazy-loaded Production Pages
 const DesignerDashboard = lazy(() => import('@/pages/production/DesignerDashboard').then(m => ({ default: m.DesignerDashboard })))
@@ -170,6 +171,7 @@ function AppRoutes() {
             <Route path="/crm/customers" element={<Customers />} />
             <Route path="/crm/customers/:id" element={<CustomerDetail />} />
             <Route path="/crm/leads" element={<Leads />} />
+            <Route path="/crm/leads-report" element={<Leads initialView="reporting" />} />
             <Route path="/crm/deals" element={<Deals />} />
             <Route path="/crm/contacts" element={<Contacts />} />
             <Route path="/crm/followups" element={<Followups />} />
@@ -220,7 +222,7 @@ function AppRoutes() {
 
             {/* Finance */}
             <Route path="/finance/invoices" element={<Invoices />} />
-            <Route path="/finance/purchase-orders" element={<SalesOrdersHub isFinanceMode={true} />} />
+            <Route path="/finance/purchase-orders" element={<FinancePurchaseOrders />} />
             <Route path="/finance/cashbook" element={<DailyCashbook />} />
             <Route path="/finance/cash-flow" element={<DailyCashFlowHub />} />
 

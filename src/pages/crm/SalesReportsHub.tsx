@@ -33,8 +33,9 @@ import { useSettings } from '@/contexts/SettingsContext';
 import { printElement } from '@/lib/printElement';
 import { exportToPdf } from '@/lib/exportToPdf';
 import { exportToExcel as exportBrandedExcel } from '@/lib/exportToExcel';
+import { LeadsReportingView } from '@/components/crm/LeadsReportingView';
 
-type ReportTab = 'orders' | 'quotes' | 'customers' | 'analytics' | 'ai_insights';
+type ReportTab = 'orders' | 'quotes' | 'customers' | 'analytics' | 'leads' | 'ai_insights';
 
 export const SalesReportsHub: React.FC = () => {
   const navigate = useNavigate();
@@ -777,6 +778,18 @@ export const SalesReportsHub: React.FC = () => {
         </button>
 
         <button
+          onClick={() => { setActiveTab('leads'); setCurrentPage(1); }}
+          className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold transition-all border-b-2 -mb-[5px] ${
+            activeTab === 'leads'
+              ? 'border-blue-600 text-blue-600 dark:text-blue-400 bg-blue-500/5'
+              : 'border-transparent text-muted hover:text-primary hover:border-theme-subtle'
+          }`}
+        >
+          <TrendingUp size={14} />
+          Leads Report
+        </button>
+
+        <button
           onClick={() => { setActiveTab('ai_insights'); setCurrentPage(1); }}
           className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold transition-all border-b-2 -mb-[5px] ${
             activeTab === 'ai_insights'
@@ -1491,6 +1504,14 @@ export const SalesReportsHub: React.FC = () => {
             </div>
           </GlassCard>
         </div>
+      )}
+
+      {activeTab === 'leads' && (
+        <LeadsReportingView
+          leads={leads || []}
+          currency={settings?.currency || 'LKR'}
+          onOpenLead={(l) => navigate(`/crm/leads?id=${l.id}`)}
+        />
       )}
 
       {activeTab === 'ai_insights' && (

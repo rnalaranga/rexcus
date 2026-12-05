@@ -61,7 +61,7 @@ export const getNextSampleGrnId = (existingGrns: any[] = [], currentList: any[] 
   return `S-${(maxNum + 1).toString().padStart(4, '0')}`;
 };
 
-export const Leads: React.FC = () => {
+export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const { data: leads, loading, refetch } = useLeads()
@@ -82,8 +82,12 @@ export const Leads: React.FC = () => {
   const [reminderNote, setReminderNote] = useState('')
   const [savingReminder, setSavingReminder] = useState(false)
   const [syncingWon, setSyncingWon] = useState(false)
-  const [view, setView]     = useState<ViewMode>('kanban')
+  const [view, setView]     = useState<ViewMode>(initialView || 'kanban')
   const [search, setSearch] = useState(() => searchParams.get('search') || searchParams.get('id') || '')
+
+  useEffect(() => {
+    if (initialView) setView(initialView)
+  }, [initialView])
 
   useEffect(() => {
     const s = searchParams.get('search') || searchParams.get('id')
