@@ -1091,6 +1091,35 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
 
   return (
     <div className="space-y-4 animate-fade-in pb-12">
+      {view === 'reporting' ? (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-theme-subtle">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 rounded-none bg-blue-500/10 text-blue-500 border border-blue-500/20">
+              <BarChart3 size={22} />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="text-xl font-bold text-primary tracking-tight">Leads Reporting &amp; Analytics</h1>
+                <span className="text-xs font-mono font-bold bg-blue-500/10 text-blue-500 px-2 py-0.5 rounded-none border border-blue-500/20">
+                  {metrics.totalCount} Leads Total
+                </span>
+              </div>
+              <p className="text-xs text-secondary mt-0.5">
+                Won vs pending performance, user-wise leaderboard, stage funnel, source breakdown, and aging analysis.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button variant="ghost" size="sm" icon={LayoutGrid} onClick={() => setView('kanban')}>
+              Back to Pipeline
+            </Button>
+            <Button variant="ghost" size="sm" icon={RefreshCw} onClick={() => refetch()}>
+              Refresh
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <>
       {/* ── TOP HEADER ──────────────────────────────────────────────────────── */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
@@ -1574,9 +1603,7 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
               </button>
               <button 
                 onClick={() => setView('reporting')}   
-                className={`px-2 py-1.5 rounded-none transition-colors cursor-pointer flex items-center gap-1 text-xs ${
-                  view === 'reporting' ? 'bg-blue-600 text-white font-bold' : 'text-muted hover:text-primary'
-                }`}
+                className="px-2 py-1.5 rounded-none transition-colors cursor-pointer flex items-center gap-1 text-xs text-muted hover:text-primary"
                 title="Leads Reporting"
               >
                 <BarChart3 size={13} />
@@ -1608,6 +1635,9 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
             </button>
           ))}
         </div>
+      )}
+
+        </>
       )}
 
       {/* ── MAIN CONTENT (KANBAN OR TABLE) ─────────────────────────────────── */}

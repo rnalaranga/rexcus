@@ -1,8 +1,13 @@
 import React, { useMemo, useState } from 'react'
 import {
   BarChart3, Calendar, CheckCircle2, Clock, Download, Filter,
-  Flame, Printer, Trophy, Users, XCircle, Eye, RefreshCw
+  Flame, Printer, Trophy, Users, XCircle, Eye, RefreshCw,
+  TrendingUp, AlertTriangle, Layers, Target, Search
 } from 'lucide-react'
+import {
+  ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid,
+  Tooltip, PieChart, Pie, Cell, AreaChart, Area, Legend
+} from 'recharts'
 import { GlassCard } from '@/components/ui/GlassCard'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
@@ -19,6 +24,7 @@ type DatePreset = 'all' | 'today' | '7d' | 'this_month' | 'last_month' | 'this_q
 type StatusFilter = 'all' | 'won' | 'pending' | 'lost'
 type AgingBucket = 'all' | '0-7' | '8-14' | '15-30' | '31-60' | '60+'
 
+const STAGES = ['new', 'contacted', 'qualified', 'proposal', 'negotiation', 'won', 'lost'] as const
 const STAGE_LABELS: Record<string, string> = {
   new: 'New',
   contacted: 'Contacted',
@@ -27,6 +33,25 @@ const STAGE_LABELS: Record<string, string> = {
   negotiation: 'Negotiation',
   won: 'Won',
   lost: 'Lost',
+}
+
+const STAGE_COLORS: Record<string, string> = {
+  new: '#3b82f6',
+  contacted: '#6366f1',
+  qualified: '#8b5cf6',
+  proposal: '#f59e0b',
+  negotiation: '#f97316',
+  won: '#10b981',
+  lost: '#ef4444',
+}
+
+const PIE_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#06b6d4', '#f97316']
+
+const toLocalISO = (d: Date): string => {
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
 }
 
 const getLeadDate = (lead: any): Date | null => {
@@ -54,45 +79,48 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
   const [datePreset, setDatePreset] = useState<DatePreset>('this_month')
   const [startDate, setStartDate] = useState<string>(() => {
     const d = new Date()
-    return new Date(d.getFullYear(), d.getMonth(), 1).toISOString().slice(0, 10)
+    return toLocalISO(new Date(d.getFullYear(), d.getMonth(), 1))
   })
-  const [endDate, setEndDate] = useState<string>(() => new Date().toISOString().slice(0, 10))
+  const [endDate, setEndDate] = useState<string>(() => toLocalISO(new Date()))
   const [selectedUser, setSelectedUser] = useState<string>('all')
+  const [selectedStage, setSelectedStage] = useState<string>('all')
+  const [selectedSource, setSelectedSource] = useState<string>('all')
+  const [selectedPriority, setSelectedPriority] = useState<string>('all')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const [agingFilter, setAgingFilter] = useState<AgingBucket>('all')
+  const [searchQuery, setSearchQuery] = useState<string>('')
 
   const handlePresetChange = (preset: DatePreset) => {
     setDatePreset(preset)
     const today = new Date()
-    const toISO = (d: Date) => d.toISOString().slice(0, 10)
 
     if (preset === 'all') {
       setStartDate('')
       setEndDate('')
     } else if (preset === 'today') {
-      const t = toISO(today)
+      const t = toLocalISO(today)
       setStartDate(t)
       setEndDate(t)
     } else if (preset === '7d') {
       const s = new Date(today)
       s.setDate(s.getDate() - 6)
-      setStartDate(toISO(s))
-      setEndDate(toISO(today))
+      setStartDate(toLocalISO(s))
+      setEndDate(toLocalISO(today))
     } else if (preset === 'this_month') {
-      setStartDate(toISO(new Date(today.getFullYear(), today.getMonth(), 1)))
-      setEndDate(toISO(today))
+      setStartDate(toLocalISO(new Date(today.getFullYear(), today.getMonth(), 1)))
+      setEndDate(toLocalISO(today))
     } else if (preset === 'last_month') {
       const first = new Date(today.getFullYear(), today.getMonth() - 1, 1)
       const last = new Date(today.getFullYear(), today.getMonth(), 0)
-      setStartDate(toISO(first))
-      setEndDate(toISO(last))
+      setStartDate(toLocalISO(first))
+      setEndDate(toLocalISO(last))
     } else if (preset === 'this_quarter') {
       const qMonth = Math.floor(today.getMonth() / 3) * 3
-      setStartDate(toISO(new Date(today.getFullYear(), qMonth, 1)))
-      setEndDate(toISO(today))
+      setStartDate(toLocalISO(new Date(today.getFullYear(), qMonth, 1)))
+      setEndDate(toLocalISO(today))
     } else if (preset === 'this_year') {
-      setStartDate(toISO(new Date(today.getFullYear(), 0, 1)))
-      setEndDate(toISO(today))
+      setStartDate(toLocalISO(new Date(today.getFullYear(), 0, 1)))
+      setEndDate(toLocalISO(today))
     }
   }
 
@@ -105,22 +133,47 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
     return Array.from(set).sort((a, b) => a.localeCompare(b))
   }, [leads])
 
-  // Leads filtered by date range & user
+  const uniqueSources = useMemo(() => {
+    const set = new Set<string>()
+    leads.forEach((l) => {
+      const src = (l.source || 'Unknown').trim()
+      if (src) set.add(src)
+    })
+    return Array.from(set).sort((a, b) => a.localeCompare(b))
+  }, [leads])
+
+  // Leads filtered by date range, user, stage, source, priority, search
   const baseFilteredLeads = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
     return leads.filter((lead) => {
       const owner = (lead.assignedTo || lead.ownerName || 'Unassigned').trim()
       if (selectedUser !== 'all' && owner !== selectedUser) return false
 
+      const stage = (lead.stage || 'new').toLowerCase()
+      if (selectedStage !== 'all' && stage !== selectedStage) return false
+
+      const src = (lead.source || 'Unknown').trim()
+      if (selectedSource !== 'all' && src !== selectedSource) return false
+
+      const prio = (lead.priority || 'medium').toLowerCase()
+      if (selectedPriority !== 'all' && prio !== selectedPriority) return false
+
       if (datePreset !== 'all' && (startDate || endDate)) {
         const d = getLeadDate(lead)
         if (!d) return false
-        const iso = d.toISOString().slice(0, 10)
+        const iso = toLocalISO(d)
         if (startDate && iso < startDate) return false
         if (endDate && iso > endDate) return false
       }
+
+      if (q) {
+        const hay = `${lead.name || ''} ${lead.company || ''} ${lead.email || ''} ${lead.phone || ''} ${owner}`.toLowerCase()
+        if (!hay.includes(q)) return false
+      }
+
       return true
     })
-  }, [leads, selectedUser, datePreset, startDate, endDate])
+  }, [leads, selectedUser, selectedStage, selectedSource, selectedPriority, datePreset, startDate, endDate, searchQuery])
 
   // KPI Metrics
   const kpis = useMemo(() => {
@@ -131,11 +184,13 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
     let lostCount = 0
     let lostValue = 0
     let totalAgeDays = 0
+    let staleCount = 0
 
     baseFilteredLeads.forEach((l) => {
       const val = Number(l.value) || 0
       const stage = (l.stage || 'new').toLowerCase()
-      totalAgeDays += getLeadAgeDays(l, now)
+      const age = getLeadAgeDays(l, now)
+      totalAgeDays += age
 
       if (stage === 'won') {
         wonCount++
@@ -146,13 +201,16 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
       } else {
         pendingCount++
         pendingValue += val
+        if (age > 14) staleCount++
       }
     })
 
     const totalCount = baseFilteredLeads.length
     const closedCount = wonCount + lostCount
     const winRate = closedCount > 0 ? Math.round((wonCount / closedCount) * 100) : 0
+    const overallConversion = totalCount > 0 ? Math.round((wonCount / totalCount) * 100) : 0
     const avgAge = totalCount > 0 ? Math.round(totalAgeDays / totalCount) : 0
+    const avgWonDeal = wonCount > 0 ? Math.round(wonValue / wonCount) : 0
 
     return {
       totalCount,
@@ -163,9 +221,65 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
       lostCount,
       lostValue,
       winRate,
+      overallConversion,
       avgAge,
+      avgWonDeal,
+      staleCount,
     }
   }, [baseFilteredLeads, now])
+
+  // Stage Breakdown for Funnel BarChart
+  const stageChartData = useMemo(() => {
+    const map = new Map<string, { stage: string; key: string; count: number; value: number; fill: string }>()
+    STAGES.forEach((s) => {
+      map.set(s, { stage: STAGE_LABELS[s], key: s, count: 0, value: 0, fill: STAGE_COLORS[s] })
+    })
+    baseFilteredLeads.forEach((l) => {
+      const s = (l.stage || 'new').toLowerCase()
+      const row = map.get(s) || map.get('new')!
+      row.count++
+      row.value += Number(l.value) || 0
+    })
+    return Array.from(map.values())
+  }, [baseFilteredLeads])
+
+  // Daily Trend Data (Created vs Won)
+  const trendChartData = useMemo(() => {
+    const map = new Map<string, { date: string; created: number; won: number; value: number }>()
+    baseFilteredLeads.forEach((l) => {
+      const d = getLeadDate(l)
+      if (!d) return
+      const key = toLocalISO(d)
+      if (!map.has(key)) {
+        map.set(key, { date: key, created: 0, won: 0, value: 0 })
+      }
+      const row = map.get(key)!
+      row.created++
+      if ((l.stage || '').toLowerCase() === 'won') {
+        row.won++
+        row.value += Number(l.value) || 0
+      }
+    })
+    return Array.from(map.values())
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .slice(-30)
+  }, [baseFilteredLeads])
+
+  // Source Breakdown
+  const sourceChartData = useMemo(() => {
+    const map = new Map<string, { name: string; count: number; won: number; value: number }>()
+    baseFilteredLeads.forEach((l) => {
+      const src = (l.source || 'Unknown').trim() || 'Unknown'
+      if (!map.has(src)) map.set(src, { name: src, count: 0, won: 0, value: 0 })
+      const row = map.get(src)!
+      row.count++
+      if ((l.stage || '').toLowerCase() === 'won') {
+        row.won++
+        row.value += Number(l.value) || 0
+      }
+    })
+    return Array.from(map.values()).sort((a, b) => b.count - a.count)
+  }, [baseFilteredLeads])
 
   // User-wise summary
   const userSummary = useMemo(() => {
@@ -177,6 +291,7 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
         won: number
         pending: number
         lost: number
+        stale: number
         wonValue: number
         pendingValue: number
         totalAge: number
@@ -192,6 +307,7 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
           won: 0,
           pending: 0,
           lost: 0,
+          stale: 0,
           wonValue: 0,
           pendingValue: 0,
           totalAge: 0,
@@ -200,8 +316,9 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
       const row = map.get(owner)!
       const val = Number(l.value) || 0
       const stage = (l.stage || 'new').toLowerCase()
+      const age = getLeadAgeDays(l, now)
       row.total++
-      row.totalAge += getLeadAgeDays(l, now)
+      row.totalAge += age
       if (stage === 'won') {
         row.won++
         row.wonValue += val
@@ -210,6 +327,7 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
       } else {
         row.pending++
         row.pendingValue += val
+        if (age > 14) row.stale++
       }
     })
 
@@ -261,6 +379,7 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
         if (statusFilter === 'pending' && !isPendingStage(stage)) return false
 
         if (agingFilter !== 'all') {
+          if (!isPendingStage(stage)) return false
           const age = getLeadAgeDays(l, now)
           if (agingFilter === '0-7' && age > 7) return false
           if (agingFilter === '8-14' && (age < 8 || age > 14)) return false
@@ -277,26 +396,37 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
     const rows = detailLeads.map((l) => ({
       'Lead Name': l.name || '-',
       Company: l.company || '-',
+      Phone: l.phone || '-',
+      Email: l.email || '-',
       Owner: l.assignedTo || l.ownerName || 'Unassigned',
       Stage: STAGE_LABELS[(l.stage || 'new').toLowerCase()] || l.stage,
+      Source: l.source || '-',
+      Priority: l.priority || '-',
       Value: Number(l.value) || 0,
       'Created Date': getLeadDate(l) ? formatDate(getLeadDate(l)!.toISOString()) : '-',
       'Age (Days)': getLeadAgeDays(l, now),
-      Source: l.source || '-',
-      Priority: l.priority || '-',
     }))
     const ws = XLSX.utils.json_to_sheet(rows)
     const wb = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(wb, ws, 'Leads Report')
-    XLSX.writeFile(wb, `Leads_Report_${new Date().toISOString().slice(0, 10)}.xlsx`)
+    XLSX.writeFile(wb, `Leads_Report_${toLocalISO(new Date())}.xlsx`)
   }
+
+  const hasActiveFilters =
+    selectedUser !== 'all' ||
+    selectedStage !== 'all' ||
+    selectedSource !== 'all' ||
+    selectedPriority !== 'all' ||
+    statusFilter !== 'all' ||
+    agingFilter !== 'all' ||
+    searchQuery.trim() !== ''
 
   return (
     <div className="space-y-5">
       {/* Filter Bar */}
       <GlassCard className="p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-secondary mr-1">
               <Calendar size={14} className="text-blue-500" />
               <span>Time Range:</span>
@@ -338,7 +468,18 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-3 mt-3 pt-3 border-t border-theme-subtle">
-          <div className="flex items-center gap-2 text-xs">
+          <div className="relative min-w-[200px] flex-1 max-w-xs">
+            <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search lead, company, owner..."
+              className="w-full bg-surface2 border border-theme-subtle pl-7 pr-2.5 py-1 text-xs text-primary rounded-none outline-none"
+            />
+          </div>
+
+          <div className="flex items-center gap-1.5 text-xs">
             <span className="text-muted">From:</span>
             <input
               type="date"
@@ -361,44 +502,78 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
             />
           </div>
 
-          <div className="flex items-center gap-2 text-xs">
-            <Users size={14} className="text-muted" />
-            <span className="text-muted">User:</span>
-            <select
-              value={selectedUser}
-              onChange={(e) => setSelectedUser(e.target.value)}
-              className="bg-surface2 border border-theme-subtle px-2.5 py-1 text-xs text-primary rounded-none outline-none"
-            >
-              <option value="all">All Users</option>
-              {uniqueUsers.map((u) => (
-                <option key={u} value={u}>
-                  {u}
-                </option>
-              ))}
-            </select>
-          </div>
+          <select
+            value={selectedUser}
+            onChange={(e) => setSelectedUser(e.target.value)}
+            className="bg-surface2 border border-theme-subtle px-2.5 py-1 text-xs text-primary rounded-none outline-none"
+          >
+            <option value="all">All Users</option>
+            {uniqueUsers.map((u) => (
+              <option key={u} value={u}>
+                {u}
+              </option>
+            ))}
+          </select>
 
-          <div className="flex items-center gap-2 text-xs">
-            <Filter size={14} className="text-muted" />
-            <span className="text-muted">Status:</span>
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
-              className="bg-surface2 border border-theme-subtle px-2.5 py-1 text-xs text-primary rounded-none outline-none"
-            >
-              <option value="all">All ({kpis.totalCount})</option>
-              <option value="won">Won ({kpis.wonCount})</option>
-              <option value="pending">Pending ({kpis.pendingCount})</option>
-              <option value="lost">Lost ({kpis.lostCount})</option>
-            </select>
-          </div>
+          <select
+            value={selectedStage}
+            onChange={(e) => setSelectedStage(e.target.value)}
+            className="bg-surface2 border border-theme-subtle px-2.5 py-1 text-xs text-primary rounded-none outline-none"
+          >
+            <option value="all">All Stages</option>
+            {STAGES.map((s) => (
+              <option key={s} value={s}>
+                {STAGE_LABELS[s]}
+              </option>
+            ))}
+          </select>
 
-          {(selectedUser !== 'all' || statusFilter !== 'all' || agingFilter !== 'all') && (
+          <select
+            value={selectedSource}
+            onChange={(e) => setSelectedSource(e.target.value)}
+            className="bg-surface2 border border-theme-subtle px-2.5 py-1 text-xs text-primary rounded-none outline-none"
+          >
+            <option value="all">All Sources</option>
+            {uniqueSources.map((src) => (
+              <option key={src} value={src}>
+                {src}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={selectedPriority}
+            onChange={(e) => setSelectedPriority(e.target.value)}
+            className="bg-surface2 border border-theme-subtle px-2.5 py-1 text-xs text-primary rounded-none outline-none"
+          >
+            <option value="all">All Priorities</option>
+            <option value="urgent">Urgent</option>
+            <option value="high">High</option>
+            <option value="medium">Medium</option>
+            <option value="low">Low</option>
+          </select>
+
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
+            className="bg-surface2 border border-theme-subtle px-2.5 py-1 text-xs text-primary rounded-none outline-none"
+          >
+            <option value="all">All Status ({kpis.totalCount})</option>
+            <option value="won">Won ({kpis.wonCount})</option>
+            <option value="pending">Pending ({kpis.pendingCount})</option>
+            <option value="lost">Lost ({kpis.lostCount})</option>
+          </select>
+
+          {hasActiveFilters && (
             <button
               onClick={() => {
                 setSelectedUser('all')
+                setSelectedStage('all')
+                setSelectedSource('all')
+                setSelectedPriority('all')
                 setStatusFilter('all')
                 setAgingFilter('all')
+                setSearchQuery('')
               }}
               className="text-xs text-blue-500 hover:underline flex items-center gap-1 cursor-pointer ml-auto"
             >
@@ -409,14 +584,14 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
       </GlassCard>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
         <GlassCard className="p-4 border-l-4 border-l-blue-500">
           <div className="flex items-center justify-between text-xs text-muted">
             <span>Total Leads</span>
-            <BarChart3 size={16} className="text-blue-500" />
+            <BarChart3 size={15} className="text-blue-500" />
           </div>
           <div className="text-2xl font-bold text-primary mt-1">{kpis.totalCount}</div>
-          <div className="text-[11px] text-muted mt-1">Win Rate: {kpis.winRate}%</div>
+          <div className="text-[11px] text-muted mt-1">Conv: {kpis.overallConversion}% overall</div>
         </GlassCard>
 
         <GlassCard
@@ -425,7 +600,7 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
         >
           <div className="flex items-center justify-between text-xs text-muted">
             <span>Won Leads</span>
-            <Trophy size={16} className="text-emerald-500" />
+            <Trophy size={15} className="text-emerald-500" />
           </div>
           <div className="text-2xl font-bold text-emerald-500 mt-1">{kpis.wonCount}</div>
           <div className="text-[11px] font-mono text-secondary mt-1">
@@ -439,7 +614,7 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
         >
           <div className="flex items-center justify-between text-xs text-muted">
             <span>Pending / Active</span>
-            <Clock size={16} className="text-amber-500" />
+            <Clock size={15} className="text-amber-500" />
           </div>
           <div className="text-2xl font-bold text-amber-500 mt-1">{kpis.pendingCount}</div>
           <div className="text-[11px] font-mono text-secondary mt-1">
@@ -453,21 +628,125 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
         >
           <div className="flex items-center justify-between text-xs text-muted">
             <span>Lost Leads</span>
-            <XCircle size={16} className="text-rose-500" />
+            <XCircle size={15} className="text-rose-500" />
           </div>
           <div className="text-2xl font-bold text-rose-500 mt-1">{kpis.lostCount}</div>
           <div className="text-[11px] font-mono text-secondary mt-1">
-            {formatCurrency(kpis.lostValue, false, currency)}
+            Win Rate: {kpis.winRate}%
           </div>
         </GlassCard>
 
-        <GlassCard className="p-4 border-l-4 border-l-purple-500">
+        <GlassCard className="p-4 border-l-4 border-l-indigo-500">
           <div className="flex items-center justify-between text-xs text-muted">
-            <span>Avg Lead Age</span>
-            <Flame size={16} className="text-purple-500" />
+            <span>Avg Won Deal</span>
+            <Target size={15} className="text-indigo-500" />
           </div>
-          <div className="text-2xl font-bold text-primary mt-1">{kpis.avgAge} days</div>
-          <div className="text-[11px] text-muted mt-1">Across filtered leads</div>
+          <div className="text-lg font-bold font-mono text-primary mt-1">
+            {formatCurrency(kpis.avgWonDeal, true, currency)}
+          </div>
+          <div className="text-[11px] text-muted mt-1">Per won lead</div>
+        </GlassCard>
+
+        <GlassCard
+          className="p-4 border-l-4 border-l-orange-500 cursor-pointer hover:bg-surface2/50 transition-colors"
+          onClick={() => setAgingFilter(agingFilter === '15-30' ? 'all' : '15-30')}
+        >
+          <div className="flex items-center justify-between text-xs text-muted">
+            <span>Stale (&gt;14d)</span>
+            <AlertTriangle size={15} className="text-orange-500" />
+          </div>
+          <div className="text-2xl font-bold text-orange-500 mt-1">{kpis.staleCount}</div>
+          <div className="text-[11px] text-muted mt-1">Avg Age: {kpis.avgAge}d</div>
+        </GlassCard>
+      </div>
+
+      {/* Charts Row: Stage Funnel + Daily Trend + Lead Sources */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        {/* Stage Funnel */}
+        <GlassCard className="p-4">
+          <h3 className="text-sm font-bold text-primary flex items-center gap-2 mb-3">
+            <Layers size={15} className="text-blue-500" />
+            Pipeline Stage Breakdown
+          </h3>
+          <div className="h-[220px]">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={stageChartData} margin={{ top: 5, right: 10, left: -15, bottom: 5 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.15)" />
+                <XAxis dataKey="stage" tick={{ fontSize: 10, fill: '#94a3b8' }} />
+                <YAxis tick={{ fontSize: 10, fill: '#94a3b8' }} allowDecimals={false} />
+                <Tooltip
+                  contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', fontSize: 11 }}
+                  formatter={(value: any, name: any) =>
+                    name === 'value' ? [formatCurrency(Number(value), false, currency), 'Value'] : [value, 'Leads']
+                  }
+                />
+                <Bar dataKey="count" name="Leads" radius={[2, 2, 0, 0]}>
+                  {stageChartData.map((entry) => (
+                    <Cell key={entry.key} fill={entry.fill} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </GlassCard>
+
+        {/* Daily Trend */}
+        <GlassCard className="p-4">
+          <h3 className="text-sm font-bold text-primary flex items-center gap-2 mb-3">
+            <TrendingUp size={15} className="text-emerald-500" />
+            Daily Lead Trend (Created vs Won)
+          </h3>
+          <div className="h-[220px]">
+            {trendChartData.length === 0 ? (
+              <div className="h-full flex items-center justify-center text-xs text-muted">No trend data in range</div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={trendChartData} margin={{ top: 5, right: 10, left: -15, bottom: 5 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.15)" />
+                  <XAxis dataKey="date" tick={{ fontSize: 10, fill: '#94a3b8' }} tickFormatter={(v) => String(v).slice(5)} />
+                  <YAxis tick={{ fontSize: 10, fill: '#94a3b8' }} allowDecimals={false} />
+                  <Tooltip contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', fontSize: 11 }} />
+                  <Legend wrapperStyle={{ fontSize: 10 }} />
+                  <Area type="monotone" dataKey="created" name="Created" stroke="#3b82f6" fill="#3b82f6" fillOpacity={0.2} />
+                  <Area type="monotone" dataKey="won" name="Won" stroke="#10b981" fill="#10b981" fillOpacity={0.3} />
+                </AreaChart>
+              </ResponsiveContainer>
+            )}
+          </div>
+        </GlassCard>
+
+        {/* Source Breakdown */}
+        <GlassCard className="p-4">
+          <h3 className="text-sm font-bold text-primary flex items-center gap-2 mb-3">
+            <Flame size={15} className="text-purple-500" />
+            Lead Sources
+          </h3>
+          <div className="h-[220px] flex items-center">
+            {sourceChartData.length === 0 ? (
+              <div className="w-full text-center text-xs text-muted">No source data</div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={sourceChartData}
+                    dataKey="count"
+                    nameKey="name"
+                    cx="50%"
+                    cy="50%"
+                    innerRadius={45}
+                    outerRadius={75}
+                    paddingAngle={2}
+                  >
+                    {sourceChartData.map((_, idx) => (
+                      <Cell key={idx} fill={PIE_COLORS[idx % PIE_COLORS.length]} />
+                    ))}
+                  </Pie>
+                  <Tooltip contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', fontSize: 11 }} />
+                  <Legend wrapperStyle={{ fontSize: 10 }} />
+                </PieChart>
+              </ResponsiveContainer>
+            )}
+          </div>
         </GlassCard>
       </div>
 
@@ -478,9 +757,9 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
           <div className="flex items-center justify-between mb-3">
             <h3 className="text-sm font-bold text-primary flex items-center gap-2">
               <Users size={16} className="text-blue-500" />
-              User-wise Lead Summary
+              User-wise Performance Summary
             </h3>
-            <span className="text-xs text-muted">{userSummary.length} users</span>
+            <span className="text-xs text-muted">{userSummary.length} users (click row to filter)</span>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
@@ -491,7 +770,9 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
                   <th className="py-2 px-2 text-right font-semibold text-emerald-500">Won</th>
                   <th className="py-2 px-2 text-right font-semibold text-amber-500">Pending</th>
                   <th className="py-2 px-2 text-right font-semibold text-rose-500">Lost</th>
+                  <th className="py-2 px-2 text-right font-semibold text-orange-500">Stale</th>
                   <th className="py-2 px-2 text-right font-semibold">Win %</th>
+                  <th className="py-2 pl-2 text-right font-semibold">Pending Value</th>
                   <th className="py-2 pl-2 text-right font-semibold">Won Value</th>
                   <th className="py-2 pl-2 text-right font-semibold">Avg Age</th>
                 </tr>
@@ -499,7 +780,7 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
               <tbody className="divide-y divide-theme-subtle/50">
                 {userSummary.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-6 text-center text-muted">
+                    <td colSpan={10} className="py-6 text-center text-muted">
                       No leads found for the selected filters.
                     </td>
                   </tr>
@@ -521,7 +802,11 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
                         <td className="py-2 px-2 text-right font-mono text-emerald-500 font-semibold">{row.won}</td>
                         <td className="py-2 px-2 text-right font-mono text-amber-500 font-semibold">{row.pending}</td>
                         <td className="py-2 px-2 text-right font-mono text-rose-500">{row.lost}</td>
+                        <td className="py-2 px-2 text-right font-mono text-orange-500">{row.stale}</td>
                         <td className="py-2 px-2 text-right font-mono">{rate}%</td>
+                        <td className="py-2 pl-2 text-right font-mono text-secondary">
+                          {formatCurrency(row.pendingValue, false, currency)}
+                        </td>
                         <td className="py-2 pl-2 text-right font-mono font-semibold text-primary">
                           {formatCurrency(row.wonValue, false, currency)}
                         </td>
@@ -569,7 +854,7 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
                   <div className="flex items-center justify-between text-xs mb-1">
                     <span className="font-semibold text-primary">{b.label}</span>
                     <span className="font-mono text-secondary">
-                      {b.count} leads · {formatCurrency(b.value, false, currency)}
+                      {b.count} leads ({pct}%) · {formatCurrency(b.value, false, currency)}
                     </span>
                   </div>
                   <div className="w-full h-1.5 bg-surface2 overflow-hidden">
@@ -602,12 +887,14 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
           </h3>
           <span className="text-xs text-muted">Sorted by oldest first</span>
         </div>
-        <div className="overflow-x-auto max-h-[420px] overflow-y-auto">
+        <div className="overflow-x-auto max-h-[440px] overflow-y-auto">
           <table className="w-full text-xs">
             <thead className="sticky top-0 bg-surface z-10">
               <tr className="border-b border-theme-subtle text-muted text-left">
                 <th className="py-2 pr-3 font-semibold">Lead / Company</th>
                 <th className="py-2 px-2 font-semibold">Owner</th>
+                <th className="py-2 px-2 font-semibold">Source</th>
+                <th className="py-2 px-2 font-semibold">Priority</th>
                 <th className="py-2 px-2 font-semibold">Stage</th>
                 <th className="py-2 px-2 text-right font-semibold">Value</th>
                 <th className="py-2 px-2 font-semibold">Created</th>
@@ -618,7 +905,7 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
             <tbody className="divide-y divide-theme-subtle/50">
               {detailLeads.length === 0 ? (
                 <tr>
-                  <td colSpan={onOpenLead ? 7 : 6} className="py-8 text-center text-muted">
+                  <td colSpan={onOpenLead ? 9 : 8} className="py-8 text-center text-muted">
                     No leads match the current filters.
                   </td>
                 </tr>
@@ -634,6 +921,8 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
                         <div className="text-[11px] text-muted">{l.company || '-'}</div>
                       </td>
                       <td className="py-2 px-2 text-secondary">{l.assignedTo || l.ownerName || 'Unassigned'}</td>
+                      <td className="py-2 px-2 text-muted capitalize">{l.source || '-'}</td>
+                      <td className="py-2 px-2 text-muted capitalize">{l.priority || 'medium'}</td>
                       <td className="py-2 px-2">
                         <Badge
                           className={`rounded-none text-[10px] uppercase ${

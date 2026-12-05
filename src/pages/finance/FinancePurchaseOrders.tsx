@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { SearchBar } from '@/components/ui/SearchBar'
 import { DataTable, Column } from '@/components/ui/DataTable'
+import { Modal } from '@/components/ui/Modal'
 import { POPrintView } from '@/components/purchasing/POPrintView'
 import { PageHelpButton } from '@/components/help/PageHelpButton'
 import { useAuth } from '@/contexts/AuthContext'
@@ -378,46 +379,42 @@ export const FinancePurchaseOrders: React.FC = () => {
       </GlassCard>
 
       {/* Read-only PO Print / View Modal */}
-      {printPoData && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-start justify-center overflow-y-auto p-4 sm:p-6">
-          <div className="w-full max-w-[900px] space-y-3">
-            <div className="flex items-center justify-between bg-surface border border-theme-subtle px-4 py-2.5">
+      <Modal
+        isOpen={!!printPoData}
+        onClose={() => setPrintPoData(null)}
+        title={`Purchase Order Document - #${printPoData?.po?.id || ''}`}
+        size="xl"
+      >
+        {printPoData && (
+          <div className="bg-neutral-100 dark:bg-neutral-900 p-4 max-h-[82vh] overflow-y-auto">
+            <div className="flex justify-between items-center mb-3 px-2">
               <div className="flex items-center gap-2">
-                <span className="text-sm font-bold text-primary">
-                  Purchase Order: {printPoData.po?.id}
-                </span>
-                <Badge className="rounded-none text-[10px] uppercase bg-blue-500/15 text-blue-500 border-blue-500/30">
-                  Read-Only View
+                <span className="text-xs text-muted">A4 Vector Document Preview</span>
+                <Badge className="rounded-none text-[10px] uppercase bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/30">
+                  Finance Read-Only
                 </Badge>
               </div>
-              <div className="flex items-center gap-2">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  icon={Printer}
-                  onClick={() => printElement('finance-po-print-area', `PO-${printPoData.po?.id}`)}
-                >
-                  Print
-                </Button>
+              <div className="flex gap-2">
                 <Button
                   variant="ghost"
                   size="sm"
                   icon={Download}
-                  onClick={() => exportToPdf('finance-po-print-area', `PO-${printPoData.po?.id}.pdf`)}
+                  onClick={() => exportToPdf('po-print-section', `PO_${printPoData.po.id}.pdf`)}
+                  className="bg-surface border border-theme-subtle hover:bg-surface2"
                 >
-                  PDF
+                  Export PDF
                 </Button>
                 <Button
-                  variant="ghost"
+                  variant="primary"
                   size="sm"
-                  icon={X}
-                  onClick={() => setPrintPoData(null)}
+                  icon={Printer}
+                  onClick={() => printElement('po-print-section', `PO_${printPoData.po.id}`)}
                 >
-                  Close
+                  Print PO
                 </Button>
               </div>
             </div>
-            <div id="finance-po-print-area" className="bg-white shadow-xl overflow-hidden mx-auto">
+            <div className="bg-white shadow-xl rounded-none overflow-hidden mx-auto">
               <POPrintView
                 po={printPoData.po}
                 supplier={printPoData.supplier}
@@ -425,8 +422,8 @@ export const FinancePurchaseOrders: React.FC = () => {
               />
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
     </div>
   )
 }
