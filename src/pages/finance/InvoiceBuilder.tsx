@@ -8,6 +8,8 @@ import {
 } from 'lucide-react';
 import { printElement } from '@/lib/printElement';
 import { exportToPdf } from '@/lib/exportToPdf';
+import { exportInvoiceToExcel } from '@/lib/exportInvoiceToExcel';
+import { FileSpreadsheet } from 'lucide-react';
 import { GlassCard } from '@/components/ui/GlassCard';
 import { Button } from '@/components/ui/Button';
 import { SearchableSelect } from '@/components/ui/SearchableSelect';
@@ -1555,6 +1557,13 @@ export const InvoiceBuilder: React.FC = () => {
     exportToPdf('invoice-preview', `${docNo || 'Invoice'}.pdf`);
   };
 
+  const handleExportExcel = () => {
+    exportInvoiceToExcel({
+      ...previewProps,
+      shippingTerms,
+    });
+  };
+
   const previewProps = { 
     template, 
     docNo, 
@@ -1632,6 +1641,9 @@ export const InvoiceBuilder: React.FC = () => {
           </button>
           <button onClick={handleExportPDF} className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap shrink-0 border border-theme-subtle text-muted hover:text-primary hover:bg-surface2 transition-colors">
             <FileDown size={14} /> Export PDF
+          </button>
+          <button onClick={handleExportExcel} className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap shrink-0 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 transition-colors">
+            <FileSpreadsheet size={14} /> Export Excel
           </button>
           <button onClick={handlePrint} className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap shrink-0 border border-theme-subtle text-muted hover:text-primary hover:bg-surface2 transition-colors">
             <Printer size={14} /> Print

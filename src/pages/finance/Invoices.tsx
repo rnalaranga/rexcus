@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { FileText, Search, Plus, Edit3, Filter, FileCheck, Trash2, ExternalLink, CheckCircle, Clock, AlertCircle, AlertTriangle, Mail, Printer, Receipt, Hash, RefreshCw, Upload, Paperclip, Eye, X } from 'lucide-react'
+import { FileText, Search, Plus, Edit3, Filter, FileCheck, Trash2, ExternalLink, CheckCircle, Clock, AlertCircle, AlertTriangle, Mail, Printer, Receipt, Hash, RefreshCw, Upload, Paperclip, Eye, X, FileSpreadsheet } from 'lucide-react'
+import { exportInvoiceToExcel } from '@/lib/exportInvoiceToExcel'
 import { GlassCard } from '@/components/ui/GlassCard'
 import { DataTable, Column } from '@/components/ui/DataTable'
 import { Badge } from '@/components/ui/Badge'
@@ -1580,6 +1581,81 @@ export const Invoices: React.FC = () => {
                     }}
                   >
                     Export PDF
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    icon={FileSpreadsheet}
+                    className="h-9 text-xs border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10"
+                    onClick={() => {
+                      const custInfo = getCustomerInfo(viewInvoice);
+                      const isProf = Boolean(viewInvoice.isProforma || viewInvoice.invoiceType === 'proforma' || String(viewInvoice.id || '').startsWith('PI-'));
+                      const linkedOrder = (allOrders || []).find((o: any) =>
+                        (viewInvoice.orderNo && o.orderNo === viewInvoice.orderNo) ||
+                        (viewInvoice.orderId && (String(o.id) === String(viewInvoice.orderId) || String(o.orderNo) === String(viewInvoice.orderId)))
+                      );
+                      const explicitStandard = viewInvoice.invoiceType === 'invoice' || viewInvoice.invoiceType === 'tax_invoice';
+                      const isComm = !isProf && !explicitStandard && Boolean(
+                        viewInvoice.invoiceType === 'commercial_invoice' ||
+                        viewInvoice.currency === 'USD' ||
+                        linkedOrder?.currency === 'USD' ||
+                        linkedOrder?.isForeign ||
+                        viewInvoice.taxProfileId === 'tp_export_zero_rated' ||
+                        (custInfo as any)?.isForeign ||
+                        (custInfo as any)?.currency === 'USD'
+                      );
+                      const parsedItems = viewInvoice.items
+                        ? (typeof viewInvoice.items === 'string' ? JSON.parse(viewInvoice.items) : viewInvoice.items)
+                        : [];
+                      const parsedBank = (() => {
+                        if (viewInvoice.bankDetails) {
+                          if (typeof viewInvoice.bankDetails === 'object') return viewInvoice.bankDetails;
+                          try { return JSON.parse(viewInvoice.bankDetails); } catch { return viewInvoice.bankDetails; }
+                        }
+                        return null;
+                      })();
+                      exportInvoiceToExcel({
+                        docNo: viewInvoice.invoiceNo || viewInvoice.id,
+                        date: viewInvoice.date,
+                        dueDate: viewInvoice.dueDate,
+                        deliveryDate: viewInvoice.deliveryDate || viewInvoice.date,
+                        placeOfSupply: viewInvoice.placeOfSupply || 'Negombo',
+                        modeOfPayment: viewInvoice.modeOfPayment || 'Credit',
+                        additionalInfo: viewInvoice.additionalInfo || '',
+                        attention: viewInvoice.attention || '',
+                        quotationNo: viewInvoice.quotationNo || viewInvoice.quotationId || '',
+                        dispatchNo: viewInvoice.dispatchNo || '',
+                        orderNo: viewInvoice.orderNo || '',
+                        poNo: viewInvoice.poNo || linkedOrder?.customerPoNo || linkedOrder?.poNo || '',
+                        shippingTerms: viewInvoice.shippingTerms || '',
+                        priceBasis: viewInvoice.priceBasis || 'FOB',
+                        customer: custInfo,
+                        customerAddress: custInfo?.address || viewInvoice.customerAddress || viewInvoice.deliveryAddress || '',
+                        customerPhone: custInfo?.phone || viewInvoice.customerPhone || '',
+                        customerVat: viewInvoice.customerVat || custInfo?.vat || '',
+                        items: parsedItems,
+                        subtotal: Number(viewInvoice.subtotal || 0),
+                        taxAmount: Number(viewInvoice.taxAmount || viewInvoice.tax || 0),
+                        total: Number(viewInvoice.total || 0),
+                        grossAmount: Number(viewInvoice.grossAmount || 0),
+                        discount: Number(viewInvoice.discount ?? linkedOrder?.discount ?? 0),
+                        discountType: (viewInvoice.discountType || linkedOrder?.discountType || 'percent') as 'percent' | 'amount',
+                        discountAmount: Number(viewInvoice.discountAmount ?? linkedOrder?.discountAmount ?? 0),
+                        advanceDeducted: Number(viewInvoice.advanceDeducted || 0),
+                        notes: viewInvoice.notes || '',
+                        specialNote: viewInvoice.specialNote || '',
+                        company: settings,
+                        taxProfile: taxProfiles?.find((p: any) => p.id === viewInvoice.taxProfileId),
+                        taxBreakdown: viewInvoice.taxBreakdown ? (typeof viewInvoice.taxBreakdown === 'string' ? JSON.parse(viewInvoice.taxBreakdown) : viewInvoice.taxBreakdown) : null,
+                        isTaxInclusive: Boolean(viewInvoice.isTaxInclusive),
+                        hideVatSeparately: Boolean(viewInvoice.hideVatSeparately),
+                        isProforma: isProf,
+                        invoiceType: isComm ? 'commercial_invoice' : (viewInvoice.invoiceType || (isProf ? 'proforma' : 'tax_invoice')),
+                        currency: viewInvoice.currency || (isComm ? 'USD' : 'LKR'),
+                        bankDetails: parsedBank,
+                      });
+                    }}
+                  >
+                    Export Excel
                   </Button>
                   <Button variant="ghost" className="h-9 text-xs border border-red-500/30 text-red-500 hover:bg-red-500/10" onClick={() => setDeleteTarget(viewInvoice.id)}>
                     Delete
