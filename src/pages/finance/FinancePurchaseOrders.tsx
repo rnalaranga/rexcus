@@ -1,6 +1,7 @@
 import React, { useMemo, useState, useEffect } from 'react'
+import { createPortal } from 'react-dom'
 import {
-  ShoppingCart, ShieldAlert, Eye, Printer, Download, RefreshCw, X, Search, Building2, CreditCard
+  ShoppingCart, ShieldAlert, Eye, Printer, Download, RefreshCw, X, Search, Building2, CreditCard, ChevronDown
 } from 'lucide-react'
 import { GlassCard } from '@/components/ui/GlassCard'
 import { Badge } from '@/components/ui/Badge'
@@ -53,6 +54,15 @@ export const FinancePurchaseOrders: React.FC = () => {
   const [advancePo, setAdvancePo] = useState<any | null>(null)
   const [printVoucher, setPrintVoucher] = useState<any | null>(null)
   const [vouchers, setVouchers] = useState<any[]>([])
+  const [openActionMenu, setOpenActionMenu] = useState<{ id: string; top: number; left: number; row: any } | null>(null)
+
+  useEffect(() => {
+    const handleDocClick = () => setOpenActionMenu(null)
+    if (openActionMenu) {
+      window.addEventListener('click', handleDocClick)
+      return () => window.removeEventListener('click', handleDocClick)
+    }
+  }, [openActionMenu])
 
   const loadVouchers = () => {
     getPaymentVouchers()
@@ -343,39 +353,29 @@ export const FinancePurchaseOrders: React.FC = () => {
       header: 'Actions',
       align: 'right',
       render: (_, row) => {
-        const advVouchers = getMatchedAdvanceVouchers(row)
-        const latestAdv = advVouchers.length > 0 ? advVouchers[advVouchers.length - 1] : null
-        const sup = getSupplier(row.supplierId)
+        const isOpen = openActionMenu?.id === row.id
         return (
-          <div className="flex items-center justify-end gap-1.5">
-            <Button
-              variant="outline"
-              size="sm"
-              icon={CreditCard}
-              onClick={() => setAdvancePo(row)}
-              className="h-7 text-[11px] text-emerald-600 border-emerald-500/30 hover:bg-emerald-500/10"
-            >
-              Pay Advance
-            </Button>
-            {latestAdv && (
-              <Button
-                variant="outline"
-                size="sm"
-                icon={Printer}
-                onClick={() =>
-                  setPrintVoucher({
-                    ...latestAdv,
-                    payeeName: sup?.company || sup?.name || row.supplierName || row.supplierId,
-                    category: 'PO Advance Payment',
-                    relatedBillNo: `PO: ${row.poNo || row.id}`,
-                  })
+          <div className="flex justify-end">
+            <button
+              type="button"
+              data-no-row-click="true"
+              onClick={(e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                if (isOpen) {
+                  setOpenActionMenu(null)
+                } else {
+                  const rect = e.currentTarget.getBoundingClientRect()
+                  const left = Math.min(window.innerWidth - 220, Math.max(8, rect.right - 210))
+                  const top = rect.bottom + 6 + 150 > window.innerHeight ? Math.max(8, rect.top - 140) : rect.bottom + 6
+                  setOpenActionMenu({ id: row.id, top, left, row })
                 }
-                className="h-7 text-[11px] text-purple-600 border-purple-500/30 hover:bg-purple-500/10"
-                title={`View / Print Advance Receipt (${latestAdv.voucherNo})`}
-              >
-                Receipt ({latestAdv.voucherNo})
-              </Button>
-            )}
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-theme-subtle bg-surface hover:bg-surface2 text-primary transition-colors cursor-pointer"
+            >
+              <span>Actions</span>
+              <ChevronDown size={13} className={`transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+            </button>
           </div>
         )
       },
@@ -585,6 +585,68 @@ export const FinancePurchaseOrders: React.FC = () => {
         onClose={() => setPrintVoucher(null)}
         voucher={printVoucher}
       />
+
+      {/* Portal Actions Dropdown */}
+      {openActionMenu && createPortal(
+        (() => {
+          const row = openActionMenu.row
+          const sup = getSupplier(row.supplierId)
+          const advVouchers = getMatchedAdvanceVouchers(row)
+          const latestAdv = advVouchers.length > 0 ? advVouchers[advVouchers.length - 1] : null
+          return (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{ top: openActionMenu.top, left: openActionMenu.left }}
+              className="fixed z-[9999] w-52 bg-surface border border-theme-subtle rounded-xl shadow-2xl py-1.5 animate-fade-in"
+            >
+              <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-muted border-b border-theme-subtle/50 mb-1">
+                {row.poNo || row.id}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenActionMenu(null)
+                  setPrintPoData({ po: row, supplier: sup })
+                }}
+                className="w-full text-left px-3.5 py-2 text-xs text-blue-600 dark:text-blue-400 hover:bg-blue-500/10 flex items-center gap-2 font-medium cursor-pointer"
+              >
+                <Eye size={13} className="text-blue-500" />
+                <span>Preview / View PO</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenActionMenu(null)
+                  setAdvancePo(row)
+                }}
+                className="w-full text-left px-3.5 py-2 text-xs text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 flex items-center gap-2 font-medium cursor-pointer"
+              >
+                <CreditCard size={13} className="text-emerald-500" />
+                <span>Pay Advance</span>
+              </button>
+              {latestAdv && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenActionMenu(null)
+                    setPrintVoucher({
+                      ...latestAdv,
+                      payeeName: sup?.company || sup?.name || row.supplierName || row.supplierId,
+                      category: 'PO Advance Payment',
+                      relatedBillNo: `PO: ${row.poNo || row.id}`,
+                    })
+                  }}
+                  className="w-full text-left px-3.5 py-2 text-xs text-purple-600 dark:text-purple-400 hover:bg-purple-500/10 flex items-center gap-2 font-medium cursor-pointer"
+                >
+                  <Printer size={13} className="text-purple-500" />
+                  <span>Advance Receipt ({latestAdv.voucherNo})</span>
+                </button>
+              )}
+            </div>
+          )
+        })(),
+        document.body
+      )}
     </div>
   )
 }
