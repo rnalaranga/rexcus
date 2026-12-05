@@ -6,7 +6,7 @@ import {
   Flame, Clock, AlertTriangle, CheckCircle2, XCircle, ArrowUpDown, ChevronDown, 
   Building2, Mail, ExternalLink, RefreshCw, Trophy, Zap, SlidersHorizontal, Search,
   Briefcase, ArrowRight, Eye, Check, Calendar, Layers, Sparkles, Edit3, MessageSquare, PhoneCall, Camera,
-  FileEdit, Printer, UserPlus, UserCheck, AlertCircle, Award, Send
+  FileEdit, Printer, UserPlus, UserCheck, AlertCircle, Award, Send, BarChart3
 } from 'lucide-react'
 import { GlassCard } from '@/components/ui/GlassCard'
 import { Badge } from '@/components/ui/Badge'
@@ -33,6 +33,7 @@ import { findMatchingSamplePhotos, extractPhotosFromGrn } from '@/lib/samplePhot
 import { QuotationAttachmentsGallery } from '@/components/crm/QuotationAttachmentsGallery'
 import { analyzeCustomerIntelligence, buildAIFollowupRecommendations, AICustomerProfile } from '@/lib/aiCustomerIntelligence'
 import { AICustomerBadge, AICustomerInsightPanel } from '@/components/crm/AICustomerBadge'
+import { LeadsReportingView } from '@/components/crm/LeadsReportingView'
 
 const STAGES = ['new', 'contacted', 'qualified', 'proposal', 'negotiation', 'won', 'lost'] as const
 const STAGE_LABELS: Record<string, string> = {
@@ -40,7 +41,7 @@ const STAGE_LABELS: Record<string, string> = {
   proposal: 'Proposal', negotiation: 'Negotiation', won: 'Won', lost: 'Lost',
 }
 
-type ViewMode = 'kanban' | 'list'
+type ViewMode = 'kanban' | 'list' | 'reporting'
 type PresetFilter = 'active' | 'hot' | 'stale' | 'won' | 'lost' | 'all'
 type CardDensity = 'detailed' | 'compact'
 
@@ -1567,6 +1568,16 @@ export const Leads: React.FC = () => {
               >
                 <List size={13} />
               </button>
+              <button 
+                onClick={() => setView('reporting')}   
+                className={`px-2 py-1.5 rounded-none transition-colors cursor-pointer flex items-center gap-1 text-xs ${
+                  view === 'reporting' ? 'bg-blue-600 text-white font-bold' : 'text-muted hover:text-primary'
+                }`}
+                title="Leads Reporting"
+              >
+                <BarChart3 size={13} />
+                <span className="hidden sm:inline">Leads Reporting</span>
+              </button>
             </div>
           </div>
         </div>
@@ -1596,7 +1607,15 @@ export const Leads: React.FC = () => {
       )}
 
       {/* ── MAIN CONTENT (KANBAN OR TABLE) ─────────────────────────────────── */}
-      {view === 'kanban' ? (
+      {view === 'reporting' ? (
+        <LeadsReportingView
+          leads={leads || []}
+          currency={settings?.currency || 'LKR'}
+          onOpenLead={(lead) => {
+            setSelectedLeadId(lead.id)
+          }}
+        />
+      ) : view === 'kanban' ? (
         <div className="flex gap-3 overflow-x-auto pb-4 h-[calc(100vh-270px)] min-h-[450px]">
           {displayedStages.map(stage => {
             const stageLeads = filtered.filter((l: any) => l.stage === stage)

@@ -63,6 +63,7 @@ interface FinishedGoodsOrdersViewProps {
   onRefreshProducts?: () => void
   onOpenProductBOM?: (product: any) => void
   isStoresView?: boolean
+  isFinanceView?: boolean
 }
 
 const isOrderPoPending = (order: any): boolean => {
@@ -77,7 +78,8 @@ const isOrderPoPending = (order: any): boolean => {
 export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = ({
   onRefreshProducts,
   onOpenProductBOM,
-  isStoresView = false
+  isStoresView = false,
+  isFinanceView = false
 }) => {
   const navigate = useNavigate()
   const location = useLocation()
@@ -90,9 +92,11 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
     user?.permissions?.includes('admin')
   )
   const canCreateSalesOrder = Boolean(
-    isAdmin ||
-    can('sales_orders.create') ||
-    can('crm.sales_orders.create')
+    !isFinanceView && (
+      isAdmin ||
+      can('sales_orders.create') ||
+      can('crm.sales_orders.create')
+    )
   )
   const isStoreRole = Boolean(
     isStoresView ||
@@ -103,12 +107,14 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
     user?.roleName?.toLowerCase().includes('warehouse')
   );
   const canEditOrder = Boolean(
+    !isFinanceView && (
     !isStoreRole && (
       isAdmin || 
       (can ? can('approvals.sales_order_edit') : false) || 
       (can ? can('sales_orders.edit') : false) ||
       user?.role === 'manager' ||
       user?.role === 'sales_head'
+    )
     )
   );
   const { toast, showConfirm } = useDialog()

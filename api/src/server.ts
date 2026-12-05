@@ -1533,14 +1533,16 @@ async function runDatabaseSync() {
       for (const acc of defaultAccounts) {
         await db.query('INSERT IGNORE INTO chart_of_accounts SET ?', { ...acc, createdAt: now });
       }
+
+      // Only seed default advance/USD accounts on initial empty COA setup
+      await db.query(`INSERT IGNORE INTO chart_of_accounts (id, code, name, type, subtype, balance, isTaxAccount, includeInBalanceSheet, createdAt) VALUES ('acc_2150', '2150', 'Customer Advances / Unearned Revenue', 'Liability', 'Current Liability', 0.00, 0, 1, NOW())`);
+      await db.query(`INSERT IGNORE INTO chart_of_accounts (id, code, name, type, subtype, balance, isTaxAccount, includeInBalanceSheet, createdAt) VALUES ('acc_1450', '1450', 'Advance to Suppliers / Prepayments', 'Asset', 'Current Asset', 0.00, 0, 1, NOW())`);
+      await db.query(`INSERT IGNORE INTO chart_of_accounts (id, code, name, type, subtype, balance, isTaxAccount, includeInBalanceSheet, createdAt) VALUES ('acc_1210', '1210', 'Accounts Receivable (USD)', 'Asset', 'Accounts Receivable', 0.00, 0, 1, NOW())`);
+      await db.query(`INSERT IGNORE INTO chart_of_accounts (id, code, name, type, subtype, balance, isTaxAccount, includeInBalanceSheet, createdAt) VALUES ('acc_2010', '2010', 'Accounts Payable (USD)', 'Liability', 'Current Liability', 0.00, 0, 1, NOW())`);
+      await db.query(`INSERT IGNORE INTO chart_of_accounts (id, code, name, type, subtype, balance, isTaxAccount, includeInBalanceSheet, createdAt) VALUES ('acc_3010', '3010', 'USD Sales', 'Revenue', 'Sales', 0.00, 0, 1, NOW())`);
     }
 
-    // Ensure Master Setup Settings & Default Advance Accounts exist if not already configured
-    await db.query(`INSERT IGNORE INTO chart_of_accounts (id, code, name, type, subtype, balance, isTaxAccount, includeInBalanceSheet, createdAt) VALUES ('acc_2150', '2150', 'Customer Advances / Unearned Revenue', 'Liability', 'Current Liability', 0.00, 0, 1, NOW())`);
-    await db.query(`INSERT IGNORE INTO chart_of_accounts (id, code, name, type, subtype, balance, isTaxAccount, includeInBalanceSheet, createdAt) VALUES ('acc_1450', '1450', 'Advance to Suppliers / Prepayments', 'Asset', 'Current Asset', 0.00, 0, 1, NOW())`);
-    await db.query(`INSERT IGNORE INTO chart_of_accounts (id, code, name, type, subtype, balance, isTaxAccount, includeInBalanceSheet, createdAt) VALUES ('acc_1210', '1210', 'Accounts Receivable (USD)', 'Asset', 'Accounts Receivable', 0.00, 0, 1, NOW())`);
-    await db.query(`INSERT IGNORE INTO chart_of_accounts (id, code, name, type, subtype, balance, isTaxAccount, includeInBalanceSheet, createdAt) VALUES ('acc_2010', '2010', 'Accounts Payable (USD)', 'Liability', 'Current Liability', 0.00, 0, 1, NOW())`);
-    await db.query(`INSERT IGNORE INTO chart_of_accounts (id, code, name, type, subtype, balance, isTaxAccount, includeInBalanceSheet, createdAt) VALUES ('acc_3010', '3010', 'USD Sales', 'Revenue', 'Sales', 0.00, 0, 1, NOW())`);
+    // Ensure Master Setup Settings exist if not already configured
     await db.query(`INSERT INTO settings (id, val) VALUES ('usd_master_account_id', 'acc_1010') ON DUPLICATE KEY UPDATE val=val`);
     await db.query(`INSERT INTO settings (id, val) VALUES ('default_usd_ar_account_id', 'acc_1210') ON DUPLICATE KEY UPDATE val=val`);
     await db.query(`INSERT INTO settings (id, val) VALUES ('default_usd_sales_account_id', 'acc_3010') ON DUPLICATE KEY UPDATE val=val`);

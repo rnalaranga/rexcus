@@ -75,6 +75,7 @@ const navGroups: NavGroup[] = [
       { label: 'Banking',        path: '/finance/banking',       icon: Landmark,         permission: 'finance.banking.view' },
       { label: 'Bank Reconciliation', path: '/finance/bank-rec', icon: CheckSquare,      permission: 'finance.banking.view' },
       { label: 'Invoices',     path: '/finance/invoices',      icon: FileText,         permission: 'finance.invoices.view' },
+      { label: 'Purchase Orders', path: '/finance/purchase-orders', icon: ShoppingBag, permission: 'finance.reports.view' },
       { label: 'Accounting',   path: '/finance',               icon: DollarSign,       permission: 'finance.accounting.view' },
       { label: 'Receivables',  path: '/finance/receivables',   icon: ArrowUpRight,     permission: 'finance.receivables.view' },
       { label: 'Vendor Bills', path: '/finance/vendor-bills',  icon: Receipt,          permission: 'purchasing.bills.view' },

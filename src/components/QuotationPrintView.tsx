@@ -692,19 +692,17 @@ export const QuotationPrintView = ({ data, type, lead, settings, hidePrices = fa
             </thead>
             <tbody>
               {quotationType !== 'job' && custItems.map((item: any, idx: number) => {
-                const { titleLine, detailLines } = cleanDescLines(item.desc || item.description || item.name || item.text || '');
+                const rawDesc = String(item.desc || item.description || item.name || item.text || '').replace(/\r\n/g, '\n');
+                const firstNewline = rawDesc.indexOf('\n');
+                const firstLine = firstNewline === -1 ? rawDesc : rawDesc.slice(0, firstNewline);
+                const restDesc = firstNewline === -1 ? '' : rawDesc.slice(firstNewline);
 
                 return (
                   <tr key={idx} className="border-b border-black/20 print-no-break">
-                    <td className="p-1.5 border-r border-black align-top whitespace-pre-wrap">
-                      <div className="font-semibold text-gray-900 leading-tight">
-                        {titleLine}
+                    <td className="p-1.5 border-r border-black align-top">
+                      <div className="text-[10.5px] text-gray-800 leading-snug font-sans whitespace-pre-wrap">
+                        <span className="font-semibold text-gray-900">{firstLine}</span>{restDesc}
                       </div>
-                      {detailLines && (
-                        <div className="text-[10.5px] text-gray-700 mt-0.5 leading-snug font-sans">
-                          {detailLines}
-                        </div>
-                      )}
                       {item.note && <div className="text-[10px] text-gray-500 italic mt-0.5">{item.note}</div>}
                     </td>
                     <td className={`p-1.5 ${hidePrices ? '' : 'border-r border-black'} text-center align-top font-mono font-medium`}>

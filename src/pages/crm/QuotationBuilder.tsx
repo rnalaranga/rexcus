@@ -3126,13 +3126,54 @@ export const QuotationBuilder: React.FC = () => {
                           <td className="p-1">
                             <div className="relative group/desc">
                               <textarea 
+                                id={`cust-desc-${item.id}`}
                                 value={item.desc || ''} 
                                 onChange={e => updateCustItem(item.id, 'desc', e.target.value)} 
                                 placeholder="Item / service description..." 
-                                className="w-full bg-transparent outline-none text-[11px] font-medium resize-y min-h-[70px] p-2 leading-relaxed block border border-transparent hover:border-theme-subtle/30 focus:border-primary/40 focus:bg-surface rounded pr-24"
+                                className="w-full bg-transparent outline-none text-[11px] font-medium resize-y min-h-[70px] p-2 leading-relaxed block border border-transparent hover:border-theme-subtle/30 focus:border-primary/40 focus:bg-surface rounded pr-36"
                                 rows={String(item.desc || '').split('\n').length > 1 ? Math.min(String(item.desc || '').split('\n').length, 8) : 2}
                               />
-                              <div className="absolute top-1.5 right-1.5 flex items-center">
+                              <div className="absolute top-1.5 right-1.5 flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const el = document.getElementById(`cust-desc-${item.id}`) as HTMLTextAreaElement | null;
+                                    const current = String(item.desc || '');
+                                    if (!el) {
+                                      updateCustItem(item.id, 'desc', current ? `${current}\n• ` : '• ');
+                                      return;
+                                    }
+                                    const start = el.selectionStart ?? current.length;
+                                    const end = el.selectionEnd ?? current.length;
+                                    if (start !== end) {
+                                      const selected = current.slice(start, end);
+                                      const bulleted = selected
+                                        .split('\n')
+                                        .map(line => (line.trim() && !line.trimStart().startsWith('•') ? `• ${line}` : line))
+                                        .join('\n');
+                                      const next = current.slice(0, start) + bulleted + current.slice(end);
+                                      updateCustItem(item.id, 'desc', next);
+                                    } else {
+                                      const before = current.slice(0, start);
+                                      const after = current.slice(end);
+                                      const lineStart = before.lastIndexOf('\n') + 1;
+                                      const currentLineBeforeCursor = before.slice(lineStart);
+                                      const prefix = currentLineBeforeCursor.length > 0 ? '\n• ' : '• ';
+                                      const next = before + prefix + after;
+                                      updateCustItem(item.id, 'desc', next);
+                                      requestAnimationFrame(() => {
+                                        el.focus();
+                                        const pos = start + prefix.length;
+                                        el.setSelectionRange(pos, pos);
+                                      });
+                                    }
+                                  }}
+                                  className="flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold text-primary bg-surface2 hover:bg-surface border border-theme-subtle/40 transition-all opacity-80 group-hover/desc:opacity-100"
+                                  title="Insert bullet point"
+                                >
+                                  <span>•</span>
+                                  <span>Bullet</span>
+                                </button>
                                 <button
                                   type="button"
                                   onClick={() => handleAiPolishItem(item.id)}

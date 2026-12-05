@@ -220,6 +220,7 @@ function AppRoutes() {
 
             {/* Finance */}
             <Route path="/finance/invoices" element={<Invoices />} />
+            <Route path="/finance/purchase-orders" element={<SalesOrdersHub isFinanceMode={true} />} />
             <Route path="/finance/cashbook" element={<DailyCashbook />} />
             <Route path="/finance/cash-flow" element={<DailyCashFlowHub />} />
 
