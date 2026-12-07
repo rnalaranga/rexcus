@@ -10,8 +10,7 @@ import { AttachmentPreviewModal } from '@/components/finance/AttachmentPreviewMo
 import { GlassCard } from '@/components/ui/GlassCard';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
-import { formatCurrency } from '@/lib/utils';
-import { UsdLkrHint } from '@/components/ui/UsdLkrHint';
+import { formatCurrency, getLiveExchangeRate } from '@/lib/utils';
 import { useSettings } from '@/contexts/SettingsContext';
 import { fetchAdvancedReport, fetchCustomers, fetchAccountLedgerReport, fetchSuppliers } from '@/lib/api';
 import { AccountAutocomplete } from '@/components/ui/AccountAutocomplete';
@@ -202,18 +201,26 @@ export const FinancialReports: React.FC = () => {
     // VAT = Subtotal * 0.18 (or stored VAT)
     const normalized = rowsToProcess.map((r: any) => {
       let sub = Number(r.subtotal || 0);
-      const gross = Number(r.total || r.totalAmount || 0);
+      let gross = Number(r.total || r.totalAmount || 0);
       let sscl = Number(r.ssclAmount || 0);
       let vat = Number(r.vatAmount || 0);
+      let paid = Number(r.paidAmount || 0);
+      let bal = Number(r.balanceDue ?? Math.max(0, gross - paid));
       const storedTax = Number(r.taxAmount || 0);
-      const isUSD = String(r.currency || '').toUpperCase() === 'USD' || String(r.taxProfileId || '').includes('export_zero_rated');
+      const origCur = String(
+        r.originalCurrency ||
+        (String(r.taxProfileId || '').includes('export_zero_rated') ? 'USD' : (r.currency || 'LKR'))
+      ).toUpperCase().trim() || 'LKR';
+      const isUSD = origCur === 'USD' || String(r.taxProfileId || '').includes('export_zero_rated');
+      const isForeign = Boolean(r.isConverted) || origCur !== 'LKR';
+      const liveRate = isForeign ? Number(r.liveExchangeRate || getLiveExchangeRate(origCur) || (origCur === 'USD' ? 310 : 1)) : 1;
 
       if (isUSD) {
         // Zero-rated Export in USD: NO TAX
         sscl = 0;
         vat = 0;
         sub = gross;
-      } else {
+      } else if (!r.isConverted) {
         if (storedTax > 0 || vat > 0) {
           const knownVat = (vat > 0 && sscl === 0) ? (storedTax > vat ? storedTax : vat) : storedTax;
 
@@ -243,6 +250,16 @@ export const FinancialReports: React.FC = () => {
         }
       }
 
+      // If row was not already converted server-side, convert foreign currency amounts to LKR using today's rate
+      if (isForeign && !r.isConverted) {
+        sub = Math.round(sub * liveRate * 100) / 100;
+        sscl = Math.round(sscl * liveRate * 100) / 100;
+        vat = Math.round(vat * liveRate * 100) / 100;
+        gross = Math.round(gross * liveRate * 100) / 100;
+        paid = Math.round(paid * liveRate * 100) / 100;
+        bal = Math.round(bal * liveRate * 100) / 100;
+      }
+
       const totalTax = Math.round((sscl + vat) * 100) / 100;
 
       return {
@@ -251,7 +268,13 @@ export const FinancialReports: React.FC = () => {
         ssclAmount: sscl,
         vatAmount: vat,
         taxAmount: totalTax,
-        currency: isUSD ? 'USD' : (r.currency || 'LKR')
+        total: gross,
+        paidAmount: paid,
+        balanceDue: bal,
+        currency: 'LKR',
+        originalCurrency: origCur,
+        isConverted: isForeign,
+        liveExchangeRate: liveRate,
       };
     });
 
@@ -537,6 +560,25 @@ export const FinancialReports: React.FC = () => {
     html2pdf().from(element).set(opt).save();
   };
 
+  const renderReportAmount = (val: number, row: any, showDashIfZero = false) => {
+    const num = Number(val || 0);
+    if (showDashIfZero && !(num > 0)) return '—';
+    const origCur = row?.originalCurrency || 'USD';
+    const rate = Number(row?.liveExchangeRate || getLiveExchangeRate(origCur) || 0);
+    const showDot = Boolean(row?.isConverted) && num > 0;
+    const tip = showDot
+      ? `Converted from ${origCur} at today's rate (1 ${origCur} = Rs. ${rate.toLocaleString('en-LK', { minimumFractionDigits: 2, maximumFractionDigits: 4 })})`
+      : undefined;
+    return (
+      <span className="inline-flex items-center justify-end gap-1.5" title={tip}>
+        {showDot && (
+          <span className="inline-block w-2 h-2 rounded-full bg-blue-500 shrink-0 shadow-sm shadow-blue-500/40" />
+        )}
+        <span>{formatCurrency(num, false, 'LKR')}</span>
+      </span>
+    );
+  };
+
   const renderArAgingSection = (arData: any, arRows: any[], sectionTitle?: string) => (
     <div className="overflow-x-auto">
       {sectionTitle && (
@@ -613,40 +655,22 @@ export const FinancialReports: React.FC = () => {
                   </td>
                   <td className="py-2 px-2 font-mono text-[11px] text-slate-600">{r.poNo || '—'}</td>
                   <td className="py-2 px-2 text-right font-mono">
-                    <div>{formatCurrency(r.subtotal, false, r.currency || 'LKR')}</div>
-                    <UsdLkrHint amount={r.subtotal} currency={r.currency || 'LKR'} />
+                    {renderReportAmount(r.subtotal, r)}
                   </td>
                   <td className="py-2 px-2 text-right font-mono text-amber-700 font-medium">
-                    {r.ssclAmount > 0 ? (
-                      <>
-                        <div>{formatCurrency(r.ssclAmount, false, r.currency || 'LKR')}</div>
-                        <UsdLkrHint amount={r.ssclAmount} currency={r.currency || 'LKR'} />
-                      </>
-                    ) : '—'}
+                    {renderReportAmount(r.ssclAmount, r, true)}
                   </td>
                   <td className="py-2 px-2 text-right font-mono text-emerald-700 font-medium">
-                    {r.vatAmount > 0 ? (
-                      <>
-                        <div>{formatCurrency(r.vatAmount, false, r.currency || 'LKR')}</div>
-                        <UsdLkrHint amount={r.vatAmount} currency={r.currency || 'LKR'} />
-                      </>
-                    ) : '—'}
+                    {renderReportAmount(r.vatAmount, r, true)}
                   </td>
                   <td className="py-2 px-2 text-right font-mono font-bold text-slate-900">
-                    <div>{formatCurrency(r.total, false, r.currency || 'LKR')}</div>
-                    <UsdLkrHint amount={r.total} currency={r.currency || 'LKR'} />
+                    {renderReportAmount(r.total, r)}
                   </td>
                   <td className="py-2 px-2 text-right font-mono text-emerald-600">
-                    {r.paidAmount > 0 ? (
-                      <>
-                        <div>{formatCurrency(r.paidAmount, false, r.currency || 'LKR')}</div>
-                        <UsdLkrHint amount={r.paidAmount} currency={r.currency || 'LKR'} />
-                      </>
-                    ) : '—'}
+                    {renderReportAmount(r.paidAmount, r, true)}
                   </td>
                   <td className="py-2 px-3 text-right font-mono font-black text-rose-700">
-                    <div>{formatCurrency(r.balanceDue, false, r.currency || 'LKR')}</div>
-                    <UsdLkrHint amount={r.balanceDue} currency={r.currency || 'LKR'} />
+                    {renderReportAmount(r.balanceDue, r)}
                   </td>
                   <td className="py-2 px-2 text-center text-[10.5px] font-semibold whitespace-nowrap">
                     <span className={`px-1.5 py-0.5 rounded ${
@@ -1262,6 +1286,12 @@ export const FinancialReports: React.FC = () => {
                   Customer: {customers.find(c => c.id === customerId)?.company || customerId}
                 </div>
               )}
+              {['invoices', 'unpaid', 'tax'].includes(activeTab) && filteredRows.some((r: any) => r.isConverted) && (
+                <div className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full mt-1">
+                  <span className="inline-block w-2 h-2 rounded-full bg-blue-500" />
+                  Converted to LKR at today's rate
+                </div>
+              )}
             </div>
           </div>
 
@@ -1316,48 +1346,25 @@ export const FinancialReports: React.FC = () => {
                             <td className="py-2 px-2 font-mono text-[11px] text-slate-700 font-semibold">{r.orderNo || '—'}</td>
                             <td className="py-2 px-2 font-mono text-[11px] text-slate-600">{r.poNo || '—'}</td>
                             <td className="py-2 px-2 text-right font-mono">
-                              <div>{formatCurrency(r.subtotal, false, r.currency || 'LKR')}</div>
-                              <UsdLkrHint amount={r.subtotal} currency={r.currency || 'LKR'} />
+                              {renderReportAmount(r.subtotal, r)}
                             </td>
                             <td className="py-2 px-2 text-right font-mono text-amber-700 font-medium">
-                              {r.ssclAmount > 0 ? (
-                                <>
-                                  <div>{formatCurrency(r.ssclAmount, false, r.currency || 'LKR')}</div>
-                                  <UsdLkrHint amount={r.ssclAmount} currency={r.currency || 'LKR'} />
-                                </>
-                              ) : '—'}
+                              {renderReportAmount(r.ssclAmount, r, true)}
                             </td>
                             <td className="py-2 px-2 text-right font-mono text-emerald-700 font-medium">
-                              {r.vatAmount > 0 ? (
-                                <>
-                                  <div>{formatCurrency(r.vatAmount, false, r.currency || 'LKR')}</div>
-                                  <UsdLkrHint amount={r.vatAmount} currency={r.currency || 'LKR'} />
-                                </>
-                              ) : '—'}
+                              {renderReportAmount(r.vatAmount, r, true)}
                             </td>
                             <td className="py-2 px-2 text-right font-mono text-slate-600">
-                              {r.taxAmount > 0 ? (
-                                <>
-                                  <div>{formatCurrency(r.taxAmount, false, r.currency || 'LKR')}</div>
-                                  <UsdLkrHint amount={r.taxAmount} currency={r.currency || 'LKR'} />
-                                </>
-                              ) : '—'}
+                              {renderReportAmount(r.taxAmount, r, true)}
                             </td>
                             <td className="py-2 px-2 text-right font-mono font-bold text-slate-900">
-                              <div>{formatCurrency(r.total, false, r.currency || 'LKR')}</div>
-                              <UsdLkrHint amount={r.total} currency={r.currency || 'LKR'} />
+                              {renderReportAmount(r.total, r)}
                             </td>
                             <td className="py-2 px-2 text-right font-mono text-emerald-600">
-                              {r.paidAmount > 0 ? (
-                                <>
-                                  <div>{formatCurrency(r.paidAmount, false, r.currency || 'LKR')}</div>
-                                  <UsdLkrHint amount={r.paidAmount} currency={r.currency || 'LKR'} />
-                                </>
-                              ) : '—'}
+                              {renderReportAmount(r.paidAmount, r, true)}
                             </td>
                             <td className="py-2 px-3 text-right font-mono font-black text-rose-700">
-                              <div>{formatCurrency(r.balanceDue, false, r.currency || 'LKR')}</div>
-                              <UsdLkrHint amount={r.balanceDue} currency={r.currency || 'LKR'} />
+                              {renderReportAmount(r.balanceDue, r)}
                             </td>
                             <td className="py-2 px-2 text-center">
                               <span className={`inline-block px-2 py-0.5 rounded text-[9px] font-bold uppercase ${

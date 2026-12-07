@@ -19677,7 +19677,16 @@ app.get('/api/finance/reports/advanced', async (req, res) => {
 
       const [rows]: any = await db.query(query, params);
 
-      // Process invoices & calculate tax breakdowns
+      // Load today's live currency exchange rates from currencies table
+      const [curRows]: any = await db.query('SELECT code, exchangeRate FROM currencies');
+      const liveRateMap: Record<string, number> = { LKR: 1 };
+      for (const c of (curRows || [])) {
+        const code = String(c.code || '').toUpperCase().trim();
+        const rVal = Number(c.exchangeRate || 1);
+        if (code && rVal > 0) liveRateMap[code] = rVal;
+      }
+
+      // Process invoices & calculate tax breakdowns (converting foreign currencies to LKR at today's rate)
       let totalSubtotal = 0;
       let totalSscl = 0;
       let totalVat = 0;
@@ -19706,9 +19715,12 @@ app.get('/api/finance/reports/advanced', async (req, res) => {
         let parsedBreakdown: any = null;
 
         const isUSD = String(inv.currency || '').toUpperCase() === 'USD' || String(inv.taxProfileId || '').includes('export_zero_rated');
+        const invCur = isUSD ? 'USD' : (String(inv.currency || 'LKR').toUpperCase().trim() || 'LKR');
+        const isForeign = invCur !== 'LKR';
+        const liveRate = isForeign ? (liveRateMap[invCur] || (invCur === 'USD' ? 310 : 1)) : 1;
 
         if (isUSD) {
-          // Zero-rated export invoices: NO VAT, NO SSCL
+          // Zero-rated Export in USD: NO TAX
           sscl = 0;
           vat = 0;
           sub = gross;
@@ -19774,44 +19786,61 @@ app.get('/api/finance/reports/advanced', async (req, res) => {
 
         const invTax = Math.round((sscl + vat) * 100) / 100;
 
+        // Convert foreign currency invoice amounts to LKR using today's live rate
+        const origSub = sub;
+        const origSscl = sscl;
+        const origVat = vat;
+        const origTax = invTax;
+        const origGross = gross;
+        const origPaid = paid;
+        const origBalanceDue = balanceDue;
+
+        const convSub = isForeign ? Math.round(sub * liveRate * 100) / 100 : sub;
+        const convSscl = isForeign ? Math.round(sscl * liveRate * 100) / 100 : sscl;
+        const convVat = isForeign ? Math.round(vat * liveRate * 100) / 100 : vat;
+        const convTax = isForeign ? Math.round(invTax * liveRate * 100) / 100 : invTax;
+        const convGross = isForeign ? Math.round(gross * liveRate * 100) / 100 : gross;
+        const convPaid = isForeign ? Math.round(paid * liveRate * 100) / 100 : paid;
+        const convBalanceDue = isForeign ? Math.round(balanceDue * liveRate * 100) / 100 : balanceDue;
+
         const invDateObj = inv.date ? new Date(inv.date) : (inv.createdAt ? new Date(inv.createdAt) : new Date());
         const dueDateObj = inv.dueDate ? new Date(inv.dueDate) : invDateObj;
         const now = new Date();
         const diffDays = Math.floor((now.getTime() - invDateObj.getTime()) / (1000 * 3600 * 24));
         const daysOverdue = Math.max(0, Math.floor((now.getTime() - dueDateObj.getTime()) / (1000 * 3600 * 24)));
-        const isOverdue = balanceDue > 0.01 && daysOverdue > 0;
+        const isOverdue = convBalanceDue > 0.01 && daysOverdue > 0;
 
         let bucket = 'Current';
-        if (balanceDue > 0.01) {
+        if (convBalanceDue > 0.01) {
           if (daysOverdue <= 0) {
             bucket = 'Current';
-            agingBuckets.current += balanceDue;
+            agingBuckets.current += convBalanceDue;
           } else if (daysOverdue <= 30) {
             bucket = '1-30 Days';
-            agingBuckets.days1_30 += balanceDue;
+            agingBuckets.days1_30 += convBalanceDue;
           } else if (daysOverdue <= 60) {
             bucket = '31-60 Days';
-            agingBuckets.days31_60 += balanceDue;
+            agingBuckets.days31_60 += convBalanceDue;
           } else if (daysOverdue <= 90) {
             bucket = '61-90 Days';
-            agingBuckets.days61_90 += balanceDue;
+            agingBuckets.days61_90 += convBalanceDue;
           } else {
             bucket = '90+ Days';
-            agingBuckets.days90plus += balanceDue;
+            agingBuckets.days90plus += convBalanceDue;
           }
         }
 
         const dateStr = !isNaN(invDateObj.getTime()) ? invDateObj.toISOString().slice(0, 10) : '';
         const dueDateStr = inv.dueDate && !isNaN(dueDateObj.getTime()) ? dueDateObj.toISOString().slice(0, 10) : '';
 
-        totalSubtotal += sub;
-        totalSscl += sscl;
-        totalVat += vat;
-        totalTax += invTax;
-        totalGross += gross;
-        totalPaid += paid;
-        totalBalanceDue += balanceDue;
-        if (isOverdue) totalOverdue += balanceDue;
+        totalSubtotal += convSub;
+        totalSscl += convSscl;
+        totalVat += convVat;
+        totalTax += convTax;
+        totalGross += convGross;
+        totalPaid += convPaid;
+        totalBalanceDue += convBalanceDue;
+        if (isOverdue) totalOverdue += convBalanceDue;
 
         return {
           id: inv.id,
@@ -19826,17 +19855,28 @@ app.get('/api/finance/reports/advanced', async (req, res) => {
           orderNo: inv.orderNo || '',
           quotationNo: inv.quotationNo || '',
           dispatchNo: inv.dispatchNo || '',
-          currency: inv.currency || 'LKR',
-          exchangeRate: Number(inv.exchangeRate) || 1,
+          currency: 'LKR',
+          originalCurrency: invCur,
+          isConverted: isForeign,
+          liveExchangeRate: liveRate,
+          exchangeRate: Number(inv.exchangeRate) || liveRate,
+          taxProfileId: inv.taxProfileId || '',
           taxType: inv.taxType || 'none',
-          status: balanceDue <= 0.01 ? 'paid' : (paid > 0 ? 'partial' : (daysOverdue > 0 ? 'overdue' : (inv.status || 'unpaid'))),
-          subtotal: sub,
-          ssclAmount: sscl,
-          vatAmount: vat,
-          taxAmount: invTax,
-          total: gross,
-          paidAmount: paid,
-          balanceDue,
+          status: convBalanceDue <= 0.01 ? 'paid' : (convPaid > 0 ? 'partial' : (daysOverdue > 0 ? 'overdue' : (inv.status || 'unpaid'))),
+          subtotal: convSub,
+          ssclAmount: convSscl,
+          vatAmount: convVat,
+          taxAmount: convTax,
+          total: convGross,
+          paidAmount: convPaid,
+          balanceDue: convBalanceDue,
+          originalSubtotal: origSub,
+          originalSsclAmount: origSscl,
+          originalVatAmount: origVat,
+          originalTaxAmount: origTax,
+          originalTotal: origGross,
+          originalPaidAmount: origPaid,
+          originalBalanceDue: origBalanceDue,
           diffDays,
           daysOverdue,
           isOverdue,
