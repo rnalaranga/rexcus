@@ -131,7 +131,7 @@ const RootRedirect = () => {
     user?.role === 'assistant_designer' ||
     (can('production.designer.view') && !can('crm.leads.view'))
   ) {
-    return <Navigate to="/production/designer" replace />;
+    return <Navigate to="/production/planner" replace />;
   }
   return <Navigate to="/crm/leads" replace />;
 };
@@ -228,8 +228,10 @@ function AppRoutes() {
 
             {/* Production */}
             <Route path="/production" element={<WorkOrders />} />
+            <Route path="/production/planner" element={<DesignerDashboard />} />
+            <Route path="/planner" element={<Navigate to="/production/planner" replace />} />
             <Route path="/production/designer" element={<DesignerDashboard />} />
-            <Route path="/designer" element={<Navigate to="/production/designer" replace />} />
+            <Route path="/designer" element={<Navigate to="/production/planner" replace />} />
             <Route path="/production/work-orders" element={<WorkOrders />} />
             <Route path="/production/work-orders/:id/adjust" element={<WorkOrderAdjustPage />} />
             <Route path="/production/work-orders/:id" element={<WorkOrderAdjustPage />} />

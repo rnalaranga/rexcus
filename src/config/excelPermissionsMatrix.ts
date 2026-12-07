@@ -333,7 +333,7 @@ export const EXCEL_DEPARTMENTS: ExcelDepartmentConfig[] = [
     entities: [
       {
         id: 'designer_dashboard',
-        name: 'Designer / Planner Dashboard (No-Price Quotes & Adjust BOM)',
+        name: 'Planner Dashboard (No-Price Quotes & Adjust BOM)',
         department: 'design',
         permissionMap: {
           add: ['production.designer.view', 'production.work_orders.create'],

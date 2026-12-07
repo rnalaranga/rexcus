@@ -410,7 +410,7 @@ export const ProductionQCHub: React.FC = () => {
             QC &amp; Workflow Gate Planning
           </h1>
           <p className="text-xs text-secondary mt-1">
-            Shows only Designer-submitted Work Orders. Click or drag QC gates onto workflow steps, then mark <strong>Ready to Floor</strong>.
+            Shows only Planner-submitted Work Orders. Click or drag QC gates onto workflow steps, then mark <strong>Ready to Floor</strong>.
           </p>
         </div>
         <div className="flex items-center gap-2">

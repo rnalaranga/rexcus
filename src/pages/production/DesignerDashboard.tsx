@@ -108,6 +108,13 @@ const extractQuoteAttachments = (parsed: any): QuotationAttachmentItem[] => {
   return list;
 };
 
+const formatHours = (hours: number): string => {
+  const h = Number(hours || 0);
+  if (!Number.isFinite(h) || h <= 0) return '0h';
+  const rounded = Math.round(h * 100) / 100;
+  return `${rounded % 1 === 0 ? rounded.toFixed(0) : rounded.toFixed(1)}h`;
+};
+
 const getStatusColor = (status?: string) => {
   switch (status?.toLowerCase()) {
     case 'approved':
@@ -304,7 +311,47 @@ export const DesignerDashboard: React.FC = () => {
       });
     }
 
-    const routeCount = Array.isArray(routeList) ? routeList.length : 0;
+    const opsSource =
+      Array.isArray(wo.operations) && wo.operations.length > 0
+        ? wo.operations
+        : Array.isArray(routeList)
+        ? routeList
+        : [];
+
+    const machineHoursList = opsSource.map((op: any, idx: number) => {
+      const opName =
+        op?.operationName ||
+        op?.procName ||
+        op?.displayOpName ||
+        op?.name ||
+        `Step ${idx + 1}`;
+      const machineName = op?.machineName || '';
+      const rawDur = Number(op?.durationValue || 0);
+      const durInHrs = op?.durationUnit === 'mins' ? rawDur / 60 : rawDur;
+      const plannedHours = Number(op?.plannedHours ?? durInHrs ?? 0) || 0;
+      const actualHours = Number(op?.actualHours || 0) || 0;
+      return {
+        id: op?.id || `op-${idx}`,
+        stepNumber: op?.stepNumber || idx + 1,
+        opName,
+        machineName,
+        plannedHours,
+        actualHours,
+        status: op?.status || 'Pending',
+        employeeName: op?.employeeName || '',
+      };
+    });
+
+    const totalPlannedHours = machineHoursList.reduce(
+      (sum: number, op: any) => sum + op.plannedHours,
+      0
+    );
+    const totalActualHours = machineHoursList.reduce(
+      (sum: number, op: any) => sum + op.actualHours,
+      0
+    );
+
+    const routeCount = machineHoursList.length;
     const isBomPlanned = Boolean(wo.bomSubmitted || wo.bomAdjusted || routeCount > 0);
 
     return {
@@ -313,6 +360,9 @@ export const DesignerDashboard: React.FC = () => {
       routeCount,
       matSummary: Array.from(new Set(matNames.filter(Boolean))).slice(0, 3).join(', '),
       isBomPlanned,
+      machineHoursList,
+      totalPlannedHours,
+      totalActualHours,
     };
   }, []);
 
@@ -755,11 +805,25 @@ export const DesignerDashboard: React.FC = () => {
     const totalWOs = allWOs.length;
     const plannedWOs = allWOs.filter((w: any) => w.isBomPlanned).length;
     const pendingWOs = Math.max(0, totalWOs - plannedWOs);
+    const totalPlannedHours = allWOs.reduce(
+      (sum: number, w: any) => sum + Number(w.totalPlannedHours || 0),
+      0
+    );
+    const totalActualHours = allWOs.reduce(
+      (sum: number, w: any) => sum + Number(w.totalActualHours || 0),
+      0
+    );
+    const wosWithMachineHours = allWOs.filter(
+      (w: any) => Number(w.totalPlannedHours || 0) > 0 || (w.machineHoursList || []).length > 0
+    ).length;
     return {
       totalQuotes: groupedQuotations.length,
       totalWOs,
       pendingWOs,
       plannedWOs,
+      totalPlannedHours,
+      totalActualHours,
+      wosWithMachineHours,
     };
   }, [groupedQuotations]);
 
@@ -950,7 +1014,7 @@ export const DesignerDashboard: React.FC = () => {
         <div>
           <div className="flex items-center gap-2.5 flex-wrap">
             <h1 className="text-lg font-bold text-primary">
-              Designer Dashboard — Sales Order Quotations
+              Planner Dashboard — Sales Order Quotations
             </h1>
             <span className="text-xs font-semibold px-2.5 py-0.5 rounded-none bg-rex-500/10 text-rex-600 dark:text-rex-400 border border-rex-500/20 uppercase tracking-wider font-mono">
               BOM & Route Planning Studio
@@ -1091,22 +1155,46 @@ export const DesignerDashboard: React.FC = () => {
                         <p className="text-xs text-secondary mt-0.5">
                           {wo.customerCompany || wo.customerName || 'Customer'} &middot; Qty: <strong className="font-mono text-primary">{wo.jobQty || 1}</strong> &middot; BOM: <strong className="font-mono text-primary">{wo.matCount}</strong> material(s)
                           {wo.bomSubmittedAt && (
-                            <span className="text-muted"> &middot; Submitted {formatDate(wo.bomSubmittedAt)} by {wo.bomSubmittedBy || 'Designer'}</span>
+                            <span className="text-muted"> &middot; Submitted {formatDate(wo.bomSubmittedAt)} by {wo.bomSubmittedBy || 'Planner'}</span>
                           )}
                         </p>
                       </div>
 
-                      {/* Workflow Steps Block Strip */}
-                      {wo.ops.length > 0 && (
-                        <div className="flex items-center gap-1.5 flex-wrap pt-1">
-                          {wo.ops.map((op: any, idx: number) => (
-                            <React.Fragment key={op.id || idx}>
-                              {idx > 0 && <ArrowRight size={12} className="text-muted shrink-0" />}
-                              <span className="px-2.5 py-1 rounded-lg bg-surface2/80 border border-theme-subtle text-[11px] font-semibold text-primary">
-                                {op.operationName || op.procName || op.displayOpName || `Step ${idx + 1}`}
-                              </span>
-                            </React.Fragment>
-                          ))}
+                      {/* Machine Hours & Workflow Steps Block Strip */}
+                      {wo.machineHoursList && wo.machineHoursList.length > 0 && (
+                        <div className="space-y-1.5 pt-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 border border-cyan-500/30 font-mono text-[11px] font-bold">
+                              <Clock size={11} />
+                              Total Machine Hrs: {formatHours(wo.totalPlannedHours)}
+                              {wo.totalActualHours > 0 && (
+                                <span className="text-emerald-600 dark:text-emerald-400">
+                                  ({formatHours(wo.totalActualHours)} logged)
+                                </span>
+                              )}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {wo.machineHoursList.map((op: any, idx: number) => (
+                              <React.Fragment key={op.id || idx}>
+                                {idx > 0 && <ArrowRight size={12} className="text-muted shrink-0" />}
+                                <span
+                                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface2/80 border border-theme-subtle text-[11px]"
+                                  title={`${op.opName}${op.machineName ? ` · Machine: ${op.machineName}` : ''} · Planned: ${formatHours(op.plannedHours)}${op.actualHours > 0 ? ` · Actual: ${formatHours(op.actualHours)}` : ''} · Status: ${op.status}`}
+                                >
+                                  <span className="font-semibold text-primary">{op.opName}</span>
+                                  {op.machineName && (
+                                    <span className="text-[10px] text-muted border-l border-theme-subtle pl-1.5">
+                                      {op.machineName}
+                                    </span>
+                                  )}
+                                  <span className="font-mono font-bold text-cyan-600 dark:text-cyan-400 bg-cyan-500/10 px-1.5 py-0.2 rounded">
+                                    {formatHours(op.plannedHours)}
+                                  </span>
+                                </span>
+                              </React.Fragment>
+                            ))}
+                          </div>
                         </div>
                       )}
                     </div>
@@ -1150,7 +1238,7 @@ export const DesignerDashboard: React.FC = () => {
         <>
 
       {/* ── KPI STATS RIBBON ─────────────────────────────────────────────────── */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
         <div
           onClick={() => setBomStatusFilter('all')}
           className={`p-4 bg-surface border rounded-xl flex items-center justify-between cursor-pointer transition-all shadow-xs hover:shadow-sm ${
@@ -1236,6 +1324,29 @@ export const DesignerDashboard: React.FC = () => {
           </div>
           <div className="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center border border-emerald-500/20">
             <CheckCircle2 size={18} />
+          </div>
+        </div>
+
+        <div
+          onClick={() => setBomStatusFilter('bom_planned')}
+          className="p-4 bg-surface border border-theme-subtle hover:border-cyan-500/40 rounded-xl flex items-center justify-between cursor-pointer transition-all shadow-xs hover:shadow-sm"
+          title="Total planned machine hours across linked Work Orders"
+        >
+          <div>
+            <span className="text-[11px] font-semibold text-muted uppercase tracking-wider block">
+              Machine Hours
+            </span>
+            <span className="text-xl font-bold font-mono text-cyan-600 dark:text-cyan-400 mt-1 block">
+              {formatHours(kpiStats.totalPlannedHours)}
+            </span>
+            <span className="text-[11px] text-muted">
+              {kpiStats.totalActualHours > 0
+                ? `${formatHours(kpiStats.totalActualHours)} logged · ${kpiStats.wosWithMachineHours} WOs`
+                : `Across ${kpiStats.wosWithMachineHours} ${kpiStats.wosWithMachineHours === 1 ? 'WO' : 'WOs'}`}
+            </span>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 flex items-center justify-center border border-cyan-500/20">
+            <Clock size={18} />
           </div>
         </div>
       </div>
@@ -1915,6 +2026,26 @@ export const DesignerDashboard: React.FC = () => {
                                             <span className="text-[10px] font-mono uppercase px-1.5 py-0.2 bg-surface2 text-muted border border-theme-subtle">
                                               {wo.status || 'Pending'}
                                             </span>
+
+                                            {wo.totalPlannedHours > 0 ? (
+                                              <span
+                                                className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.2 bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border border-cyan-500/30"
+                                                title={`Total Planned Machine Hours: ${formatHours(wo.totalPlannedHours)}${wo.totalActualHours > 0 ? ` · Actual Logged: ${formatHours(wo.totalActualHours)}` : ''}`}
+                                              >
+                                                <Clock size={10} />
+                                                {formatHours(wo.totalPlannedHours)} Machine Hrs
+                                                {wo.totalActualHours > 0 && (
+                                                  <span className="text-emerald-600 dark:text-emerald-400">
+                                                    ({formatHours(wo.totalActualHours)} act)
+                                                  </span>
+                                                )}
+                                              </span>
+                                            ) : (
+                                              <span className="inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.2 bg-surface2 text-muted border border-theme-subtle">
+                                                <Clock size={10} />
+                                                No Machine Hrs
+                                              </span>
+                                            )}
                                           </div>
 
                                           {/* Sub-Line 2: Technical Specs, Quoted Dimensions, Materials & Target Date */}
@@ -1960,6 +2091,43 @@ export const DesignerDashboard: React.FC = () => {
                                               </span>
                                             )}
                                           </div>
+
+                                          {/* Sub-Line 3: Machine Hours Breakdown (What machines/operations & hours are entered) */}
+                                          {wo.machineHoursList && wo.machineHoursList.length > 0 && (
+                                            <div className="flex items-center gap-1.5 flex-wrap pt-1">
+                                              <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-700 dark:text-cyan-400 mr-0.5">
+                                                Machines:
+                                              </span>
+                                              {wo.machineHoursList.map((op: any, mIdx: number) => {
+                                                const isDone = String(op.status || '').toLowerCase() === 'completed';
+                                                return (
+                                                  <span
+                                                    key={op.id || mIdx}
+                                                    className={`inline-flex items-center gap-1 px-2 py-0.5 text-[10.5px] border transition-colors ${
+                                                      isDone
+                                                        ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                                                        : 'bg-surface2/80 border-theme-subtle text-primary'
+                                                    }`}
+                                                    title={`Step ${op.stepNumber}: ${op.opName}${op.machineName ? ` · Machine: ${op.machineName}` : ''} · Planned: ${formatHours(op.plannedHours)}${op.actualHours > 0 ? ` · Actual: ${formatHours(op.actualHours)}` : ''} · Status: ${op.status}`}
+                                                  >
+                                                    <span className="font-semibold truncate max-w-[160px]">
+                                                      {op.opName}
+                                                    </span>
+                                                    {op.machineName && (
+                                                      <span className="text-muted truncate max-w-[130px]">
+                                                        ({op.machineName})
+                                                      </span>
+                                                    )}
+                                                    <span className="font-mono font-bold text-cyan-700 dark:text-cyan-300 ml-0.5">
+                                                      {op.actualHours > 0
+                                                        ? `${formatHours(op.actualHours)}/${formatHours(op.plannedHours)}`
+                                                        : formatHours(op.plannedHours)}
+                                                    </span>
+                                                  </span>
+                                                );
+                                              })}
+                                            </div>
+                                          )}
                                         </div>
                                       </div>
 
@@ -2134,32 +2302,58 @@ export const DesignerDashboard: React.FC = () => {
                       linkedWOs.map((wo: any) => (
                         <div
                           key={wo.id}
-                          className="p-2 bg-surface2/60 border border-theme-subtle flex items-center justify-between gap-2"
+                          className="p-2 bg-surface2/60 border border-theme-subtle space-y-1.5"
                         >
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-mono font-bold text-xs text-indigo-600 dark:text-indigo-400">
-                                {wo.orderNo || wo.id}
-                              </span>
-                              <span className="text-[10px] font-mono text-muted">
-                                Qty: {wo.jobQty || wo.qty || 1}
-                              </span>
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="font-mono font-bold text-xs text-indigo-600 dark:text-indigo-400">
+                                  {wo.orderNo || wo.id}
+                                </span>
+                                <span className="text-[10px] font-mono text-muted">
+                                  Qty: {wo.jobQty || wo.qty || 1}
+                                </span>
+                                {wo.totalPlannedHours > 0 && (
+                                  <span className="inline-flex items-center gap-0.5 text-[10px] font-mono font-bold px-1.5 py-0.2 bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border border-cyan-500/30">
+                                    <Clock size={9} />
+                                    {formatHours(wo.totalPlannedHours)}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-primary truncate">
+                                {wo.productName || wo.partName || wo.title}
+                              </div>
                             </div>
-                            <div className="text-[11px] text-primary truncate">
-                              {wo.productName || wo.partName || wo.title}
-                            </div>
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              icon={Wrench}
+                              onClick={() =>
+                                navigate(`/production/work-orders/${wo.id}/adjust`)
+                              }
+                              className="h-7 px-2.5 text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white rounded-none shrink-0"
+                            >
+                              Adjust BOM
+                            </Button>
                           </div>
-                          <Button
-                            variant="primary"
-                            size="sm"
-                            icon={Wrench}
-                            onClick={() =>
-                              navigate(`/production/work-orders/${wo.id}/adjust`)
-                            }
-                            className="h-7 px-2.5 text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white rounded-none shrink-0"
-                          >
-                            Adjust BOM
-                          </Button>
+                          {wo.machineHoursList && wo.machineHoursList.length > 0 && (
+                            <div className="flex items-center gap-1 flex-wrap pt-1 border-t border-theme-subtle/50">
+                              {wo.machineHoursList.map((op: any, mIdx: number) => (
+                                <span
+                                  key={op.id || mIdx}
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] bg-surface border border-theme-subtle text-secondary"
+                                  title={`${op.opName}${op.machineName ? ` (${op.machineName})` : ''} · ${formatHours(op.plannedHours)}`}
+                                >
+                                  <span className="truncate max-w-[110px] font-medium text-primary">
+                                    {op.machineName || op.opName}
+                                  </span>
+                                  <span className="font-mono font-bold text-cyan-600 dark:text-cyan-400">
+                                    {formatHours(op.plannedHours)}
+                                  </span>
+                                </span>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       ))
                     )}
@@ -2400,7 +2594,7 @@ export const DesignerDashboard: React.FC = () => {
                           {bomsList.length === 1 ? 'Part' : 'Parts'}
                         </span>
                         <span className="text-[10px] font-semibold px-2 py-0.5 bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border border-indigo-500/30 uppercase tracking-wider font-mono">
-                          Designer Technical Spec
+                          Planner Technical Spec
                         </span>
                       </div>
                       <p className="text-xs text-muted font-medium mt-0.5">

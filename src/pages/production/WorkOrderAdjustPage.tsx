@@ -1390,7 +1390,7 @@ export const WorkOrderAdjustPage: React.FC = () => {
 
       notify('success', 'Work Order BOM & Workflow Planned & Submitted to QC!');
       setTimeout(() => {
-        navigate('/production/designer?tab=submitted');
+        navigate('/production/planner?tab=submitted');
       }, 600);
     } catch (err: any) {
       console.error('adjust-full-bom error:', err);
