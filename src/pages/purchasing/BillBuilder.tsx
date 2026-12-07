@@ -776,7 +776,7 @@ export const BillBuilder: React.FC = () => {
         hideVatSeparately: hideVatSeparately ? 1 : 0,
         applyPoAdvance,
         advanceApplied: appliedAdvanceAmount,
-        paidAmount: appliedAdvanceAmount,
+        paidAmount: 0,
         advanceVoucherNos: combinedAdvanceVouchers.map((v: any) => v.voucherNo).filter(Boolean).join(', ') || null,
         notes, 
         currency,
