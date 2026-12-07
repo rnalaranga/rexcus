@@ -277,8 +277,8 @@ export const DesignerDashboard: React.FC = () => {
     return '-';
   };
 
-  // Enrich a Work Order with BOM & Machining Route counts
-  const enrichWorkOrder = useCallback((wo: any) => {
+  // Enrich a Work Order with BOM & Machining Route counts + Machine Hours (Planned or Quoted fallback)
+  const enrichWorkOrder = useCallback((wo: any, quoteData?: any) => {
     let bomList: any[] = [];
     let routeList: any[] = [];
     try {
@@ -318,7 +318,7 @@ export const DesignerDashboard: React.FC = () => {
         ? routeList
         : [];
 
-    const machineHoursList = opsSource.map((op: any, idx: number) => {
+    let machineHoursList = opsSource.map((op: any, idx: number) => {
       const opName =
         op?.operationName ||
         op?.procName ||
@@ -339,19 +339,125 @@ export const DesignerDashboard: React.FC = () => {
         actualHours,
         status: op?.status || 'Pending',
         employeeName: op?.employeeName || '',
+        partName: '',
       };
     });
 
+    let machineHoursSource: 'planned' | 'quoted' | 'none' =
+      machineHoursList.some((m: any) => m.plannedHours > 0) ? 'planned' : 'none';
+
+    // Fallback to Work Order's originalBomSnapshot or Linked Quotation's procState / machiningOps
+    if (machineHoursSource === 'none') {
+      const quotedList: any[] = [];
+      const extractFromBomObj = (b: any, partLabel: string) => {
+        if (!b || typeof b !== 'object') return;
+        if (b.procState && typeof b.procState === 'object') {
+          Object.keys(b.procState).forEach((procName) => {
+            const st = b.procState[procName];
+            const quoHr = Number(st?.quoHr || 0);
+            const estHr = Number(st?.estHr || 0);
+            const setTime = Number(st?.setTime || 0);
+            const hrs = quoHr > 0 ? quoHr : estHr > 0 ? estHr : setTime;
+            if (hrs > 0) {
+              quotedList.push({
+                id: `q-proc-${quotedList.length}`,
+                stepNumber: quotedList.length + 1,
+                opName: procName,
+                machineName: partLabel,
+                plannedHours: hrs,
+                actualHours: 0,
+                status: 'Quoted',
+                employeeName: '',
+                partName: partLabel,
+                estHr,
+                quoHr,
+                setTime,
+              });
+            }
+          });
+        }
+        const mOps = b.machiningOps || b.operations;
+        if (Array.isArray(mOps)) {
+          mOps.forEach((op: any) => {
+            const quoHr = Number(op?.quoHr || op?.plannedHours || 0);
+            const estHr = Number(op?.estHr || 0);
+            const setTime = Number(op?.setTime || 0);
+            const hrs = quoHr > 0 ? quoHr : estHr > 0 ? estHr : setTime;
+            if (hrs > 0) {
+              quotedList.push({
+                id: `q-mop-${quotedList.length}`,
+                stepNumber: quotedList.length + 1,
+                opName: op.procName || op.operationName || op.name || 'Machining',
+                machineName: op.machineName || partLabel,
+                plannedHours: hrs,
+                actualHours: 0,
+                status: 'Quoted',
+                employeeName: '',
+                partName: partLabel,
+                estHr,
+                quoHr,
+                setTime,
+              });
+            }
+          });
+        }
+      };
+
+      // 1. Try originalBomSnapshot on the Work Order
+      if (wo.originalBomSnapshot) {
+        try {
+          const snap =
+            typeof wo.originalBomSnapshot === 'string'
+              ? JSON.parse(wo.originalBomSnapshot)
+              : wo.originalBomSnapshot;
+          if (Array.isArray(snap)) {
+            snap.forEach((b: any, idx: number) =>
+              extractFromBomObj(b, snap.length > 1 ? b?.title || b?.partName || `Part #${idx + 1}` : '')
+            );
+          } else if (snap && typeof snap === 'object') {
+            extractFromBomObj(snap, '');
+          }
+        } catch {}
+      }
+
+      // 2. Try linked Quotation data (boms[].procState or top-level procState)
+      if (quotedList.length === 0 && quoteData) {
+        let qParsed = quoteData;
+        if (typeof qParsed === 'string') {
+          try {
+            qParsed = JSON.parse(qParsed || '{}');
+          } catch {
+            qParsed = {};
+          }
+        }
+        if (Array.isArray(qParsed?.boms) && qParsed.boms.length > 0) {
+          qParsed.boms.forEach((b: any, idx: number) =>
+            extractFromBomObj(
+              b,
+              qParsed.boms.length > 1 ? b?.title || `Part #${idx + 1}` : ''
+            )
+          );
+        } else if (qParsed && typeof qParsed === 'object') {
+          extractFromBomObj(qParsed, '');
+        }
+      }
+
+      if (quotedList.length > 0) {
+        machineHoursList = quotedList;
+        machineHoursSource = 'quoted';
+      }
+    }
+
     const totalPlannedHours = machineHoursList.reduce(
-      (sum: number, op: any) => sum + op.plannedHours,
+      (sum: number, op: any) => sum + Number(op.plannedHours || 0),
       0
     );
     const totalActualHours = machineHoursList.reduce(
-      (sum: number, op: any) => sum + op.actualHours,
+      (sum: number, op: any) => sum + Number(op.actualHours || 0),
       0
     );
 
-    const routeCount = machineHoursList.length;
+    const routeCount = opsSource.length;
     const isBomPlanned = Boolean(wo.bomSubmitted || wo.bomAdjusted || routeCount > 0);
 
     return {
@@ -361,6 +467,7 @@ export const DesignerDashboard: React.FC = () => {
       matSummary: Array.from(new Set(matNames.filter(Boolean))).slice(0, 3).join(', '),
       isBomPlanned,
       machineHoursList,
+      machineHoursSource,
       totalPlannedHours,
       totalActualHours,
     };
@@ -568,7 +675,7 @@ export const DesignerDashboard: React.FC = () => {
             (wSoId && linkedSoIds.has(wSoId))
           );
         })
-        .map(enrichWorkOrder);
+        .map((w: any) => enrichWorkOrder(w, latestMain?.data));
       linkedWOs.forEach((w: any) => matchedWoIds.add(String(w.id)));
 
       result.push({
@@ -596,7 +703,7 @@ export const DesignerDashboard: React.FC = () => {
             (so.id && wSoId === String(so.id))
           );
         })
-        .map(enrichWorkOrder);
+        .map((w: any) => enrichWorkOrder(w));
       linkedWOs.forEach((w: any) => matchedWoIds.add(String(w.id)));
 
       let parsedItems: any[] = [];
@@ -2029,11 +2136,16 @@ export const DesignerDashboard: React.FC = () => {
 
                                             {wo.totalPlannedHours > 0 ? (
                                               <span
-                                                className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.2 bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border border-cyan-500/30"
-                                                title={`Total Planned Machine Hours: ${formatHours(wo.totalPlannedHours)}${wo.totalActualHours > 0 ? ` · Actual Logged: ${formatHours(wo.totalActualHours)}` : ''}`}
+                                                className={`inline-flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.2 border ${
+                                                  wo.machineHoursSource === 'quoted'
+                                                    ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30'
+                                                    : 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border-cyan-500/30'
+                                                }`}
+                                                title={`${wo.machineHoursSource === 'quoted' ? 'Quoted Machine Hours (from Quotation)' : 'Planned Machine Hours'}: ${formatHours(wo.totalPlannedHours)}${wo.totalActualHours > 0 ? ` · Actual Logged: ${formatHours(wo.totalActualHours)}` : ''}`}
                                               >
                                                 <Clock size={10} />
-                                                {formatHours(wo.totalPlannedHours)} Machine Hrs
+                                                {formatHours(wo.totalPlannedHours)}{' '}
+                                                {wo.machineHoursSource === 'quoted' ? 'Quoted Hrs' : 'Machine Hrs'}
                                                 {wo.totalActualHours > 0 && (
                                                   <span className="text-emerald-600 dark:text-emerald-400">
                                                     ({formatHours(wo.totalActualHours)} act)
