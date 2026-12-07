@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { createPortal } from 'react-dom';
 import {
   FileText,
   Filter,
@@ -139,6 +140,84 @@ const getStatusColor = (status?: string) => {
     default:
       return 'bg-surface2 text-muted border-theme-subtle';
   }
+};
+
+
+interface RowActionItem {
+  label: string;
+  icon: React.ComponentType<{ size?: number | string; className?: string }>;
+  onClick: () => void;
+  primary?: boolean;
+}
+
+const RowActionMenu: React.FC<{ items: RowActionItem[] }> = ({ items }) => {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
+  const btnRef = React.useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = () => setOpen(false);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    return () => {
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
+    };
+  }, [open]);
+
+  const toggle = () => {
+    if (!open && btnRef.current) {
+      const r = btnRef.current.getBoundingClientRect();
+      const menuW = 224;
+      const menuH = items.length * 36 + 8;
+      const top = r.bottom + menuH > window.innerHeight ? r.top - menuH - 4 : r.bottom + 4;
+      setPos({ top, left: Math.max(8, r.right - menuW) });
+    }
+    setOpen((o) => !o);
+  };
+
+  return (
+    <>
+      <button
+        ref={btnRef}
+        type="button"
+        onClick={toggle}
+        className="inline-flex items-center gap-1 h-7 px-2.5 text-xs font-medium rounded-md border border-theme-subtle bg-surface hover:bg-surface2 text-primary transition-colors"
+      >
+        Actions
+        <ChevronDown size={12} className="text-muted" />
+      </button>
+      {open &&
+        createPortal(
+          <>
+            <div className="fixed inset-0 z-[90]" onClick={() => setOpen(false)} />
+            <div
+              className="fixed z-[100] w-56 py-1 rounded-lg border border-theme-subtle bg-surface shadow-lg"
+              style={{ top: pos.top, left: pos.left }}
+            >
+              {items.map((it) => (
+                <button
+                  key={it.label}
+                  type="button"
+                  onClick={() => {
+                    setOpen(false);
+                    it.onClick();
+                  }}
+                  className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs text-left hover:bg-surface2 transition-colors ${
+                    it.primary ? 'font-semibold text-primary' : 'text-secondary hover:text-primary'
+                  }`}
+                >
+                  <it.icon size={13} className={it.primary ? 'text-rex-500' : 'text-muted'} />
+                  {it.label}
+                </button>
+              ))}
+            </div>
+          </>,
+          document.body
+        )}
+    </>
+  );
 };
 
 export const DesignerDashboard: React.FC = () => {
@@ -2093,162 +2172,105 @@ export const DesignerDashboard: React.FC = () => {
                                   const woQty = Number(wo.jobQty || wo.qty || 1);
                                   const woUom = wo.uom || 'Nos';
 
+                                  const woHoursLabel =
+                                    wo.totalPlannedHours > 0
+                                      ? `${formatHours(wo.totalPlannedHours)}${wo.machineHoursSource === 'quoted' ? ' quoted' : ''}`
+                                      : '—';
+                                  const woMenuItems: RowActionItem[] = [
+                                    ...(wo.bomSubmitted || wo.isBomPlanned
+                                      ? [
+                                          {
+                                            label: 'View Actual BOM',
+                                            icon: Eye,
+                                            onClick: () => setActualBomWo(wo),
+                                          },
+                                        ]
+                                      : [
+                                          {
+                                            label: 'Adjust BOM & Routes',
+                                            icon: Wrench,
+                                            primary: true,
+                                            onClick: () =>
+                                              navigate(`/production/work-orders/${wo.id}/adjust`),
+                                          },
+                                        ]),
+                                    {
+                                      label: `Machine Hours (${formatHours(wo.totalPlannedHours)})`,
+                                      icon: Clock,
+                                      onClick: () => setMachineHoursModalWo(wo),
+                                    },
+                                    {
+                                      label: 'Print Traveler',
+                                      icon: Printer,
+                                      onClick: () => setPrintWorkOrder(wo),
+                                    },
+                                  ];
+
                                   return (
                                     <div
                                       key={wo.id || wIdx}
-                                      className="px-3.5 py-2.5 bg-surface rounded-lg border border-theme-subtle hover:border-zinc-400 dark:hover:border-zinc-600 transition-colors flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 min-w-0"
+                                      className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-4 px-3.5 py-2.5 bg-surface rounded-lg border border-theme-subtle hover:border-zinc-400 dark:hover:border-zinc-600 transition-colors min-w-0"
                                     >
-                                      {/* Left 2-Line Sub-row Content */}
-                                      <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                                        <CornerDownRight
-                                          size={14}
-                                          className="text-muted shrink-0 mt-0.5"
-                                        />
-                                        <div className="min-w-0 flex-1 space-y-1">
-                                          {/* Sub-Line 1: WO #, Part Name, Qty, BOM Status Badge, Production Status */}
-                                          <div className="flex items-center gap-2 flex-wrap">
-                                            <span className="font-mono font-bold text-xs text-primary">
-                                              {woNo}
+                                      {/* Left: WO identity + meta */}
+                                      <div className="min-w-0 space-y-0.5">
+                                        <div className="flex items-center gap-2 min-w-0">
+                                          <CornerDownRight size={13} className="text-muted shrink-0" />
+                                          <span className="font-mono font-bold text-xs text-primary shrink-0">
+                                            {woNo}
+                                          </span>
+                                          <span
+                                            className="font-medium text-xs text-primary truncate"
+                                            title={woTitle}
+                                          >
+                                            {woTitle}
+                                          </span>
+                                          <span className="font-mono text-[11px] text-muted shrink-0">
+                                            &middot; {woQty} {woUom}
+                                          </span>
+                                        </div>
+                                        <div className="pl-5 flex items-center gap-x-3 gap-y-0.5 flex-wrap text-[11px] text-muted min-w-0">
+                                          {wo.salesOrderNo && (
+                                            <span>
+                                              SO <span className="font-mono text-secondary">{wo.salesOrderNo}</span>
                                             </span>
-
-                                            <span className="font-medium text-xs text-primary truncate max-w-[260px]">
-                                              {woTitle}
+                                          )}
+                                          {wo.deadline && (
+                                            <span>
+                                              Due <span className="font-mono text-secondary">{formatDate(wo.deadline)}</span>
                                             </span>
-
-                                            <span className="font-mono text-[11px] text-secondary">
-                                              &middot; Qty: {woQty} {woUom}
+                                          )}
+                                          {wo.matSummary && (
+                                            <span className="truncate max-w-[320px]" title={wo.matSummary}>
+                                              {wo.matSummary}
                                             </span>
-
-                                            {wo.isBomPlanned ? (
-                                              <span className="inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20">
-                                                <CheckCircle2 size={10} />
-                                                BOM Planned ({wo.matCount} Mat &middot;{' '}
-                                                {wo.routeCount} Steps)
-                                              </span>
-                                            ) : (
-                                              <span className="inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20">
-                                                <AlertCircle size={10} />
-                                                Pending BOM Plan
-                                              </span>
-                                            )}
-
-                                            <span className="text-[10.5px] font-mono uppercase text-muted">
-                                              {wo.status || 'Pending'}
-                                            </span>
-                                          </div>
-
-                                          {/* Sub-Line 2: Technical Specs, Quoted Dimensions, Materials & Target Date */}
-                                          <div className="flex items-center gap-3 flex-wrap text-[11px] text-muted">
-                                            {wo.salesOrderNo && (
-                                              <span>
-                                                SO:{' '}
-                                                <strong className="font-mono text-secondary">
-                                                  {wo.salesOrderNo}
-                                                </strong>
-                                              </span>
-                                            )}
-                                            {allDims.length > 0 && (
-                                              <span>
-                                                Quoted Stock:{' '}
-                                                <strong className="font-mono text-secondary">
-                                                  {allDims.slice(0, 2).join(' | ')}
-                                                </strong>
-                                              </span>
-                                            )}
-                                            {wo.matSummary && (
-                                              <span>
-                                                WO Materials:{' '}
-                                                <strong className="text-secondary">
-                                                  {wo.matSummary}
-                                                </strong>
-                                              </span>
-                                            )}
-                                            {wo.deadline && (
-                                              <span>
-                                                Target Date:{' '}
-                                                <strong className="font-mono text-secondary">
-                                                  {formatDate(wo.deadline)}
-                                                </strong>
-                                              </span>
-                                            )}
-                                            {wo.assignedToName && (
-                                              <span>
-                                                Assigned:{' '}
-                                                <strong className="text-secondary">
-                                                  {wo.assignedToName}
-                                                </strong>
-                                              </span>
-                                            )}
-                                          </div>
+                                          )}
+                                          {wo.assignedToName && <span>{wo.assignedToName}</span>}
                                         </div>
                                       </div>
 
-                                      {/* Right Actions on Work Order Sub-row: MACHINE HRS + TRAVELER + ADJUST BOM */}
-                                      <div className="flex items-center gap-1.5 flex-wrap shrink-0 self-end lg:self-center">
-                                        <Button
-                                          variant="outline"
-                                          size="sm"
-                                          icon={Clock}
-                                          onClick={() => setMachineHoursModalWo(wo)}
-                                          className={`h-7 px-2.5 text-xs font-medium rounded-md border-theme-subtle bg-surface hover:bg-surface2 ${
-                                            wo.totalPlannedHours > 0
-                                              ? 'text-primary'
-                                              : 'text-muted'
-                                          }`}
-                                          title="View Machine Hours Breakdown"
-                                        >
-                                          Machine Hrs (
+                                      {/* Middle: quiet status + hours */}
+                                      <div className="hidden md:flex items-center gap-4 shrink-0 text-[11px]">
+                                        <span className="inline-flex items-center gap-1.5 text-secondary whitespace-nowrap">
                                           <span
-                                            className={`font-mono font-bold ${
-                                              wo.totalPlannedHours > 0
-                                                ? 'text-cyan-700 dark:text-cyan-400'
-                                                : 'text-muted'
+                                            className={`w-1.5 h-1.5 rounded-full ${
+                                              wo.isBomPlanned ? 'bg-emerald-500' : 'bg-amber-500'
                                             }`}
-                                          >
-                                            {formatHours(wo.totalPlannedHours)}
-                                          </span>
-                                          )
-                                        </Button>
-
-                                        <Button
-                                          variant="ghost"
-                                          size="sm"
-                                          icon={Printer}
-                                          onClick={() => setPrintWorkOrder(wo)}
-                                          className="h-7 px-2.5 text-xs border border-theme-subtle rounded-md hover:bg-surface2 text-secondary"
-                                          title="Print Work Order Traveler"
+                                          />
+                                          {wo.isBomPlanned
+                                            ? `BOM planned · ${wo.matCount} mat · ${wo.routeCount} steps`
+                                            : 'Pending BOM plan'}
+                                        </span>
+                                        <span
+                                          className="inline-flex items-center gap-1 font-mono text-secondary whitespace-nowrap"
+                                          title="Machine hours"
                                         >
-                                          Traveler
-                                        </Button>
-
-                                        {wo.bomSubmitted || wo.isBomPlanned ? (
-                                          <Button
-                                            variant="outline"
-                                            size="sm"
-                                            icon={Eye}
-                                            onClick={() => setActualBomWo(wo)}
-                                            className="h-7 px-3 text-xs font-semibold text-primary border-theme-subtle hover:bg-surface2 rounded-md"
-                                            title="View Finalized Actual BOM & Planned Workflow"
-                                          >
-                                            View BOM
-                                          </Button>
-                                        ) : (
-                                          <Button
-                                            variant="ghost"
-                                            size="sm"
-                                            icon={Wrench}
-                                            onClick={() =>
-                                              navigate(
-                                                `/production/work-orders/${wo.id}/adjust`
-                                              )
-                                            }
-                                            className="h-7 px-3 text-xs font-semibold bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-zinc-200 text-white dark:text-zinc-900 rounded-md shadow-xs"
-                                            title="Adjust Work Order BOM (Mat #1, #2) & Production Routes"
-                                          >
-                                            Adjust BOM
-                                          </Button>
-                                        )}
+                                          <Clock size={11} className="text-muted" />
+                                          {woHoursLabel}
+                                        </span>
                                       </div>
+
+                                      {/* Right: single actions dropdown */}
+                                      <RowActionMenu items={woMenuItems} />
                                     </div>
                                   );
                                 })
