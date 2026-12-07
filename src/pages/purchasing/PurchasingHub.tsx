@@ -21,6 +21,7 @@ import { useSuppliers } from '@/hooks/useData';
 import { SupplierAutocomplete } from '@/components/ui/SupplierAutocomplete';
 import { fetchAllCustomerGRNs, fetchGatePasses, deleteGatePass, deleteGRN, deleteCustomerGRN, deleteBill, deletePO, deleteMR } from '@/lib/api';
 import { formatCurrency, relativeTime, formatDate, openDataUriOrUrl } from '@/lib/utils';
+import { UsdLkrHint } from '@/components/ui/UsdLkrHint';
 import { TraceabilityDropdown, TraceNode } from '@/components/TraceabilityDropdown';
 import { PageHelpButton } from '@/components/help/PageHelpButton';
 import { useAuth } from '@/contexts/AuthContext';
@@ -1114,34 +1115,41 @@ export const PurchasingHub: React.FC = () => {
                   )}
                   <span className="text-xs font-black font-mono text-primary">{fmtPoAmt(Number(v || 0))}</span>
                 </div>
+                <UsdLkrHint amount={Number(v || 0)} currency={row.currency} />
                 {renderTaxPills(row)}
                 {advPaid > 0 && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (advVouchers.length > 0) {
-                        const latestV = advVouchers[advVouchers.length - 1];
-                        setPrintVoucher({
-                          ...latestV,
-                          payeeName: getSupplierName(row.supplierId),
-                          category: 'PO Advance Payment',
-                          relatedBillNo: `PO: ${row.id}`,
-                        });
-                      } else {
-                        setAdvancePo(row);
-                      }
-                    }}
-                    className="inline-block mt-1 px-1.5 py-0.5 rounded text-[9.5px] font-mono font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500/25 cursor-pointer"
-                    title="Click to View / Print PO Advance Payment Voucher"
-                  >
-                    Adv Paid: {fmtPoAmt(advPaid, true)}
-                  </button>
+                  <div>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (advVouchers.length > 0) {
+                          const latestV = advVouchers[advVouchers.length - 1];
+                          setPrintVoucher({
+                            ...latestV,
+                            payeeName: getSupplierName(row.supplierId),
+                            category: 'PO Advance Payment',
+                            relatedBillNo: `PO: ${row.id}`,
+                          });
+                        } else {
+                          setAdvancePo(row);
+                        }
+                      }}
+                      className="inline-block mt-1 px-1.5 py-0.5 rounded text-[9.5px] font-mono font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500/25 cursor-pointer"
+                      title="Click to View / Print PO Advance Payment Voucher"
+                    >
+                      Adv Paid: {fmtPoAmt(advPaid, true)}
+                    </button>
+                    <UsdLkrHint amount={advPaid} currency={row.currency} />
+                  </div>
                 )}
                 {billPaid > 0 && billPaid > advPaid && (
-                  <span className="inline-block mt-1 ml-1 px-1.5 py-0.5 rounded text-[9.5px] font-mono font-bold bg-blue-500/10 text-blue-600 border border-blue-500/25">
-                    Paid: {fmtPoAmt(totalPaid, true)}
-                  </span>
+                  <div className="mt-1">
+                    <span className="inline-block ml-1 px-1.5 py-0.5 rounded text-[9.5px] font-mono font-bold bg-blue-500/10 text-blue-600 border border-blue-500/25">
+                      Paid: {fmtPoAmt(totalPaid, true)}
+                    </span>
+                    <UsdLkrHint amount={totalPaid} currency={row.currency} />
+                  </div>
                 )}
               </div>
             );

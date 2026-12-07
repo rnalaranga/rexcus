@@ -12,6 +12,7 @@ import { DataTable, Column } from '@/components/ui/DataTable';
 import { Pagination } from '@/components/ui/Pagination';
 import { Badge } from '@/components/ui/Badge';
 import { formatCurrency, formatDate } from '@/lib/utils';
+import { UsdLkrHint } from '@/components/ui/UsdLkrHint';
 import { useBills, usePurchaseOrders, useGRNs, useMaterialRequests } from '@/hooks/usePurchasing';
 import { useSuppliers, useWorkOrders } from '@/hooks/useData';
 import { TraceabilityDropdown, TraceNode } from '@/components/TraceabilityDropdown';
@@ -763,11 +764,13 @@ export const PayablesHub: React.FC = () => {
                             )}
                             <span className="font-mono font-bold text-primary">{fmtPoAmt(Number(p.totalAmount || p.total || 0))}</span>
                           </div>
+                          <UsdLkrHint amount={Number(p.totalAmount || p.total || 0)} currency={p.currency} />
                           {advPaid > 0 && (
                             <div className="mt-1">
                               <span className="inline-block px-1.5 py-0.5 rounded text-[9.5px] font-mono font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
                                 Adv Paid: {fmtPoAmt(advPaid, true)}
                               </span>
+                              <UsdLkrHint amount={advPaid} currency={p.currency} />
                             </div>
                           )}
                           {billPaid > 0 && billPaid > advPaid && (
@@ -775,6 +778,7 @@ export const PayablesHub: React.FC = () => {
                               <span className="inline-block px-1.5 py-0.5 rounded text-[9.5px] font-mono font-bold bg-blue-500/10 text-blue-600 border border-blue-500/25">
                                 Bill Paid: {fmtPoAmt(billPaid, true)}
                               </span>
+                              <UsdLkrHint amount={billPaid} currency={p.currency} />
                             </div>
                           )}
                         </td>

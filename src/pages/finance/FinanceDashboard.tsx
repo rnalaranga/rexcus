@@ -44,6 +44,7 @@ import { GlassCard } from '@/components/ui/GlassCard';
 import { Button } from '@/components/ui/Button';
 import { useFinanceDashboard, useAccounts } from '@/hooks/useFinance';
 import { formatCurrency } from '@/lib/utils';
+import { UsdLkrHint } from '@/components/ui/UsdLkrHint';
 import { Finance3DVisualizer } from '@/components/finance/Finance3DVisualizer';
 
 const BAR_COLORS = ['#10b981', '#3b82f6', '#f59e0b', '#ef4444', '#8b5cf6', '#06b6d4'];
@@ -293,6 +294,7 @@ export const FinanceDashboard: React.FC = () => {
               {Number(dashboard?.usdSummary?.cashUsd || 0) > 0 && (
                 <div className="text-[10px] text-muted mt-0.5">
                   + USD Cash (isolated): <span className="font-mono font-semibold text-primary">${Number(dashboard.usdSummary.cashUsd).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                  <UsdLkrHint amount={Number(dashboard.usdSummary.cashUsd)} currency="USD" />
                 </div>
               )}
             </div>
@@ -302,6 +304,7 @@ export const FinanceDashboard: React.FC = () => {
               {Number(dashboard?.usdSummary?.arUsd || 0) > 0 && (
                 <div className="text-[10px] text-muted mt-0.5">
                   + USD AR (isolated): <span className="font-mono font-semibold text-primary">${Number(dashboard.usdSummary.arUsd).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                  <UsdLkrHint amount={Number(dashboard.usdSummary.arUsd)} currency="USD" />
                 </div>
               )}
             </div>
@@ -311,6 +314,7 @@ export const FinanceDashboard: React.FC = () => {
               {Number(dashboard?.usdSummary?.apUsd || 0) > 0 && (
                 <div className="text-[10px] text-muted mt-0.5">
                   + USD AP (isolated): <span className="font-mono font-semibold text-primary">${Number(dashboard.usdSummary.apUsd).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                  <UsdLkrHint amount={Number(dashboard.usdSummary.apUsd)} currency="USD" />
                 </div>
               )}
             </div>

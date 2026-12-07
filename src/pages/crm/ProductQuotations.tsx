@@ -23,6 +23,7 @@ import { useQuotations, useLeads, useCustomers, useInvoices, useFinishedGoodsOrd
 import { TraceabilityDropdown, TraceNode } from '@/components/TraceabilityDropdown'
 import { useTaxProfiles } from '@/hooks/useFinance'
 import { formatCurrency, formatDate } from '@/lib/utils'
+import { UsdLkrHint } from '@/components/ui/UsdLkrHint'
 import { deleteQuotation, updateQuotationStatus, createInvoice, createFinishedGoodsOrder, fetchPaymentReceipts, submitQuotationForApproval, approveQuotation, rejectQuotation, fetchAllCustomerGRNs } from '@/lib/api'
 import { CreatePaymentReceiptModal } from '@/components/CreatePaymentReceiptModal'
 import { PaymentReceiptPrintModal } from '@/components/PaymentReceiptPrintModal'
@@ -2049,21 +2050,25 @@ export const ProductQuotations: React.FC = () => {
                             <span className="font-mono font-bold text-xs text-primary">
                               {formatCurrency(Number(latest.totalAmount || 0), false, quoteCurrency)}
                             </span>
+                            <UsdLkrHint amount={Number(latest.totalAmount || 0)} currency={quoteCurrency} />
                             {totalAdv > 0 && latestRec && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setActivePrintReceipt({
-                                    ...latestRec,
-                                    totalQuoted: Number(latest.totalAmount || latest.customAmount || 0)
-                                  });
-                                  setPrintReceiptModalOpen(true);
-                                }}
-                                className="inline-flex items-center gap-1 text-[10px] font-mono font-medium px-1.5 py-0.2 rounded-none bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500/25 transition-colors mt-0.5"
-                                title={`View Advance Payment: ${formatCurrency(totalAdv, false, quoteCurrency)}`}
-                              >
-                                <Receipt size={9} /> Adv: {formatCurrency(totalAdv, false, quoteCurrency)}
-                              </button>
+                              <div className="flex flex-col items-end">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setActivePrintReceipt({
+                                      ...latestRec,
+                                      totalQuoted: Number(latest.totalAmount || latest.customAmount || 0)
+                                    });
+                                    setPrintReceiptModalOpen(true);
+                                  }}
+                                  className="inline-flex items-center gap-1 text-[10px] font-mono font-medium px-1.5 py-0.2 rounded-none bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500/25 transition-colors mt-0.5"
+                                  title={`View Advance Payment: ${formatCurrency(totalAdv, false, quoteCurrency)}`}
+                                >
+                                  <Receipt size={9} /> Adv: {formatCurrency(totalAdv, false, quoteCurrency)}
+                                </button>
+                                <UsdLkrHint amount={totalAdv} currency={quoteCurrency} />
+                              </div>
                             )}
                           </div>
                         </td>
@@ -2423,6 +2428,7 @@ export const ProductQuotations: React.FC = () => {
                       >
                         <Receipt size={10} /> Adv: {formatCurrency(totalAdv, false, quoteCurrency)}
                       </button>
+                      <UsdLkrHint amount={totalAdv} currency={quoteCurrency} />
                     </div>
                   )}
                 </div>
@@ -2434,6 +2440,7 @@ export const ProductQuotations: React.FC = () => {
                     <span className="text-sm font-bold font-mono text-primary block">
                       {formatCurrency(Number(latest.totalAmount || 0), false, quoteCurrency)}
                     </span>
+                    <UsdLkrHint amount={Number(latest.totalAmount || 0)} currency={quoteCurrency} />
                   </div>
 
                   <div className="flex items-center gap-1.5 product-quote-action-menu-container">

@@ -7,6 +7,39 @@ export function toMySQLDate(date: Date): string {
   return localDate.toISOString().slice(0, 19).replace('T', ' ')
 }
 
+let liveExchangeRates: Record<string, number> = { LKR: 1, USD: 310 };
+
+export function setLiveExchangeRates(currencies: any[]) {
+  if (!Array.isArray(currencies)) return;
+  const next: Record<string, number> = { ...liveExchangeRates, LKR: 1 };
+  currencies.forEach((c: any) => {
+    const code = String(c?.code || '').trim().toUpperCase();
+    const rate = Number(c?.exchangeRate || 0);
+    if (code && rate > 0) {
+      next[code] = rate;
+    }
+  });
+  liveExchangeRates = next;
+}
+
+export function getLiveExchangeRate(currencyCode = 'USD'): number {
+  const code = String(currencyCode || 'USD').trim().toUpperCase();
+  const normalized = code === '$' ? 'USD' : code;
+  if (normalized === 'LKR' || normalized === 'RS' || normalized === 'RS.' || !normalized) return 1;
+  return liveExchangeRates[normalized] || (normalized === 'USD' ? 310 : 1);
+}
+
+export function formatLkrEquivalent(amount: number, currencyCode = 'USD', rateOverride?: number): string | null {
+  const code = String(currencyCode || 'LKR').trim().toUpperCase();
+  const isRs = code === 'LKR' || code === 'RS' || code === 'RS.' || !code;
+  if (isRs) return null;
+  const num = Number(amount || 0);
+  if (!num || isNaN(num)) return null;
+  const rate = rateOverride && rateOverride > 0 ? rateOverride : getLiveExchangeRate(code);
+  const lkr = num * rate;
+  return `≈ Rs. ${lkr.toLocaleString('en-LK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
 export function formatCurrency(amount: number, short = false, currencyCode = 'LKR'): string {
   const code = String(currencyCode || 'LKR').trim().toUpperCase();
   const isUSD = code === 'USD' || code === '$';

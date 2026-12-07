@@ -13,6 +13,7 @@ import { Pagination } from '@/components/ui/Pagination';
 import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
 import { formatCurrency, formatDate } from '@/lib/utils';
+import { UsdLkrHint } from '@/components/ui/UsdLkrHint';
 import { useInvoices, useCustomers } from '@/hooks/useData';
 import { useAccounts } from '@/hooks/useFinance';
 import { useSettings } from '@/contexts/SettingsContext';
@@ -939,11 +940,11 @@ export const ReceivablesHub: React.FC = () => {
         </div>
       )
     },
-    { key: 'bucket30', header: '0-30 Days', align: 'right', sortable: true, render: (v, row) => <span className="text-xs text-muted font-mono">{Number(v) > 0 ? formatCurrency(Number(v), false, resolveAgingCurrency(row)) : '-'}</span> },
-    { key: 'bucket60', header: '31-60 Days', align: 'right', sortable: true, render: (v, row) => <span className="text-xs text-muted font-mono">{Number(v) > 0 ? formatCurrency(Number(v), false, resolveAgingCurrency(row)) : '-'}</span> },
-    { key: 'bucket90', header: '61-90 Days', align: 'right', sortable: true, render: (v, row) => <span className="text-xs text-amber-500 font-mono">{Number(v) > 0 ? formatCurrency(Number(v), false, resolveAgingCurrency(row)) : '-'}</span> },
-    { key: 'bucket90plus', header: '90+ Days (Overdue)', align: 'right', sortable: true, render: (v, row) => <span className="text-xs text-red-500 font-bold font-mono">{Number(v) > 0 ? formatCurrency(Number(v), false, resolveAgingCurrency(row)) : '-'}</span> },
-    { key: 'balance', header: 'Total Outstanding', align: 'right', sortable: true, render: (v, row) => <span className="text-sm font-black text-emerald-600 font-mono">{formatCurrency(Number(v), false, resolveAgingCurrency(row))}</span> },
+    { key: 'bucket30', header: '0-30 Days', align: 'right', sortable: true, render: (v, row) => { const cur = resolveAgingCurrency(row); return Number(v) > 0 ? <div><span className="text-xs text-muted font-mono">{formatCurrency(Number(v), false, cur)}</span><UsdLkrHint amount={Number(v)} currency={cur} /></div> : <span className="text-xs text-muted font-mono">-</span>; } },
+    { key: 'bucket60', header: '31-60 Days', align: 'right', sortable: true, render: (v, row) => { const cur = resolveAgingCurrency(row); return Number(v) > 0 ? <div><span className="text-xs text-muted font-mono">{formatCurrency(Number(v), false, cur)}</span><UsdLkrHint amount={Number(v)} currency={cur} /></div> : <span className="text-xs text-muted font-mono">-</span>; } },
+    { key: 'bucket90', header: '61-90 Days', align: 'right', sortable: true, render: (v, row) => { const cur = resolveAgingCurrency(row); return Number(v) > 0 ? <div><span className="text-xs text-amber-500 font-mono">{formatCurrency(Number(v), false, cur)}</span><UsdLkrHint amount={Number(v)} currency={cur} /></div> : <span className="text-xs text-amber-500 font-mono">-</span>; } },
+    { key: 'bucket90plus', header: '90+ Days (Overdue)', align: 'right', sortable: true, render: (v, row) => { const cur = resolveAgingCurrency(row); return Number(v) > 0 ? <div><span className="text-xs text-red-500 font-bold font-mono">{formatCurrency(Number(v), false, cur)}</span><UsdLkrHint amount={Number(v)} currency={cur} /></div> : <span className="text-xs text-red-500 font-bold font-mono">-</span>; } },
+    { key: 'balance', header: 'Total Outstanding', align: 'right', sortable: true, render: (v, row) => { const cur = resolveAgingCurrency(row); return <div><span className="text-sm font-black text-emerald-600 font-mono">{formatCurrency(Number(v), false, cur)}</span><UsdLkrHint amount={Number(v)} currency={cur} /></div>; } },
     {
       key: 'actions', header: '', align: 'right',
       render: (_, row) => (
@@ -1062,7 +1063,10 @@ export const ReceivablesHub: React.FC = () => {
           </div>
           <p className="text-xl font-black text-emerald-600 font-mono mt-1">{formatCurrency(metrics.totalDue)}</p>
           {metrics.totalDueUsd > 0 && (
-            <p className="text-xs font-bold text-blue-600 dark:text-blue-400 font-mono mt-0.5">+ {formatCurrency(metrics.totalDueUsd, false, 'USD')}</p>
+            <>
+              <p className="text-xs font-bold text-blue-600 dark:text-blue-400 font-mono mt-0.5">+ {formatCurrency(metrics.totalDueUsd, false, 'USD')}</p>
+              <UsdLkrHint amount={metrics.totalDueUsd} currency="USD" />
+            </>
           )}
           <p className="text-[10px] text-muted mt-0.5">{openInvoices.length} outstanding invoices</p>
         </GlassCard>
@@ -1074,7 +1078,10 @@ export const ReceivablesHub: React.FC = () => {
           </div>
           <p className="text-xl font-black text-blue-500 font-mono mt-1">{formatCurrency(metrics.current30)}</p>
           {metrics.current30Usd > 0 && (
-            <p className="text-xs font-bold text-blue-600 dark:text-blue-400 font-mono mt-0.5">+ {formatCurrency(metrics.current30Usd, false, 'USD')}</p>
+            <>
+              <p className="text-xs font-bold text-blue-600 dark:text-blue-400 font-mono mt-0.5">+ {formatCurrency(metrics.current30Usd, false, 'USD')}</p>
+              <UsdLkrHint amount={metrics.current30Usd} currency="USD" />
+            </>
           )}
           <p className="text-[10px] text-muted mt-0.5">Within standard trade terms</p>
         </GlassCard>
@@ -1086,7 +1093,10 @@ export const ReceivablesHub: React.FC = () => {
           </div>
           <p className="text-xl font-black text-red-500 font-mono mt-1">{formatCurrency(metrics.overdue90)}</p>
           {metrics.overdue90Usd > 0 && (
-            <p className="text-xs font-bold text-blue-600 dark:text-blue-400 font-mono mt-0.5">+ {formatCurrency(metrics.overdue90Usd, false, 'USD')}</p>
+            <>
+              <p className="text-xs font-bold text-blue-600 dark:text-blue-400 font-mono mt-0.5">+ {formatCurrency(metrics.overdue90Usd, false, 'USD')}</p>
+              <UsdLkrHint amount={metrics.overdue90Usd} currency="USD" />
+            </>
           )}
           <p className="text-[10px] text-muted mt-0.5">High priority follow-up</p>
         </GlassCard>
@@ -1098,9 +1108,12 @@ export const ReceivablesHub: React.FC = () => {
           </div>
           <div className="mt-1">
             {proformaMetrics.totalPendingUsd > 0 && (
-              <p className="text-xl font-black text-indigo-600 dark:text-indigo-400 font-mono">
-                $ {proformaMetrics.totalPendingUsd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-              </p>
+              <div>
+                <p className="text-xl font-black text-indigo-600 dark:text-indigo-400 font-mono">
+                  $ {proformaMetrics.totalPendingUsd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </p>
+                <UsdLkrHint amount={proformaMetrics.totalPendingUsd} currency="USD" />
+              </div>
             )}
             {proformaMetrics.totalPendingLkr > 0 && (
               <p className={`${proformaMetrics.totalPendingUsd > 0 ? 'text-xs text-secondary font-mono mt-0.5' : 'text-xl font-black text-indigo-600 dark:text-indigo-400 font-mono'}`}>
@@ -1331,13 +1344,16 @@ export const ReceivablesHub: React.FC = () => {
                           {inv.dueDate ? formatDate(inv.dueDate) : '-'}
                         </td>
                         <td className="px-4 py-3 text-right font-mono font-bold text-primary">
-                          {formatCurrency(tot, false, invCurr)}
+                          <div>{formatCurrency(tot, false, invCurr)}</div>
+                          <UsdLkrHint amount={tot} currency={invCurr} />
                         </td>
                         <td className="px-4 py-3 text-right font-mono text-emerald-600">
-                          {paid > 0 ? formatCurrency(paid, false, invCurr) : '-'}
+                          <div>{paid > 0 ? formatCurrency(paid, false, invCurr) : '-'}</div>
+                          {paid > 0 && <UsdLkrHint amount={paid} currency={invCurr} />}
                         </td>
                         <td className="px-4 py-3 text-right font-mono font-black text-rose-600 dark:text-rose-400">
-                          {formatCurrency(due, false, invCurr)}
+                          <div>{formatCurrency(due, false, invCurr)}</div>
+                          <UsdLkrHint amount={due} currency={invCurr} />
                         </td>
                         <td className="px-3 py-3 text-center">
                           <TraceabilityDropdown
@@ -1575,13 +1591,16 @@ export const ReceivablesHub: React.FC = () => {
                           {pi.dueDate ? formatDate(pi.dueDate) : '-'}
                         </td>
                         <td className="px-4 py-3 text-right font-mono font-bold text-primary">
-                          {formatCurrency(tot, false, piCurrency)}
+                          <div>{formatCurrency(tot, false, piCurrency)}</div>
+                          <UsdLkrHint amount={tot} currency={piCurrency} />
                         </td>
                         <td className="px-4 py-3 text-right font-mono text-emerald-600">
-                          {paid > 0 ? formatCurrency(paid, false, piCurrency) : '-'}
+                          <div>{paid > 0 ? formatCurrency(paid, false, piCurrency) : '-'}</div>
+                          {paid > 0 && <UsdLkrHint amount={paid} currency={piCurrency} />}
                         </td>
                         <td className="px-4 py-3 text-right font-mono font-black text-rose-600 dark:text-rose-400">
-                          {formatCurrency(due, false, piCurrency)}
+                          <div>{formatCurrency(due, false, piCurrency)}</div>
+                          <UsdLkrHint amount={due} currency={piCurrency} />
                         </td>
                         <td className="px-3 py-3 text-center">
                           <div className="flex justify-center" onClick={(e) => e.stopPropagation()}>
@@ -1764,7 +1783,8 @@ export const ReceivablesHub: React.FC = () => {
                         </div>
                       </td>
                       <td className="px-4 py-3 text-right font-mono font-black text-emerald-600 dark:text-emerald-400">
-                        {formatCurrency(Number(rec.amount || 0), false, recCurrency)}
+                        <div>{formatCurrency(Number(rec.amount || 0), false, recCurrency)}</div>
+                        <UsdLkrHint amount={Number(rec.amount || 0)} currency={recCurrency} />
                       </td>
                       <td className="px-4 py-3 text-secondary">
                         <span className="px-2 py-0.5 rounded-none bg-surface2 border border-theme-subtle text-[11px] font-medium">
@@ -1899,6 +1919,7 @@ export const ReceivablesHub: React.FC = () => {
                     <span className="font-mono font-bold text-primary text-sm">
                       {formatCurrency(invTotal, false, modalCurrency)}
                     </span>
+                    <UsdLkrHint amount={invTotal} currency={modalCurrency} />
                   </div>
                   {invPaid > 0 && (
                     <div>
@@ -1906,6 +1927,7 @@ export const ReceivablesHub: React.FC = () => {
                       <span className="font-mono font-bold text-emerald-600 text-sm">
                         {formatCurrency(invPaid, false, modalCurrency)}
                       </span>
+                      <UsdLkrHint amount={invPaid} currency={modalCurrency} />
                     </div>
                   )}
                   <div className="text-right">
@@ -1913,6 +1935,7 @@ export const ReceivablesHub: React.FC = () => {
                     <span className="font-mono font-black text-rose-600 text-base">
                       {formatCurrency(balanceDue, false, modalCurrency)}
                     </span>
+                    <UsdLkrHint amount={balanceDue} currency={modalCurrency} />
                   </div>
                 </div>
               </div>

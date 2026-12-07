@@ -17,6 +17,7 @@ import { useQuotations, useLeads, useCustomers, useInvoices, useFinishedGoodsOrd
 import { TraceabilityDropdown, TraceNode } from '@/components/TraceabilityDropdown'
 import { useTaxProfiles } from '@/hooks/useFinance'
 import { formatCurrency, formatDate } from '@/lib/utils'
+import { UsdLkrHint } from '@/components/ui/UsdLkrHint'
 import { exportPdf } from '@/lib/exportPdf'
 import { deleteQuotation, updateQuotationStatus, submitQuotationForApproval, approveQuotation, rejectQuotation, createWorkOrder, createInvoice, fetchCustomerGRNs, createCustomerGRN, fetchWorkOrders, createFinishedGoodsOrder, fetchPaymentReceipts } from '@/lib/api'
 import { Banknote, Mail, AlertCircle, Camera, ShoppingBag, Receipt, UserCheck, Shield, Users, GitBranch, FileCheck, Info, ShieldCheck, Truck, Paperclip } from 'lucide-react'
@@ -2931,21 +2932,25 @@ export const Quotations: React.FC = () => {
                             <span className="font-mono font-bold text-xs text-primary">
                               {formatCurrency(Number(latestMain?.totalAmount || displayQ?.totalAmount || parsed.total || 0), false, quoteCurrency)}
                             </span>
+                            <UsdLkrHint amount={Number(latestMain?.totalAmount || displayQ?.totalAmount || parsed.total || 0)} currency={quoteCurrency} />
                             {totalAdv > 0 && latestRec && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setActivePrintReceipt({
-                                    ...latestRec,
-                                    totalQuoted: Number(latestMain?.totalAmount || latestMain?.customAmount || 0)
-                                  });
-                                  setPrintReceiptModalOpen(true);
-                                }}
-                                className="inline-flex items-center gap-1 text-[10px] font-mono font-medium px-1.5 py-0.2 rounded-none bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500/25 transition-colors mt-0.5"
-                                title={`View Advance Payment: ${formatCurrency(totalAdv, false, quoteCurrency)}`}
-                              >
-                                <Receipt size={9} /> Adv: {formatCurrency(totalAdv, false, quoteCurrency)}
-                              </button>
+                              <div className="flex flex-col items-end">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setActivePrintReceipt({
+                                      ...latestRec,
+                                      totalQuoted: Number(latestMain?.totalAmount || latestMain?.customAmount || 0)
+                                    });
+                                    setPrintReceiptModalOpen(true);
+                                  }}
+                                  className="inline-flex items-center gap-1 text-[10px] font-mono font-medium px-1.5 py-0.2 rounded-none bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500/25 transition-colors mt-0.5"
+                                  title={`View Advance Payment: ${formatCurrency(totalAdv, false, quoteCurrency)}`}
+                                >
+                                  <Receipt size={9} /> Adv: {formatCurrency(totalAdv, false, quoteCurrency)}
+                                </button>
+                                <UsdLkrHint amount={totalAdv} currency={quoteCurrency} />
+                              </div>
                             )}
                           </div>
                         </td>
@@ -3466,19 +3471,22 @@ export const Quotations: React.FC = () => {
                     )}
 
                     {totalAdv > 0 && latestRec && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActivePrintReceipt({
-                            ...latestRec,
-                            totalQuoted: Number(latestMain?.totalAmount || latestMain?.customAmount || 0)
-                          });
-                          setPrintReceiptModalOpen(true);
-                        }}
-                        className="inline-flex items-center gap-1 text-[10px] font-mono font-medium px-2 py-0.5 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30"
-                      >
-                        <Receipt size={10} /> Adv: {formatCurrency(totalAdv, false, quoteCurrency)}
-                      </button>
+                      <div className="inline-flex flex-col items-start">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActivePrintReceipt({
+                              ...latestRec,
+                              totalQuoted: Number(latestMain?.totalAmount || latestMain?.customAmount || 0)
+                            });
+                            setPrintReceiptModalOpen(true);
+                          }}
+                          className="inline-flex items-center gap-1 text-[10px] font-mono font-medium px-2 py-0.5 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30"
+                        >
+                          <Receipt size={10} /> Adv: {formatCurrency(totalAdv, false, quoteCurrency)}
+                        </button>
+                        <UsdLkrHint amount={totalAdv} currency={quoteCurrency} />
+                      </div>
                     )}
                   </div>
                 </div>
@@ -3490,6 +3498,7 @@ export const Quotations: React.FC = () => {
                     <span className="text-sm font-bold font-mono text-primary block">
                       {formatCurrency(Number(latestMain?.totalAmount || displayQ?.totalAmount || parsed.total || 0), false, quoteCurrency)}
                     </span>
+                    <UsdLkrHint amount={Number(latestMain?.totalAmount || displayQ?.totalAmount || parsed.total || 0)} currency={quoteCurrency} />
                   </div>
 
                   {group.isDeleted ? (

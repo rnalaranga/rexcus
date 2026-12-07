@@ -8,6 +8,7 @@ import { Modal } from '@/components/ui/Modal'
 import { useCustomers, useDeals, useFollowups, useLeads, useQuotations } from '@/hooks/useData'
 import { updateCustomer, fetchCustomer, fetchAllCustomerGRNs, addInvoicePayment, deleteInvoice } from '@/lib/api'
 import { formatCurrency, formatDate, relativeTime, openDataUriOrUrl } from '@/lib/utils'
+import { UsdLkrHint } from '@/components/ui/UsdLkrHint'
 import { useAccounts } from '@/hooks/useFinance'
 import { useDialog } from '@/components/ui/DialogProvider'
 import { useAuth } from '@/contexts/AuthContext'
@@ -582,6 +583,7 @@ export const CustomerDetail: React.FC = () => {
                 <p className="text-lg font-black text-primary mt-0.5">
                   {formatCurrency(Number(customer.totalInvoiced || customer.lifetimeValue || 0) || liveInvoiceSummary.invoiced, true, custCurrency)}
                 </p>
+                <UsdLkrHint amount={Number(customer.totalInvoiced || customer.lifetimeValue || 0) || liveInvoiceSummary.invoiced} currency={custCurrency} />
                 <p className="text-[10px] text-muted font-mono">{customerInvoices.length} Invoices Recorded</p>
               </div>
               <div>
@@ -589,6 +591,7 @@ export const CustomerDetail: React.FC = () => {
                 <p className="text-lg font-black text-emerald-600 dark:text-emerald-400 mt-0.5">
                   {formatCurrency(Number(customer.totalCollected ?? customer.totalRevenue ?? 0) || liveInvoiceSummary.collected, true, custCurrency)}
                 </p>
+                <UsdLkrHint amount={Number(customer.totalCollected ?? customer.totalRevenue ?? 0) || liveInvoiceSummary.collected} currency={custCurrency} />
                 <p className="text-[10px] text-muted">Settled Payments</p>
               </div>
               <div>
@@ -596,6 +599,7 @@ export const CustomerDetail: React.FC = () => {
                 <p className={`text-lg font-black mt-0.5 ${(Number(customer.outstandingBalance ?? ledgerData.balance ?? 0) || liveInvoiceSummary.outstanding) > 0 ? 'text-rex-600 dark:text-rex-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
                   {formatCurrency(Number(customer.outstandingBalance ?? ledgerData.balance ?? 0) || liveInvoiceSummary.outstanding, true, custCurrency)}
                 </p>
+                <UsdLkrHint amount={Number(customer.outstandingBalance ?? ledgerData.balance ?? 0) || liveInvoiceSummary.outstanding} currency={custCurrency} />
                 {Number(customer.overdueBalance || 0) > 0 ? (
                   <p className="text-[10px] text-red-500 font-bold">
                     Overdue: {formatCurrency(customer.overdueBalance, true, custCurrency)}
@@ -616,6 +620,7 @@ export const CustomerDetail: React.FC = () => {
                 <p className="text-lg font-bold text-primary mt-0.5">
                   {Number(customer.creditLimit || 0) > 0 ? formatCurrency(customer.creditLimit, true, custCurrency) : 'No Limit'}
                 </p>
+                {Number(customer.creditLimit || 0) > 0 && <UsdLkrHint amount={customer.creditLimit} currency={custCurrency} />}
                 {Number(customer.creditLimit || 0) > 0 ? (
                   <div className="mt-1">
                     <div className="w-full bg-surface2 h-1.5 overflow-hidden border border-theme-subtle">
@@ -806,6 +811,7 @@ export const CustomerDetail: React.FC = () => {
                         <p className="text-xs font-mono font-bold text-primary">
                           {formatCurrency(totalAmt, false, custCurrency)}
                         </p>
+                        <UsdLkrHint amount={totalAmt} currency={custCurrency} />
                         {so.targetDeliveryDate && (
                           <p className="text-[10px] text-secondary mt-0.5">
                             Due {formatDate(so.targetDeliveryDate)}
@@ -878,10 +884,14 @@ export const CustomerDetail: React.FC = () => {
                         <p className="text-xs font-mono font-bold text-primary">
                           {formatCurrency(totalAmt, false, custCurrency)}
                         </p>
+                        <UsdLkrHint amount={totalAmt} currency={custCurrency} />
                         {balDue > 0 && (
-                          <p className="text-[10px] font-mono text-rex-600 dark:text-rex-400 font-semibold mt-0.5">
-                            Due: {formatCurrency(balDue, false, custCurrency)}
-                          </p>
+                          <>
+                            <p className="text-[10px] font-mono text-rex-600 dark:text-rex-400 font-semibold mt-0.5">
+                              Due: {formatCurrency(balDue, false, custCurrency)}
+                            </p>
+                            <UsdLkrHint amount={balDue} currency={custCurrency} />
+                          </>
                         )}
                       </div>
                     </div>
@@ -1239,16 +1249,21 @@ export const CustomerDetail: React.FC = () => {
                           ) : '-'}
                         </td>
                         <td className="px-4 py-3 text-right font-mono font-bold text-primary">
-                          {formatCurrency(totalAmt, false, custCurrency)}
+                          <div>{formatCurrency(totalAmt, false, custCurrency)}</div>
+                          <UsdLkrHint amount={totalAmt} currency={custCurrency} />
                         </td>
                         <td className="px-4 py-3 text-right font-mono font-semibold text-emerald-600 dark:text-emerald-400">
-                          {paidAmt > 0 ? formatCurrency(paidAmt, false, custCurrency) : '-'}
+                          <div>{paidAmt > 0 ? formatCurrency(paidAmt, false, custCurrency) : '-'}</div>
+                          {paidAmt > 0 && <UsdLkrHint amount={paidAmt} currency={custCurrency} />}
                         </td>
                         <td className="px-4 py-3 text-right font-mono font-bold">
                           {balDue > 0 ? (
-                            <span className={isOverdue ? 'text-red-600 dark:text-red-400' : 'text-rex-600 dark:text-rex-400'}>
-                              {formatCurrency(balDue, false, custCurrency)}
-                            </span>
+                            <>
+                              <span className={isOverdue ? 'text-red-600 dark:text-red-400' : 'text-rex-600 dark:text-rex-400'}>
+                                {formatCurrency(balDue, false, custCurrency)}
+                              </span>
+                              <UsdLkrHint amount={balDue} currency={custCurrency} />
+                            </>
                           ) : (
                             <span className="text-emerald-600 font-normal">Rs. 0.00</span>
                           )}
@@ -1383,7 +1398,7 @@ export const CustomerDetail: React.FC = () => {
                   {canRecordPayment && (
                     <Button variant="primary" size="sm" onClick={() => setShowPaymentModal(true)}>Record Payment</Button>
                   )}
-                  <div className="ml-4 pl-4 border-l border-theme-subtle"><span className="text-muted uppercase tracking-widest text-[9px] mr-2">Outstanding</span> <span className="font-bold text-rex-600 dark:text-rex-400">{formatCurrency(ledgerData.balance || 0, true, custCurrency)}</span></div>
+                  <div className="ml-4 pl-4 border-l border-theme-subtle text-right"><span className="text-muted uppercase tracking-widest text-[9px] mr-2">Outstanding</span> <span className="font-bold text-rex-600 dark:text-rex-400">{formatCurrency(ledgerData.balance || 0, true, custCurrency)}</span><UsdLkrHint amount={ledgerData.balance || 0} currency={custCurrency} /></div>
                 </div>
               </div>
               <div className="overflow-x-auto">
@@ -1473,6 +1488,7 @@ export const CustomerDetail: React.FC = () => {
                       <div className="text-right">
                         <p className="text-[10px] uppercase tracking-wider text-muted font-bold mb-0.5">Amount</p>
                         <p className="text-sm font-black text-primary font-mono">{formatCurrency(Number(q.totalAmount || 0), false, custCurrency)}</p>
+                        <UsdLkrHint amount={Number(q.totalAmount || 0)} currency={custCurrency} />
                       </div>
                       <Button variant="ghost" size="sm" onClick={() => navigate(`/crm/quotations/new/${q.leadId || id}?quoteId=${q.id}`)} className="opacity-0 group-hover:opacity-100 transition-opacity">
                         Open <ArrowRight size={14} className="ml-1" />
@@ -1595,7 +1611,8 @@ export const CustomerDetail: React.FC = () => {
                         </div>
                       </td>
                       <td className="px-4 py-3 text-right font-mono font-bold text-primary">
-                        {formatCurrency(Number(po.totalAmount || 0), false, po.currency || custCurrency)}
+                        <div>{formatCurrency(Number(po.totalAmount || 0), false, po.currency || custCurrency)}</div>
+                        <UsdLkrHint amount={Number(po.totalAmount || 0)} currency={po.currency || custCurrency} />
                       </td>
                       <td className="px-4 py-3 text-center">
                         <span className="inline-block px-2 py-0.5 text-[10px] font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
@@ -1643,7 +1660,8 @@ export const CustomerDetail: React.FC = () => {
                         </div>
                       </td>
                       <td className="px-4 py-3 text-right font-mono font-bold text-primary">
-                        {formatCurrency(Number(po.totalAmount || 0), false, po.currency || custCurrency)}
+                        <div>{formatCurrency(Number(po.totalAmount || 0), false, po.currency || custCurrency)}</div>
+                        <UsdLkrHint amount={Number(po.totalAmount || 0)} currency={po.currency || custCurrency} />
                       </td>
                       <td className="px-4 py-3 text-center">
                         <span className="inline-block px-2 py-0.5 text-[10px] font-semibold bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/30">

@@ -16,6 +16,7 @@ import { TraceabilityDropdown, TraceNode } from '@/components/TraceabilityDropdo
 import { useTaxProfiles, useAccounts } from '@/hooks/useFinance'
 import { updateInvoice, deleteInvoice, changeInvoiceNumber, uploadFileToStorage } from '@/lib/api'
 import { formatCurrency, relativeTime } from '@/lib/utils'
+import { UsdLkrHint } from '@/components/ui/UsdLkrHint'
 import { useSettings } from '@/contexts/SettingsContext'
 import { useAuth } from '@/contexts/AuthContext'
 import { SendDocumentEmailModal } from '@/components/SendDocumentEmailModal'
@@ -825,9 +826,11 @@ export const Invoices: React.FC = () => {
           <span className="font-mono font-semibold text-primary text-sm">
             {formatCurrency(Number(val || item.amount || 0), false, item.currency || 'LKR')}
           </span>
+          <UsdLkrHint amount={Number(val || item.amount || 0)} currency={item.currency || 'LKR'} />
           {Number(item.taxAmount || item.tax || 0) > 0 && (
             <div className="text-[10px] text-muted font-mono">
               Tax: {formatCurrency(Number(item.taxAmount || item.tax || 0), false, item.currency || 'LKR')}
+              <UsdLkrHint amount={Number(item.taxAmount || item.tax || 0)} currency={item.currency || 'LKR'} />
             </div>
           )}
         </div>
@@ -848,6 +851,7 @@ export const Invoices: React.FC = () => {
               <span className="text-[10px] text-muted font-mono">
                 Paid: {formatCurrency(pay.paid || pay.total, false, invCurr)}
               </span>
+              <UsdLkrHint amount={pay.paid || pay.total} currency={invCurr} />
             </div>
           );
         }
@@ -870,6 +874,7 @@ export const Invoices: React.FC = () => {
                 </span>
               )}
             </div>
+            <UsdLkrHint amount={pay.due} currency={invCurr} />
 
             {/* Paid breakdown & mini progress bar */}
             <div className="flex items-center justify-between text-[10px] text-muted font-mono">
@@ -1415,7 +1420,10 @@ export const Invoices: React.FC = () => {
                       <div className="bg-surface2/60 border border-theme-subtle rounded-xl p-3 mb-4 space-y-1.5 text-xs">
                         <div className="flex justify-between text-muted">
                           <span>Total Amount:</span>
-                          <span className="font-mono font-bold text-primary">{formatCurrency(invTotal, false, invCurr)}</span>
+                          <div className="text-right">
+                            <span className="font-mono font-bold text-primary">{formatCurrency(invTotal, false, invCurr)}</span>
+                            <UsdLkrHint amount={invTotal} currency={invCurr} />
+                          </div>
                         </div>
                         {Number(viewInvoice.discountAmount || 0) > 0 && (
                           <div className="flex justify-between text-muted">
@@ -1427,13 +1435,19 @@ export const Invoices: React.FC = () => {
                         )}
                         <div className="flex justify-between text-muted">
                           <span>Paid to Date:</span>
-                          <span className="font-mono font-bold text-emerald-600">{formatCurrency(invPaid, false, invCurr)}</span>
+                          <div className="text-right">
+                            <span className="font-mono font-bold text-emerald-600">{formatCurrency(invPaid, false, invCurr)}</span>
+                            <UsdLkrHint amount={invPaid} currency={invCurr} />
+                          </div>
                         </div>
                         <div className="flex justify-between text-muted border-t border-theme-subtle/50 pt-1.5">
                           <span className="font-semibold text-secondary">Balance Due:</span>
-                          <span className={`font-mono font-bold ${invBalance > 0 ? 'text-amber-500' : 'text-emerald-500'}`}>
-                            {formatCurrency(invBalance, false, invCurr)}
-                          </span>
+                          <div className="text-right">
+                            <span className={`font-mono font-bold ${invBalance > 0 ? 'text-amber-500' : 'text-emerald-500'}`}>
+                              {formatCurrency(invBalance, false, invCurr)}
+                            </span>
+                            <UsdLkrHint amount={invBalance} currency={invCurr} />
+                          </div>
                         </div>
                       </div>
 
@@ -1447,7 +1461,10 @@ export const Invoices: React.FC = () => {
                                 <div className="min-w-0 flex-1">
                                   <div className="flex justify-between items-start mb-1">
                                     <p className="text-xs font-bold">{p.date ? new Date(p.date).toLocaleDateString() : 'N/A'}</p>
-                                    <span className="font-mono font-bold text-emerald-600 text-xs">{formatCurrency(Number(p.amount) || 0, false, paymentCur)}</span>
+                                    <div className="text-right">
+                                      <span className="font-mono font-bold text-emerald-600 text-xs">{formatCurrency(Number(p.amount) || 0, false, paymentCur)}</span>
+                                      <UsdLkrHint amount={Number(p.amount) || 0} currency={paymentCur} />
+                                    </div>
                                   </div>
                                   <p className="text-[10px] text-muted uppercase">{p.method || 'Cash'} {p.reference ? `- Ref: ${p.reference}` : ''}</p>
                                   {p.receiptNo && (

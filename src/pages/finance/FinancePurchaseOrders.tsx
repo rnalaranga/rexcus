@@ -20,6 +20,7 @@ import { usePurchaseOrders, useGRNs, useBills } from '@/hooks/usePurchasing'
 import { useSuppliers } from '@/hooks/useData'
 import { getPaymentVouchers } from '@/lib/api'
 import { formatCurrency, formatDate } from '@/lib/utils'
+import { UsdLkrHint } from '@/components/ui/UsdLkrHint'
 import { printElement } from '@/lib/printElement'
 import { exportToPdf } from '@/lib/exportToPdf'
 
@@ -291,6 +292,7 @@ export const FinancePurchaseOrders: React.FC = () => {
               )}
               <span className="text-xs font-black text-primary">{fmtAmt(Number(v || 0))}</span>
             </div>
+            <UsdLkrHint amount={Number(v || 0)} currency={row.currency} />
             {(row.taxProfileId || taxRate > 0) && (
               <div>
                 <span className="inline-block px-1.5 py-0.2 rounded text-[9px] bg-surface2 text-muted border border-theme-subtle">
@@ -322,11 +324,13 @@ export const FinancePurchaseOrders: React.FC = () => {
                 >
                   Adv Paid: {fmtAmt(advPaid, true)}
                 </button>
+                <UsdLkrHint amount={advPaid} currency={row.currency} />
               </div>
             )}
             {billPaid > 0 && billPaid > advPaid && (
               <div className="text-[9.5px] text-blue-600 font-semibold">
-                Bill Paid: {fmtAmt(billPaid, true)}
+                <div>Bill Paid: {fmtAmt(billPaid, true)}</div>
+                <UsdLkrHint amount={billPaid} currency={row.currency} />
               </div>
             )}
           </div>

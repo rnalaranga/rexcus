@@ -11,6 +11,7 @@ import { GlassCard } from '@/components/ui/GlassCard';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { formatCurrency } from '@/lib/utils';
+import { UsdLkrHint } from '@/components/ui/UsdLkrHint';
 import { useSettings } from '@/contexts/SettingsContext';
 import { fetchAdvancedReport, fetchCustomers, fetchAccountLedgerReport, fetchSuppliers } from '@/lib/api';
 import { AccountAutocomplete } from '@/components/ui/AccountAutocomplete';
@@ -611,21 +612,41 @@ export const FinancialReports: React.FC = () => {
                     )}
                   </td>
                   <td className="py-2 px-2 font-mono text-[11px] text-slate-600">{r.poNo || '—'}</td>
-                  <td className="py-2 px-2 text-right font-mono">{formatCurrency(r.subtotal, false, r.currency || 'LKR')}</td>
+                  <td className="py-2 px-2 text-right font-mono">
+                    <div>{formatCurrency(r.subtotal, false, r.currency || 'LKR')}</div>
+                    <UsdLkrHint amount={r.subtotal} currency={r.currency || 'LKR'} />
+                  </td>
                   <td className="py-2 px-2 text-right font-mono text-amber-700 font-medium">
-                    {r.ssclAmount > 0 ? formatCurrency(r.ssclAmount, false, r.currency || 'LKR') : '—'}
+                    {r.ssclAmount > 0 ? (
+                      <>
+                        <div>{formatCurrency(r.ssclAmount, false, r.currency || 'LKR')}</div>
+                        <UsdLkrHint amount={r.ssclAmount} currency={r.currency || 'LKR'} />
+                      </>
+                    ) : '—'}
                   </td>
                   <td className="py-2 px-2 text-right font-mono text-emerald-700 font-medium">
-                    {r.vatAmount > 0 ? formatCurrency(r.vatAmount, false, r.currency || 'LKR') : '—'}
+                    {r.vatAmount > 0 ? (
+                      <>
+                        <div>{formatCurrency(r.vatAmount, false, r.currency || 'LKR')}</div>
+                        <UsdLkrHint amount={r.vatAmount} currency={r.currency || 'LKR'} />
+                      </>
+                    ) : '—'}
                   </td>
                   <td className="py-2 px-2 text-right font-mono font-bold text-slate-900">
-                    {formatCurrency(r.total, false, r.currency || 'LKR')}
+                    <div>{formatCurrency(r.total, false, r.currency || 'LKR')}</div>
+                    <UsdLkrHint amount={r.total} currency={r.currency || 'LKR'} />
                   </td>
                   <td className="py-2 px-2 text-right font-mono text-emerald-600">
-                    {r.paidAmount > 0 ? formatCurrency(r.paidAmount, false, r.currency || 'LKR') : '—'}
+                    {r.paidAmount > 0 ? (
+                      <>
+                        <div>{formatCurrency(r.paidAmount, false, r.currency || 'LKR')}</div>
+                        <UsdLkrHint amount={r.paidAmount} currency={r.currency || 'LKR'} />
+                      </>
+                    ) : '—'}
                   </td>
                   <td className="py-2 px-3 text-right font-mono font-black text-rose-700">
-                    {formatCurrency(r.balanceDue, false, r.currency || 'LKR')}
+                    <div>{formatCurrency(r.balanceDue, false, r.currency || 'LKR')}</div>
+                    <UsdLkrHint amount={r.balanceDue} currency={r.currency || 'LKR'} />
                   </td>
                   <td className="py-2 px-2 text-center text-[10.5px] font-semibold whitespace-nowrap">
                     <span className={`px-1.5 py-0.5 rounded ${
@@ -1294,24 +1315,49 @@ export const FinancialReports: React.FC = () => {
                             <td className="py-2 px-2 font-mono text-[11px] text-slate-600">{r.customerVat || '—'}</td>
                             <td className="py-2 px-2 font-mono text-[11px] text-slate-700 font-semibold">{r.orderNo || '—'}</td>
                             <td className="py-2 px-2 font-mono text-[11px] text-slate-600">{r.poNo || '—'}</td>
-                            <td className="py-2 px-2 text-right font-mono">{formatCurrency(r.subtotal, false, r.currency || 'LKR')}</td>
+                            <td className="py-2 px-2 text-right font-mono">
+                              <div>{formatCurrency(r.subtotal, false, r.currency || 'LKR')}</div>
+                              <UsdLkrHint amount={r.subtotal} currency={r.currency || 'LKR'} />
+                            </td>
                             <td className="py-2 px-2 text-right font-mono text-amber-700 font-medium">
-                              {r.ssclAmount > 0 ? formatCurrency(r.ssclAmount, false, r.currency || 'LKR') : '—'}
+                              {r.ssclAmount > 0 ? (
+                                <>
+                                  <div>{formatCurrency(r.ssclAmount, false, r.currency || 'LKR')}</div>
+                                  <UsdLkrHint amount={r.ssclAmount} currency={r.currency || 'LKR'} />
+                                </>
+                              ) : '—'}
                             </td>
                             <td className="py-2 px-2 text-right font-mono text-emerald-700 font-medium">
-                              {r.vatAmount > 0 ? formatCurrency(r.vatAmount, false, r.currency || 'LKR') : '—'}
+                              {r.vatAmount > 0 ? (
+                                <>
+                                  <div>{formatCurrency(r.vatAmount, false, r.currency || 'LKR')}</div>
+                                  <UsdLkrHint amount={r.vatAmount} currency={r.currency || 'LKR'} />
+                                </>
+                              ) : '—'}
                             </td>
                             <td className="py-2 px-2 text-right font-mono text-slate-600">
-                              {r.taxAmount > 0 ? formatCurrency(r.taxAmount, false, r.currency || 'LKR') : '—'}
+                              {r.taxAmount > 0 ? (
+                                <>
+                                  <div>{formatCurrency(r.taxAmount, false, r.currency || 'LKR')}</div>
+                                  <UsdLkrHint amount={r.taxAmount} currency={r.currency || 'LKR'} />
+                                </>
+                              ) : '—'}
                             </td>
                             <td className="py-2 px-2 text-right font-mono font-bold text-slate-900">
-                              {formatCurrency(r.total, false, r.currency || 'LKR')}
+                              <div>{formatCurrency(r.total, false, r.currency || 'LKR')}</div>
+                              <UsdLkrHint amount={r.total} currency={r.currency || 'LKR'} />
                             </td>
                             <td className="py-2 px-2 text-right font-mono text-emerald-600">
-                              {r.paidAmount > 0 ? formatCurrency(r.paidAmount, false, r.currency || 'LKR') : '—'}
+                              {r.paidAmount > 0 ? (
+                                <>
+                                  <div>{formatCurrency(r.paidAmount, false, r.currency || 'LKR')}</div>
+                                  <UsdLkrHint amount={r.paidAmount} currency={r.currency || 'LKR'} />
+                                </>
+                              ) : '—'}
                             </td>
                             <td className="py-2 px-3 text-right font-mono font-black text-rose-700">
-                              {formatCurrency(r.balanceDue, false, r.currency || 'LKR')}
+                              <div>{formatCurrency(r.balanceDue, false, r.currency || 'LKR')}</div>
+                              <UsdLkrHint amount={r.balanceDue} currency={r.currency || 'LKR'} />
                             </td>
                             <td className="py-2 px-2 text-center">
                               <span className={`inline-block px-2 py-0.5 rounded text-[9px] font-bold uppercase ${

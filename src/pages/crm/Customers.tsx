@@ -12,6 +12,7 @@ import { PageHelpButton } from '@/components/help/PageHelpButton'
 import { useCustomers } from '@/hooks/useData'
 import { createCustomer, deleteCustomer } from '@/lib/api'
 import { formatCurrency, relativeTime, toMySQLDate } from '@/lib/utils'
+import { UsdLkrHint } from '@/components/ui/UsdLkrHint'
 
 type StatusFilter  = 'all' | 'active' | 'vip' | 'prospect' | 'inactive'
 type SegmentFilter = 'all' | 'enterprise' | 'sme' | 'retail'
@@ -98,9 +99,9 @@ export const Customers: React.FC = () => {
     { key: 'email',    header: 'Contact',  width: '180px', render: (_, row) => <div className="text-xs text-secondary truncate">{row.email}<br/><span className="text-[10px] text-muted">{row.phone}</span></div> },
     { key: 'status',   header: 'Status',   width: '90px',  render: v => <Badge value={String(v)} size="sm" /> },
     { key: 'segment',  header: 'Segment',  width: '90px',  render: v => <Badge value={String(v)} size="sm" /> },
-    { key: 'totalInvoiced', header: 'Total Invoiced', align: 'right', sortable: true, render: (v, row) => <span className="text-xs font-mono font-semibold text-primary">{formatCurrency(Number(v || row.lifetimeValue || 0), true, (row.isForeign || String(row.currency || '').toUpperCase() === 'USD') ? 'USD' : (row.currency || 'LKR'))}</span> },
-    { key: 'totalCollected', header: 'Total Collected', align: 'right', sortable: true, render: (v, row) => <span className="text-xs font-mono font-semibold text-emerald-600 dark:text-emerald-400">{formatCurrency(Number(v || row.totalRevenue || 0), true, (row.isForeign || String(row.currency || '').toUpperCase() === 'USD') ? 'USD' : (row.currency || 'LKR'))}</span> },
-    { key: 'outstandingBalance', header: 'Outstanding', align: 'right', sortable: true, render: (v, row) => <span className={`text-xs font-mono font-bold ${Number(v || 0) > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-muted'}`}>{formatCurrency(Number(v || 0), true, (row.isForeign || String(row.currency || '').toUpperCase() === 'USD') ? 'USD' : (row.currency || 'LKR'))}</span> },
+    { key: 'totalInvoiced', header: 'Total Invoiced', align: 'right', sortable: true, render: (v, row) => { const cur = (row.isForeign || String(row.currency || '').toUpperCase() === 'USD') ? 'USD' : (row.currency || 'LKR'); const amt = Number(v || row.lifetimeValue || 0); return <div><span className="text-xs font-mono font-semibold text-primary">{formatCurrency(amt, true, cur)}</span><UsdLkrHint amount={amt} currency={cur} /></div>; } },
+    { key: 'totalCollected', header: 'Total Collected', align: 'right', sortable: true, render: (v, row) => { const cur = (row.isForeign || String(row.currency || '').toUpperCase() === 'USD') ? 'USD' : (row.currency || 'LKR'); const amt = Number(v || row.totalRevenue || 0); return <div><span className="text-xs font-mono font-semibold text-emerald-600 dark:text-emerald-400">{formatCurrency(amt, true, cur)}</span><UsdLkrHint amount={amt} currency={cur} /></div>; } },
+    { key: 'outstandingBalance', header: 'Outstanding', align: 'right', sortable: true, render: (v, row) => { const cur = (row.isForeign || String(row.currency || '').toUpperCase() === 'USD') ? 'USD' : (row.currency || 'LKR'); const amt = Number(v || 0); return <div><span className={`text-xs font-mono font-bold ${amt > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-muted'}`}>{formatCurrency(amt, true, cur)}</span><UsdLkrHint amount={amt} currency={cur} /></div>; } },
     
     { key: 'lastOrder', header: 'Last Order', sortable: true, render: v => <span className="text-xs text-muted">{relativeTime(String(v))}</span> },
     { key: 'actions', header: '', align: 'right', render: (_, row) => (

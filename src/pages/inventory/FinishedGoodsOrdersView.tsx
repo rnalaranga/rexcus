@@ -16,6 +16,7 @@ import { Modal } from '@/components/ui/Modal'
 import { SearchBar } from '@/components/ui/SearchBar'
 import { Pagination } from '@/components/ui/Pagination'
 import { formatCurrency, formatDate } from '@/lib/utils'
+import { UsdLkrHint } from '@/components/ui/UsdLkrHint'
 import { useFinishedGoodsOrders, useInventory, useCustomers, useLeads, useQuotations, useInvoices, invalidateDataCache } from '@/hooks/useData'
 import { useSettings } from '@/contexts/SettingsContext'
 import { useTaxProfiles } from '@/hooks/useFinance'
@@ -4377,6 +4378,7 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
                                 <span className="font-mono font-bold text-xs text-primary">
                                   {formatCurrency(order.totalPrice, false, orderCurrency)}
                                 </span>
+                                <UsdLkrHint amount={order.totalPrice} currency={orderCurrency} />
                                 {isReworkRow && (
                                   <button
                                     type="button"
@@ -4451,14 +4453,17 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
                             );
                           })()}
                           {linkedProforma && (
-                            <button
-                              type="button"
-                              onClick={() => handleOpenPrintProforma(linkedProforma, order)}
-                              className="text-[10px] font-mono font-bold px-1.5 py-0.5 bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-500/30 hover:bg-blue-500/25 flex items-center gap-1 transition-colors mt-0.5"
-                              title={`Advance Proforma: ${linkedProforma.invoiceNo || linkedProforma.id}`}
-                            >
-                              <FileText size={10} /> Proforma: {formatCurrency(Number(linkedProforma.total || 0), false, (isOrderUSD || linkedProforma.currency === 'USD' || linkedProforma.currency === '$') ? 'USD' : (linkedProforma.currency || orderCurrency))}
-                            </button>
+                            <div className="flex flex-col items-end">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenPrintProforma(linkedProforma, order)}
+                                className="text-[10px] font-mono font-bold px-1.5 py-0.5 bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-500/30 hover:bg-blue-500/25 flex items-center gap-1 transition-colors mt-0.5"
+                                title={`Advance Proforma: ${linkedProforma.invoiceNo || linkedProforma.id}`}
+                              >
+                                <FileText size={10} /> Proforma: {formatCurrency(Number(linkedProforma.total || 0), false, (isOrderUSD || linkedProforma.currency === 'USD' || linkedProforma.currency === '$') ? 'USD' : (linkedProforma.currency || orderCurrency))}
+                              </button>
+                              <UsdLkrHint amount={Number(linkedProforma.total || 0)} currency={(isOrderUSD || linkedProforma.currency === 'USD' || linkedProforma.currency === '$') ? 'USD' : (linkedProforma.currency || orderCurrency)} />
+                            </div>
                           )}
                         </div>
                       </td>
@@ -5882,9 +5887,12 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
                     )}
                     <div className="flex justify-between text-sm font-black text-emerald-600 dark:text-emerald-400 pt-1.5 border-t border-theme-subtle">
                       <span>Total Value:</span>
-                      <span>
-                        {formatCurrency(formData.totalPrice, false, formData.currency || 'LKR')}
-                      </span>
+                      <div className="text-right">
+                        <span>
+                          {formatCurrency(formData.totalPrice, false, formData.currency || 'LKR')}
+                        </span>
+                        <UsdLkrHint amount={formData.totalPrice} currency={formData.currency || 'LKR'} />
+                      </div>
                     </div>
                     {formData.isTaxInclusive && formData.taxAmount > 0 && (
                       <div className="text-[10px] text-indigo-600 dark:text-indigo-400 text-right font-medium italic">

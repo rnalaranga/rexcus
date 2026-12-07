@@ -1,6 +1,7 @@
 import { fetchCostCenters } from '@/lib/api';
 import { fetchFinanceDashboard } from '@/lib/api';
 ﻿import { useState, useEffect, useCallback } from 'react';
+import { setLiveExchangeRates } from '@/lib/utils';
 import { fetchAccounts, fetchTaxes, fetchJournals, fetchCashbook, CashbookData } from '@/lib/api';
 
 export function useAccounts() {
@@ -104,7 +105,9 @@ export function useCurrencies() {
     setLoading(true);
     try {
       const res = await fetch((import.meta.env.VITE_API_URL || '/api') + '/currencies').then(r => r.json());
-      setData(Array.isArray(res) ? res : []);
+      const arr = Array.isArray(res) ? res : [];
+      setLiveExchangeRates(arr);
+      setData(arr);
     } catch (e) { console.error(e); }
     setLoading(false);
   }, []);
