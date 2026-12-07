@@ -120,24 +120,24 @@ const getStatusColor = (status?: string) => {
     case 'approved':
     case 'accepted':
     case 'won':
-      return 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30';
+      return 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/20';
     case 'po received':
-      return 'bg-teal-500/15 text-teal-700 dark:text-teal-300 border-teal-500/30 font-bold';
+      return 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/25 font-semibold';
     case 'po pending':
-      return 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30 font-bold';
+      return 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/25 font-semibold';
     case 'without po':
-      return 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30 font-bold';
+      return 'bg-surface2 text-secondary border-theme-subtle font-medium';
     case 'in production':
-      return 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-400 border-indigo-500/30';
+      return 'bg-blue-500/10 text-blue-700 dark:text-blue-400 border-blue-500/20';
     case 'sent':
-      return 'bg-blue-500/15 text-blue-700 dark:text-blue-400 border-blue-500/30';
+      return 'bg-surface2 text-secondary border-theme-subtle';
     case 'pending approval':
-      return 'bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30';
+      return 'bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/20';
     case 'rejected':
     case 'lost':
-      return 'bg-rose-500/15 text-rose-700 dark:text-rose-400 border-rose-500/30';
+      return 'bg-rose-500/10 text-rose-700 dark:text-rose-400 border-rose-500/20';
     default:
-      return 'bg-zinc-500/15 text-zinc-700 dark:text-zinc-400 border-zinc-500/30';
+      return 'bg-surface2 text-muted border-theme-subtle';
   }
 };
 
@@ -1753,10 +1753,10 @@ export const DesignerDashboard: React.FC = () => {
 
                   return (
                     <React.Fragment key={group.quoNo}>
-                      {/* ── PARENT ROW: QUOTATION ROW (Exact Quotations.tsx look, Price-Free) ── */}
+                      {/* ── PARENT ROW: QUOTATION ROW (Clean & Calm UX, Price-Free) ── */}
                       <tr className="hover:bg-surface2/40 transition-colors bg-surface">
                         {/* Quote # & Version */}
-                        <td className="px-3.5 py-2.5 whitespace-nowrap">
+                        <td className="px-3.5 py-3 whitespace-nowrap">
                           <div className="flex items-center gap-1.5 flex-nowrap">
                             <button
                               type="button"
@@ -1766,7 +1766,7 @@ export const DesignerDashboard: React.FC = () => {
                                   [group.quoNo]: !prev[group.quoNo],
                                 }))
                               }
-                              className="p-0.5 bg-surface2 hover:bg-surface3 text-muted hover:text-primary border border-theme-subtle rounded-none transition-colors"
+                              className="p-1 bg-surface2/60 hover:bg-surface2 text-muted hover:text-primary border border-theme-subtle rounded-md transition-colors"
                               title={
                                 isSubCollapsed
                                   ? 'Expand Work Order Sub-lines'
@@ -1796,13 +1796,13 @@ export const DesignerDashboard: React.FC = () => {
                                   },
                                 })
                               }
-                              className="font-mono font-bold text-xs text-rex-600 dark:text-rex-400 hover:underline hover:text-amber-500 cursor-pointer text-left transition-colors whitespace-nowrap"
+                              className="font-mono font-bold text-xs text-primary hover:underline cursor-pointer text-left transition-colors whitespace-nowrap"
                               title="Click to preview Quotation (Price-Free Technical Copy)"
                             >
                               {group.quoNo}
                             </button>
 
-                            <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-none bg-surface2 text-muted border border-theme-subtle shrink-0">
+                            <span className="text-[10.5px] font-mono text-muted shrink-0">
                               v{displayQ?.version || 1}
                             </span>
 
@@ -1816,7 +1816,7 @@ export const DesignerDashboard: React.FC = () => {
                                     customerName: group.leadCompany || group.leadName,
                                   })
                                 }
-                                className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.2 rounded-none bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/30 hover:bg-blue-500/20 transition-colors"
+                                className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded bg-surface2/70 text-secondary border border-theme-subtle hover:text-primary transition-colors"
                                 title="View Technical Drawings & Attachments"
                               >
                                 <Paperclip size={10} />
@@ -1833,7 +1833,7 @@ export const DesignerDashboard: React.FC = () => {
                                     title: `Sample Photos - Quotation ${group.quoNo}`,
                                   })
                                 }
-                                className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.2 rounded-none bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/30 hover:bg-amber-500/20 transition-colors"
+                                className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded bg-surface2/70 text-secondary border border-theme-subtle hover:text-primary transition-colors"
                                 title="View Sample Photos"
                               >
                                 <Camera size={10} />
@@ -1844,22 +1844,22 @@ export const DesignerDashboard: React.FC = () => {
                         </td>
 
                         {/* Sales Order & Customer PO */}
-                        <td className="px-3.5 py-2.5 whitespace-nowrap">
+                        <td className="px-3.5 py-3 whitespace-nowrap">
                           <div className="flex flex-col gap-1 items-start">
                             {quoteOrders.length > 0 ? (
                               <div className="flex items-center gap-1 flex-wrap">
                                 {quoteOrders.map((so: any) => (
                                   <span
                                     key={so.id}
-                                    className="inline-flex items-center gap-1 font-mono font-bold text-[10px] px-1.5 py-0.5 bg-blue-500/15 text-blue-700 dark:text-blue-400 border border-blue-500/30"
+                                    className="inline-flex items-center gap-1 font-mono font-semibold text-[11px] px-2 py-0.5 rounded-md bg-surface2 text-primary border border-theme-subtle"
                                   >
-                                    <ShoppingBag size={10} />
+                                    <ShoppingBag size={10} className="text-muted" />
                                     {so.orderNo || so.id}
                                   </span>
                                 ))}
                               </div>
                             ) : (
-                              <span className="text-[10px] font-mono px-1.5 py-0.5 bg-surface2 text-muted border border-theme-subtle">
+                              <span className="text-[10.5px] font-mono px-2 py-0.5 rounded-md bg-surface2 text-muted border border-theme-subtle">
                                 Direct Production
                               </span>
                             )}
@@ -1872,8 +1872,9 @@ export const DesignerDashboard: React.FC = () => {
                                 displayQ?.customerPoNo ||
                                 parsed?.customerPoNo;
                               if (!poVal) return null;
+                              const isWithoutPo = String(poVal).toLowerCase().includes('without');
                               return (
-                                <span className="font-mono font-semibold inline-flex items-center gap-1 text-[10px] px-1.5 py-0.2 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30">
+                                <span className={`font-mono inline-flex items-center gap-1 text-[10.5px] ${isWithoutPo ? 'text-muted' : 'text-emerald-700 dark:text-emerald-400 font-medium'}`}>
                                   <FileCheck size={10} />
                                   PO: #{poVal}
                                 </span>
@@ -1883,7 +1884,7 @@ export const DesignerDashboard: React.FC = () => {
                         </td>
 
                         {/* Customer / Company */}
-                        <td className="px-3.5 py-2.5 max-w-[220px]">
+                        <td className="px-3.5 py-3 max-w-[220px]">
                           <div className="flex flex-col min-w-0">
                             <span
                               className="font-semibold text-primary truncate"
@@ -1900,24 +1901,24 @@ export const DesignerDashboard: React.FC = () => {
                         </td>
 
                         {/* Scope, Parts & Dimensions */}
-                        <td className="px-3.5 py-2.5">
+                        <td className="px-3.5 py-3">
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <span className="inline-flex items-center gap-1 text-[11px] font-medium text-secondary">
-                              <Package size={11} className="text-rex-500 shrink-0" />
-                              {itemsCount} {itemsCount === 1 ? 'Part / Item' : 'Parts / Items'}
+                              <Package size={11} className="text-muted shrink-0" />
+                              {itemsCount} {itemsCount === 1 ? 'Part' : 'Parts'}
                             </span>
 
                             <button
                               type="button"
                               onClick={() => openTechnicalBomModal(group, parsed)}
-                              className="text-[10px] font-semibold text-amber-600 dark:text-amber-400 hover:text-amber-700 bg-amber-500/10 hover:bg-amber-500/20 px-1.5 py-0.5 border border-amber-500/30 rounded-none flex items-center gap-1 transition-colors cursor-pointer"
+                              className="text-[10.5px] font-medium text-secondary hover:text-primary bg-surface2/60 hover:bg-surface2 px-2 py-0.5 border border-theme-subtle rounded-md flex items-center gap-1 transition-colors cursor-pointer"
                               title="View Quoted BOM Parts, Material Dimensions & Machining Hours (No Prices)"
                             >
-                              <Ruler size={10} /> BOM &amp; Dimensions
+                              <Ruler size={10} /> BOM &amp; Specs
                             </button>
 
                             {allDims.length > 0 && (
-                              <span className="text-[10px] font-mono px-1.5 py-0.2 bg-surface2 text-secondary border border-theme-subtle">
+                              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-surface2/60 text-muted border border-theme-subtle">
                                 {allDims[0]}
                                 {allDims.length > 1 ? ` +${allDims.length - 1}` : ''}
                               </span>
@@ -1931,16 +1932,16 @@ export const DesignerDashboard: React.FC = () => {
                         </td>
 
                         {/* Date */}
-                        <td className="px-3.5 py-2.5 whitespace-nowrap">
-                          <span className="font-mono text-[11px] text-primary block">
+                        <td className="px-3.5 py-3 whitespace-nowrap">
+                          <span className="font-mono text-[11px] text-secondary block">
                             {formatDate(group.latestDate)}
                           </span>
                         </td>
 
                         {/* Status */}
-                        <td className="px-3 py-2.5 text-center">
+                        <td className="px-3 py-3 text-center">
                           <span
-                            className={`inline-block text-[10px] uppercase font-semibold px-2 py-0.5 rounded-none border ${getStatusColor(
+                            className={`inline-block text-[10px] uppercase font-semibold px-2.5 py-0.5 rounded-full border ${getStatusColor(
                               status
                             )}`}
                           >
@@ -2012,10 +2013,10 @@ export const DesignerDashboard: React.FC = () => {
                                   },
                                 })
                               }
-                              className="h-7 text-xs px-2 border border-theme-subtle rounded-none hover:bg-surface2"
+                              className="h-7 text-xs px-2 border border-theme-subtle rounded-md hover:bg-surface2 text-secondary"
                               title="View Price-Free Quotation Document"
                             >
-                              View Quote
+                              Quote
                             </Button>
 
                             <Button
@@ -2023,10 +2024,10 @@ export const DesignerDashboard: React.FC = () => {
                               size="sm"
                               icon={Ruler}
                               onClick={() => openTechnicalBomModal(group, parsed)}
-                              className="h-7 text-xs px-2 border border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300 rounded-none hover:bg-amber-500/20 font-semibold"
+                              className="h-7 text-xs px-2 border border-theme-subtle rounded-md hover:bg-surface2 text-secondary"
                               title="View Technical BOM & Dimensions Breakdown"
                             >
-                              BOM Specs
+                              Specs
                             </Button>
 
                             <button
@@ -2037,10 +2038,10 @@ export const DesignerDashboard: React.FC = () => {
                                   [group.quoNo]: !prev[group.quoNo],
                                 }))
                               }
-                              className="h-7 px-2 text-xs font-mono font-bold border border-indigo-500/30 bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-500/20 rounded-none flex items-center gap-1 transition-colors"
+                              className="h-7 px-2 text-xs font-mono font-semibold border border-theme-subtle bg-surface2/60 text-primary hover:bg-surface2 rounded-md flex items-center gap-1 transition-colors"
                               title="Toggle Work Orders Sub-Lines"
                             >
-                              <Factory size={12} />
+                              <Factory size={12} className="text-muted" />
                               <span>WOs ({linkedWOs.length})</span>
                               {isSubCollapsed ? (
                                 <ChevronDown size={11} />
@@ -2052,11 +2053,11 @@ export const DesignerDashboard: React.FC = () => {
                         </td>
                       </tr>
 
-                      {/* ── SUB-LINES: WORK ORDERS UNDER THIS QUOTATION (2-line compact sub-rows with Adjust BOM button) ── */}
+                      {/* ── SUB-LINES: WORK ORDERS UNDER THIS QUOTATION (Calm nested cards) ── */}
                       {!isSubCollapsed && (
-                        <tr className="bg-surface2/30">
+                        <tr className="bg-surface2/25">
                           <td colSpan={8} className="p-0 border-b border-theme-subtle max-w-0">
-                            <div className="pl-6 pr-3 py-2 space-y-1.5 border-l-4 border-l-indigo-500 bg-indigo-500/[0.02] overflow-hidden">
+                            <div className="pl-8 pr-4 py-2.5 space-y-2 border-l-2 border-l-zinc-300 dark:border-l-zinc-700 overflow-hidden">
                               {linkedWOs.length === 0 ? (
                                 <div className="flex items-center justify-between py-1.5 px-3 bg-surface border border-theme-subtle text-xs">
                                   <div className="flex items-center gap-2 text-muted">
@@ -2095,43 +2096,43 @@ export const DesignerDashboard: React.FC = () => {
                                   return (
                                     <div
                                       key={wo.id || wIdx}
-                                      className="px-3 py-2 bg-surface border border-theme-subtle hover:border-indigo-500/40 transition-colors flex flex-col lg:flex-row lg:items-center justify-between gap-2 min-w-0"
+                                      className="px-3.5 py-2.5 bg-surface rounded-lg border border-theme-subtle hover:border-zinc-400 dark:hover:border-zinc-600 transition-colors flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 min-w-0"
                                     >
                                       {/* Left 2-Line Sub-row Content */}
                                       <div className="flex items-start gap-2.5 min-w-0 flex-1">
                                         <CornerDownRight
                                           size={14}
-                                          className="text-indigo-500 shrink-0 mt-0.5"
+                                          className="text-muted shrink-0 mt-0.5"
                                         />
-                                        <div className="min-w-0 flex-1 space-y-0.5">
+                                        <div className="min-w-0 flex-1 space-y-1">
                                           {/* Sub-Line 1: WO #, Part Name, Qty, BOM Status Badge, Production Status */}
                                           <div className="flex items-center gap-2 flex-wrap">
-                                            <span className="font-mono font-bold text-xs text-indigo-600 dark:text-indigo-400 bg-indigo-500/10 px-1.5 py-0.2 border border-indigo-500/30">
+                                            <span className="font-mono font-bold text-xs text-primary">
                                               {woNo}
                                             </span>
 
-                                            <span className="font-bold text-xs text-primary truncate max-w-[260px]">
+                                            <span className="font-medium text-xs text-primary truncate max-w-[260px]">
                                               {woTitle}
                                             </span>
 
-                                            <span className="font-mono text-[11px] font-bold px-1.5 py-0.2 bg-surface2 text-primary border border-theme-subtle">
-                                              Qty: {woQty} {woUom}
+                                            <span className="font-mono text-[11px] text-secondary">
+                                              &middot; Qty: {woQty} {woUom}
                                             </span>
 
                                             {wo.isBomPlanned ? (
-                                              <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase px-2 py-0.2 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30">
+                                              <span className="inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20">
                                                 <CheckCircle2 size={10} />
                                                 BOM Planned ({wo.matCount} Mat &middot;{' '}
                                                 {wo.routeCount} Steps)
                                               </span>
                                             ) : (
-                                              <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase px-2 py-0.2 bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30">
+                                              <span className="inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20">
                                                 <AlertCircle size={10} />
                                                 Pending BOM Plan
                                               </span>
                                             )}
 
-                                            <span className="text-[10px] font-mono uppercase px-1.5 py-0.2 bg-surface2 text-muted border border-theme-subtle">
+                                            <span className="text-[10.5px] font-mono uppercase text-muted">
                                               {wo.status || 'Pending'}
                                             </span>
                                           </div>
@@ -2189,16 +2190,24 @@ export const DesignerDashboard: React.FC = () => {
                                           size="sm"
                                           icon={Clock}
                                           onClick={() => setMachineHoursModalWo(wo)}
-                                          className={`h-7 px-2.5 text-xs font-bold rounded-none ${
+                                          className={`h-7 px-2.5 text-xs font-medium rounded-md border-theme-subtle bg-surface hover:bg-surface2 ${
                                             wo.totalPlannedHours > 0
-                                              ? wo.machineHoursSource === 'quoted'
-                                                ? 'text-sky-700 dark:text-sky-300 border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20'
-                                                : 'text-cyan-700 dark:text-cyan-300 border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-500/20'
-                                              : 'text-muted border-theme-subtle hover:bg-surface2'
+                                              ? 'text-primary'
+                                              : 'text-muted'
                                           }`}
                                           title="View Machine Hours Breakdown"
                                         >
-                                          Machine Hrs ({formatHours(wo.totalPlannedHours)})
+                                          Machine Hrs (
+                                          <span
+                                            className={`font-mono font-bold ${
+                                              wo.totalPlannedHours > 0
+                                                ? 'text-cyan-700 dark:text-cyan-400'
+                                                : 'text-muted'
+                                            }`}
+                                          >
+                                            {formatHours(wo.totalPlannedHours)}
+                                          </span>
+                                          )
                                         </Button>
 
                                         <Button
@@ -2206,7 +2215,7 @@ export const DesignerDashboard: React.FC = () => {
                                           size="sm"
                                           icon={Printer}
                                           onClick={() => setPrintWorkOrder(wo)}
-                                          className="h-7 px-2 text-xs border border-theme-subtle rounded-none hover:bg-surface2 text-secondary"
+                                          className="h-7 px-2.5 text-xs border border-theme-subtle rounded-md hover:bg-surface2 text-secondary"
                                           title="Print Work Order Traveler"
                                         >
                                           Traveler
@@ -2218,14 +2227,14 @@ export const DesignerDashboard: React.FC = () => {
                                             size="sm"
                                             icon={Eye}
                                             onClick={() => setActualBomWo(wo)}
-                                            className="h-7 px-3 text-xs font-bold text-indigo-600 dark:text-indigo-400 border-indigo-500/40 hover:bg-indigo-500/10 rounded-none"
+                                            className="h-7 px-3 text-xs font-semibold text-primary border-theme-subtle hover:bg-surface2 rounded-md"
                                             title="View Finalized Actual BOM & Planned Workflow"
                                           >
-                                            View Actual BOM
+                                            View BOM
                                           </Button>
                                         ) : (
                                           <Button
-                                            variant="primary"
+                                            variant="ghost"
                                             size="sm"
                                             icon={Wrench}
                                             onClick={() =>
@@ -2233,7 +2242,7 @@ export const DesignerDashboard: React.FC = () => {
                                                 `/production/work-orders/${wo.id}/adjust`
                                               )
                                             }
-                                            className="h-7 px-3 text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white rounded-none shadow-xs"
+                                            className="h-7 px-3 text-xs font-semibold bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-zinc-200 text-white dark:text-zinc-900 rounded-md shadow-xs"
                                             title="Adjust Work Order BOM (Mat #1, #2) & Production Routes"
                                           >
                                             Adjust BOM
