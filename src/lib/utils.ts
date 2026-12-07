@@ -235,3 +235,47 @@ export function dataUriToBlobUrl(url: string): string {
     return resolveFileUrl(url);
   }
 }
+
+export function getBaseQuotationNo(quoNo?: string | null, parsed?: any): string {
+  if (parsed?.baseQuotationNo && String(parsed.baseQuotationNo).trim()) {
+    return String(parsed.baseQuotationNo).trim();
+  }
+  const raw = String(quoNo || '').trim();
+  if (!raw) return '';
+  const match = raw.match(/^(.+[-_]\d{2,})-(\d+)$/);
+  return match ? match[1] : raw;
+}
+
+export function getNextQuotationVersionNo(
+  currentQuoNo?: string | null,
+  relatedQuotes: any[] = [],
+  parsed?: any
+): { baseNo: string; nextNo: string; nextRev: number } {
+  const baseNo = getBaseQuotationNo(currentQuoNo, parsed);
+  if (!baseNo) {
+    return { baseNo: '', nextNo: '', nextRev: 1 };
+  }
+  let maxRev = 0;
+  for (const q of relatedQuotes || []) {
+    if (!q || q.deletedAt) continue;
+    let qParsed: any = (q as any)._parsed;
+    if (!qParsed && q.data) {
+      try {
+        qParsed = typeof q.data === 'string' ? JSON.parse(q.data) : q.data;
+      } catch {
+        qParsed = {};
+      }
+    }
+    const qNo = String(q.quotationNo || qParsed?.quotationNo || '').trim();
+    if (!qNo) continue;
+    if (qNo.startsWith(`${baseNo}-`)) {
+      const suffix = qNo.slice(baseNo.length + 1);
+      if (/^\d+$/.test(suffix)) {
+        const num = parseInt(suffix, 10);
+        if (num > maxRev) maxRev = num;
+      }
+    }
+  }
+  const nextRev = maxRev + 1;
+  return { baseNo, nextNo: `${baseNo}-${nextRev}`, nextRev };
+}

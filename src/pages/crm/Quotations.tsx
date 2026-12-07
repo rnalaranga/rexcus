@@ -16,7 +16,7 @@ import { SearchBar } from '@/components/ui/SearchBar'
 import { useQuotations, useLeads, useCustomers, useInvoices, useFinishedGoodsOrders } from '@/hooks/useData'
 import { TraceabilityDropdown, TraceNode } from '@/components/TraceabilityDropdown'
 import { useTaxProfiles } from '@/hooks/useFinance'
-import { formatCurrency, formatDate } from '@/lib/utils'
+import { formatCurrency, formatDate, getBaseQuotationNo } from '@/lib/utils'
 import { UsdLkrHint } from '@/components/ui/UsdLkrHint'
 import { exportPdf } from '@/lib/exportPdf'
 import { deleteQuotation, updateQuotationStatus, submitQuotationForApproval, approveQuotation, rejectQuotation, createWorkOrder, createInvoice, fetchCustomerGRNs, createCustomerGRN, fetchWorkOrders, createFinishedGoodsOrder, fetchPaymentReceipts } from '@/lib/api'
@@ -854,12 +854,13 @@ export const Quotations: React.FC = () => {
       const resolvedLeadId = lead?.id || cust?.id || q.leadId || "WALK-IN";
       const isDraft = q.type === "draft" || q.type === "product_draft";
       const isAutoPregenNo = !quoNo || quoNo.startsWith('QT-DRAFT-') || quoNo.startsWith('PQ-DRAFT-') || quoNo === 'QT-2206' || quoNo === 'PQ-2206';
+      const baseQuoNo = getBaseQuotationNo(quoNo, parsed) || quoNo;
 
       let groupKey: string;
       if (q.deletedAt) {
         groupKey = `DELETED_${q.id}`;
-      } else if (quoNo && !isAutoPregenNo) {
-        groupKey = `${quoNo}_${resolvedLeadId}`;
+      } else if (baseQuoNo && !isAutoPregenNo) {
+        groupKey = `${baseQuoNo}_${resolvedLeadId}`;
       } else if (isDraft && resolvedLeadId !== 'WALK-IN') {
         groupKey = `DRAFT_${resolvedLeadId}`;
       } else {
@@ -1083,7 +1084,13 @@ export const Quotations: React.FC = () => {
 
     // Search filter
     const q = search.toLowerCase();
-    const searchMatch = !search || [g.quoNo, g.leadName, g.leadCompany, g.salesRep].some(v => v?.toLowerCase().includes(q));
+    const searchMatch = !search || [
+      g.quoNo,
+      g.leadName,
+      g.leadCompany,
+      g.salesRep,
+      ...(g.main || []).map((m: any) => m.quotationNo || m.docNo || '')
+    ].some(v => v?.toLowerCase().includes(q));
     if (!searchMatch) return false;
 
     // Sales rep filter for management / sales head view
@@ -2669,72 +2676,102 @@ export const Quotations: React.FC = () => {
 
                         {/* Quote # & Version */}
                         <td className="px-3.5 py-2 whitespace-nowrap">
-                          <div className="flex items-center gap-1.5 flex-nowrap">
-                            {isUSD && (
-                              <span className="w-2 h-2 rounded-full bg-blue-500 inline-block shrink-0 shadow-sm shadow-blue-500/50" title="USD Foreign Export Quotation" />
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => navigate(editUrl)}
-                              className="font-mono font-bold text-xs text-rex-600 dark:text-rex-400 hover:underline hover:text-amber-500 cursor-pointer text-left transition-colors whitespace-nowrap"
-                              title="Click to open quotation in builder"
-                            >
-                              {group.quoNo}
-                            </button>
-                            <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-none bg-surface2 text-muted border border-theme-subtle shrink-0">
-                              v{latestMain?.version || displayQ?.version || 1}
-                            </span>
-                            {group.linkedQuoteNo && (
+                          <div className="flex flex-col gap-1">
+                            <div className="flex items-center gap-1.5 flex-nowrap">
+                              {isUSD && (
+                                <span className="w-2 h-2 rounded-full bg-blue-500 inline-block shrink-0 shadow-sm shadow-blue-500/50" title="USD Foreign Export Quotation" />
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => navigate(editUrl)}
+                                className="font-mono font-bold text-xs text-rex-600 dark:text-rex-400 hover:underline hover:text-amber-500 cursor-pointer text-left transition-colors whitespace-nowrap"
+                                title="Click to open quotation in builder"
+                              >
+                                {displayQ?.quotationNo || parsed?.quotationNo || group.quoNo}
+                              </button>
+                              <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-none bg-surface2 text-muted border border-theme-subtle shrink-0">
+                                v{latestMain?.version || displayQ?.version || 1}
+                              </span>
+                              {group.linkedQuoteNo && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    navigate(group.isProduct ? `/crm/quotations?search=${encodeURIComponent(group.linkedQuoteNo || '')}` : `/crm/product-quotations?search=${encodeURIComponent(group.linkedQuoteNo || '')}`);
+                                  }}
+                                  className="inline-flex items-center gap-1 text-[9px] font-mono px-1.5 py-0.2 rounded-none bg-purple-500/15 text-purple-700 dark:text-purple-300 border border-purple-500/30 hover:bg-purple-500/25 transition-colors cursor-pointer shrink-0"
+                                  title={`Linked to Quotation: ${group.linkedQuoteNo}`}
+                                >
+                                  <GitBranch size={9} />
+                                  Linked: {group.linkedQuoteNo}
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  navigate(group.isProduct ? `/crm/quotations?search=${encodeURIComponent(group.linkedQuoteNo || '')}` : `/crm/product-quotations?search=${encodeURIComponent(group.linkedQuoteNo || '')}`);
+                                  if (openInfoId === group.quoNo) {
+                                    setOpenInfoId(null);
+                                    setInfoCoords(null);
+                                  } else {
+                                    const rect = e.currentTarget.getBoundingClientRect();
+                                    setOpenInfoId(group.quoNo);
+                                    setInfoCoords({
+                                      top: rect.top,
+                                      bottom: rect.bottom,
+                                      left: rect.left,
+                                      right: rect.right,
+                                    });
+                                  }
                                 }}
-                                className="inline-flex items-center gap-1 text-[9px] font-mono px-1.5 py-0.2 rounded-none bg-purple-500/15 text-purple-700 dark:text-purple-300 border border-purple-500/30 hover:bg-purple-500/25 transition-colors cursor-pointer shrink-0"
-                                title={`Linked to Quotation: ${group.linkedQuoteNo}`}
+                                className={`quotation-info-trigger-btn p-1 rounded-none border transition-colors shrink-0 ${
+                                  isInfoOpen
+                                    ? 'bg-rex-500/20 text-rex-600 dark:text-rex-400 border-rex-500/40'
+                                    : 'bg-surface2 hover:bg-surface3 text-muted hover:text-primary border-theme-subtle'
+                                }`}
+                                title="View Quote Info & Tags"
                               >
-                                <GitBranch size={9} />
-                                Linked: {group.linkedQuoteNo}
+                                <Info size={11} className="shrink-0" />
                               </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (openInfoId === group.quoNo) {
-                                  setOpenInfoId(null);
-                                  setInfoCoords(null);
-                                } else {
-                                  const rect = e.currentTarget.getBoundingClientRect();
-                                  setOpenInfoId(group.quoNo);
-                                  setInfoCoords({
-                                    top: rect.top,
-                                    bottom: rect.bottom,
-                                    left: rect.left,
-                                    right: rect.right,
-                                  });
-                                }
-                              }}
-                              className={`quotation-info-trigger-btn p-1 rounded-none border transition-colors shrink-0 ${
-                                isInfoOpen
-                                  ? 'bg-rex-500/20 text-rex-600 dark:text-rex-400 border-rex-500/40'
-                                  : 'bg-surface2 hover:bg-surface3 text-muted hover:text-primary border-theme-subtle'
-                              }`}
-                              title="View Quote Info & Tags"
-                            >
-                              <Info size={11} className="shrink-0" />
-                            </button>
+                              {group.main.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setExpandedRevisions(p => ({ ...p, [group.quoNo]: !p[group.quoNo] }))}
+                                  className="text-[10px] font-mono px-1.5 py-0.2 rounded-none bg-surface2 hover:bg-surface3 text-muted hover:text-primary border border-theme-subtle transition-colors flex items-center gap-0.5 shrink-0"
+                                  title="Toggle version revisions"
+                                >
+                                  {group.main.length} revs
+                                  <ChevronDown size={9} className={`transition-transform duration-150 ${isRevisionsExpanded ? 'rotate-180' : ''}`} />
+                                </button>
+                              )}
+                            </div>
                             {group.main.length > 1 && (
-                              <button
-                                type="button"
-                                onClick={() => setExpandedRevisions(p => ({ ...p, [group.quoNo]: !p[group.quoNo] }))}
-                                className="text-[10px] font-mono px-1.5 py-0.2 rounded-none bg-surface2 hover:bg-surface3 text-muted hover:text-primary border border-theme-subtle transition-colors flex items-center gap-0.5 shrink-0"
-                                title="Toggle version revisions"
-                              >
-                                {group.main.length} revs
-                                <ChevronDown size={9} className={`transition-transform duration-150 ${isRevisionsExpanded ? 'rotate-180' : ''}`} />
-                              </button>
+                              <div className="flex items-center gap-1 flex-wrap">
+                                {group.main.map((v: any) => {
+                                  let vP: any = {};
+                                  try { vP = typeof v.data === 'string' ? JSON.parse(v.data || '{}') : (v.data || {}); } catch {}
+                                  const vNo = v.quotationNo || vP?.quotationNo || `v${v.version}`;
+                                  const isCurrent = v.id === displayQ?.id;
+                                  const vUrl = group.isProduct
+                                    ? `/crm/product-quotations/new/${group.leadId || 'WALK-IN'}?quoteId=${v.id}`
+                                    : `/crm/quotations/new/${group.leadId || 'WALK-IN'}?quoteId=${v.id}`;
+                                  return (
+                                    <button
+                                      key={v.id}
+                                      type="button"
+                                      onClick={() => navigate(vUrl)}
+                                      className={`text-[9.5px] font-mono px-1.5 py-0.2 border transition-colors cursor-pointer ${
+                                        isCurrent
+                                          ? 'bg-rex-500/15 text-rex-600 dark:text-rex-400 border-rex-500/40 font-bold'
+                                          : 'bg-surface2/70 text-muted hover:text-primary border-theme-subtle hover:border-rex-500/30'
+                                      }`}
+                                      title={`Open ${vNo} (v${v.version} • ${v.status || 'Draft'})`}
+                                    >
+                                      {vNo}
+                                    </button>
+                                  );
+                                })}
+                              </div>
                             )}
                           </div>
 
@@ -3241,6 +3278,9 @@ export const Quotations: React.FC = () => {
                               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2">
                                 {group.main.map((v: any) => {
                                   const isLatest = v.id === latestMain?.id;
+                                  let vP: any = {};
+                                  try { vP = typeof v.data === 'string' ? JSON.parse(v.data || '{}') : (v.data || {}); } catch {}
+                                  const vNo = v.quotationNo || vP?.quotationNo || group.quoNo;
                                   return (
                                     <div
                                       key={v.id}
@@ -3250,17 +3290,27 @@ export const Quotations: React.FC = () => {
                                           : 'bg-surface border-theme-subtle text-secondary'
                                       }`}
                                     >
-                                      <div className="flex items-center gap-1.5 min-w-0">
-                                        <span className="font-bold font-mono text-primary shrink-0">v{v.version}</span>
-                                        {isLatest && (
-                                          <span className="text-[10px] font-semibold bg-green-500/20 text-green-600 dark:text-green-400 px-1 py-0.2 rounded-none uppercase">
-                                            Active
+                                      <div className="min-w-0">
+                                        <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                                          <span className="font-bold font-mono text-primary shrink-0">{vNo}</span>
+                                          <span className="text-[10px] font-mono text-muted shrink-0">v{v.version}</span>
+                                          {isLatest && (
+                                            <span className="text-[10px] font-semibold bg-green-500/20 text-green-600 dark:text-green-400 px-1 py-0.2 rounded-none uppercase">
+                                              Active
+                                            </span>
+                                          )}
+                                          {v.status && (
+                                            <span className={`text-[9px] uppercase font-semibold px-1 py-0.2 border ${getStatusColor(v.status)}`}>
+                                              {v.status}
+                                            </span>
+                                          )}
+                                        </div>
+                                        <div className="flex items-center gap-1.5 mt-0.5">
+                                          <span className="font-mono text-secondary text-xs truncate">
+                                            {formatCurrency(Number(v.totalAmount || 0), false, v.currency || quoteCurrency)}
                                           </span>
-                                        )}
-                                        <span className="font-mono text-secondary text-xs truncate">
-                                          {formatCurrency(Number(v.totalAmount || 0), false, v.currency || quoteCurrency)}
-                                        </span>
-                                        <span className="text-[10px] text-muted truncate">{formatDate(v.date)}</span>
+                                          <span className="text-[10px] text-muted truncate">{formatDate(v.date)}</span>
+                                        </div>
                                       </div>
                                       <div className="flex items-center gap-1 shrink-0 ml-1">
                                         <button
@@ -3366,7 +3416,7 @@ export const Quotations: React.FC = () => {
                         className="font-mono font-bold text-sm text-rex-600 dark:text-rex-400 hover:underline hover:text-amber-500 transition-colors cursor-pointer text-left"
                         title="Click to open quotation in builder"
                       >
-                        {group.quoNo}
+                        {displayQ?.quotationNo || parsed?.quotationNo || group.quoNo}
                       </button>
                       {group.isProduct ? (
                         <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-none bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 font-semibold">
@@ -3380,6 +3430,11 @@ export const Quotations: React.FC = () => {
                       <span className="text-[10px] font-mono px-1.5 py-0.2 bg-surface2 text-muted border border-theme-subtle">
                         v{latestMain?.version || displayQ?.version || 1}
                       </span>
+                      {group.main.length > 1 && (
+                        <span className="text-[10px] font-mono px-1.5 py-0.2 bg-rex-500/10 text-rex-600 dark:text-rex-400 border border-rex-500/30 font-semibold">
+                          {group.main.length} versions
+                        </span>
+                      )}
                       {group.linkedQuoteNo && (
                         <button
                           type="button"
@@ -3414,6 +3469,34 @@ export const Quotations: React.FC = () => {
                     )}
                     {parsed.subject && (
                       <p className="text-xs text-secondary truncate mt-1">{parsed.subject}</p>
+                    )}
+                    {group.main.length > 1 && (
+                      <div className="flex items-center gap-1 flex-wrap pt-1">
+                        {group.main.map((v: any) => {
+                          let vP: any = {};
+                          try { vP = typeof v.data === 'string' ? JSON.parse(v.data || '{}') : (v.data || {}); } catch {}
+                          const vNo = v.quotationNo || vP?.quotationNo || `v${v.version}`;
+                          const isCurrent = v.id === displayQ?.id;
+                          const vUrl = group.isProduct
+                            ? `/crm/product-quotations/new/${group.leadId || 'WALK-IN'}?quoteId=${v.id}`
+                            : `/crm/quotations/new/${group.leadId || 'WALK-IN'}?quoteId=${v.id}`;
+                          return (
+                            <button
+                              key={v.id}
+                              type="button"
+                              onClick={() => navigate(vUrl)}
+                              className={`text-[9.5px] font-mono px-1.5 py-0.2 border transition-colors cursor-pointer ${
+                                isCurrent
+                                  ? 'bg-rex-500/15 text-rex-600 dark:text-rex-400 border-rex-500/40 font-bold'
+                                  : 'bg-surface2/70 text-muted hover:text-primary border-theme-subtle'
+                              }`}
+                              title={`Open ${vNo} (${v.status || 'Draft'})`}
+                            >
+                              {vNo}
+                            </button>
+                          );
+                        })}
+                      </div>
                     )}
                   </div>
 

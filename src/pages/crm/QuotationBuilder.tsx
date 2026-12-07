@@ -17,7 +17,7 @@ import { createCustomer } from '@/lib/api'
 import { useTaxProfiles } from '@/hooks/useFinance'
 import { useCurrencies, useTaxes } from '@/hooks/useFinance'
 import { createQuotation, fetchQuotations, updateQuotation, deleteQuotation, generateQuotationDescription, fetchAllCustomerGRNs, submitQuotationForApproval, approveQuotation, rejectQuotation, requestQuotationEditApproval, approveQuotationEdit, rejectQuotationEdit, fetchNextDocumentNumber, uploadFileToStorage } from '@/lib/api'
-import { formatCurrency, resolveFileUrl } from '@/lib/utils'
+import { formatCurrency, resolveFileUrl, getBaseQuotationNo, getNextQuotationVersionNo } from '@/lib/utils'
 import { useDialog } from '@/components/ui/DialogProvider'
 import { exportPdf } from '@/lib/exportPdf'
 import { useSettings } from '@/contexts/SettingsContext'
@@ -318,6 +318,7 @@ export const QuotationBuilder: React.FC = () => {
   const [showRequestEditModal, setShowRequestEditModal] = useState(false);
   const [editReasonInput, setEditReasonInput] = useState('');
   const [isSubmittingEditRequest, setIsSubmittingEditRequest] = useState(false);
+  const [isCreatingVersion, setIsCreatingVersion] = useState(false);
 
   const loadVersions = useCallback(async () => {
       try {
@@ -1641,6 +1642,109 @@ export const QuotationBuilder: React.FC = () => {
     setShowMarginModal(true);
   };
 
+  const buildMainSnapshot = (overrideQuoNo?: string, isRev = false) => {
+    const bomsWithTotals = boms.map(b => {
+      const autoMatTotal = b.autoMats.reduce((s, m) => s + Number(m.platePrice) + Number(m.shaftPrice), 0)
+      const manualMatTotal = b.manualMats.reduce((s, m) => s + Number(m.qty) * Number(m.unitPrice), 0)
+      const machCost = b.procState ? Object.values(b.procState).reduce((s, p) => s + (Number(p.quoHr || 0) * Number(p.hrRate || p.rate || 0)) + (Number(p.setTime || 0) * Number(p.setTimeRate || 0)), 0) : 0
+      return {
+        ...b,
+        bomTotal: autoMatTotal + manualMatTotal + machCost
+      }
+    })
+    const activeQuoNo = overrideQuoNo !== undefined ? overrideQuoNo : quotationNo;
+    let parsedCur: any = {};
+    try { parsedCur = currentQuote?.data ? (typeof currentQuote.data === 'string' ? JSON.parse(currentQuote.data) : currentQuote.data) : {}; } catch {}
+    const baseQuotationNo = getBaseQuotationNo(activeQuoNo, isRev ? undefined : parsedCur) || undefined;
+
+    return {
+      docNo, issueNo, issueDate, quoDate, vatNo, tinNo, quotationNo: activeQuoNo, baseQuotationNo,
+      ...(isRev ? { isRevision: true, status: 'Draft' } : {}),
+      jobQty, jobItems, attention, subject, attachments, customerName, customerAddress,
+      boms: bomsWithTotals,
+      custItems, custTerms, custValidity, custDelivery,
+      custDiscount: custDiscountType === 'percent' ? custDiscount : (custSubtotal > 0 ? Number(((custDiscountAmt / custSubtotal) * 100).toFixed(2)) : 0),
+      custDiscountType,
+      custDiscountAmount: custDiscountType === 'amount' ? custDiscountAmount : Number(custDiscountAmt.toFixed(2)),
+      selectedTermsPresetId,
+      bankDetailId: bankDetailId || null,
+      bankDetails: selectedBank ? JSON.stringify(selectedBank) : (bankDetailId === 'none' ? 'none' : null),
+      custTotals: { subtotal: custSubtotal, discount: custDiscountAmt, total: custTotal, withSSCL: custWithSSCL },
+      jobTotals: { totalMaterialCost, totalMachiningCost, totalCost: jobTotalCost, withSSCL: jobWithSSCL },
+      taxEnabled, selectedProfileId, serviceChargePct, selectedProfile, custSscl, custVat, jobSscl, jobVat,
+      linkedProductQuoteNo: linkedProductQuoteNo || null,
+      linkedProductQuoteId: linkedProductQuoteId || null,
+      currency: currency || 'LKR',
+      exchangeRate: Number((currencies.find(c => c.code === currency) || {}).exchangeRate || 1),
+      customerCompany: currentEntity?.company || selectedCustomer?.company || selectedLead?.company || currentEntity?.name || customerName,
+      createdBy: user?.id || user?.username || '',
+      createdByName: user?.name || user?.username || '',
+      createdByUsername: user?.username || ''
+    }
+  }
+
+  const handleCreateNewVersion = async () => {
+    if (!selectedLeadId) {
+      showToast('error', 'Please select a Customer first!');
+      return;
+    }
+    if (isCreatingVersion || isSaving) return;
+    setIsCreatingVersion(true);
+    try {
+      let curParsed: any = {};
+      try { curParsed = currentQuote?.data ? (typeof currentQuote.data === 'string' ? JSON.parse(currentQuote.data) : currentQuote.data) : {}; } catch {}
+      const sourceQuoNo = quotationNo || currentQuote?.quotationNo || buildDefaultQuotationNo(user?.prefix);
+      const { nextNo } = getNextQuotationVersionNo(sourceQuoNo, [...savedVersions, ...(allQuotations || [])], curParsed);
+      const finalNewQuoNo = nextNo || `${sourceQuoNo}-1`;
+
+      const snapshot = buildMainSnapshot(finalNewQuoNo, true);
+      const amount = custWithSSCL;
+      const currCode = currency || 'LKR';
+      const exRate = Number((currencies.find(c => c.code === currency) || {}).exchangeRate || 1);
+
+      const result = await createQuotation({
+        quotationNo: finalNewQuoNo,
+        isRevision: true,
+        status: 'Draft',
+        leadId: selectedLeadId || 'WALK-IN',
+        type: 'main',
+        data: snapshot,
+        totalAmount: amount,
+        customAmount: null,
+        selectedProfileId,
+        taxEnabled,
+        docNo,
+        issueNo,
+        issueDate,
+        currency: currCode,
+        exchangeRate: exRate,
+        createdBy: user?.id || user?.username || '',
+        createdByName: user?.name || user?.username || ''
+      });
+
+      if (result.success && result.quotation?.id) {
+        const newId = result.quotation.id;
+        setQuotationNo(finalNewQuoNo);
+        setCurrentId(newId);
+        currentIdRef.current = newId;
+        setDraftId(null);
+        draftIdRef.current = null;
+        invalidateDataCache('quotations');
+        if (selectedLeadId) {
+          navigate(`/crm/quotations/new/${selectedLeadId}?quoteId=${newId}`, { replace: true });
+        }
+        await loadVersions();
+        showToast('success', `New version ${finalNewQuoNo} created — data copied & unlocked for editing!`);
+      } else {
+        showToast('error', result.error || 'Failed to create new quotation version');
+      }
+    } catch (e: any) {
+      showToast('error', e.message || 'Failed to create new quotation version');
+    } finally {
+      setIsCreatingVersion(false);
+    }
+  };
+
   const handleSave = async () => {
     if (isApprovedLocked) {
       showToast('error', `Quotation is currently "${currentQuote?.status}" and locked. Please request an edit approval before saving changes.`);
@@ -1653,37 +1757,7 @@ export const QuotationBuilder: React.FC = () => {
     
     setIsSaving(true)
     try {
-      const bomsWithTotals = boms.map(b => {
-         const autoMatTotal = b.autoMats.reduce((s, m) => s + Number(m.platePrice) + Number(m.shaftPrice), 0)
-         const manualMatTotal = b.manualMats.reduce((s, m) => s + Number(m.qty) * Number(m.unitPrice), 0)
-         const machCost = b.procState ? Object.values(b.procState).reduce((s, p) => s + (Number(p.quoHr || 0) * Number(p.hrRate || p.rate || 0)) + (Number(p.setTime || 0) * Number(p.setTimeRate || 0)), 0) : 0
-         return {
-           ...b,
-           bomTotal: autoMatTotal + manualMatTotal + machCost
-         }
-      })
-        
-      const snapshot: any = {
-        docNo, issueNo, issueDate, quoDate, vatNo, tinNo, quotationNo, jobQty, jobItems, attention, subject, attachments, customerName, customerAddress,
-        boms: bomsWithTotals,
-        custItems, custTerms, custValidity, custDelivery,
-        custDiscount: custDiscountType === 'percent' ? custDiscount : (custSubtotal > 0 ? Number(((custDiscountAmt / custSubtotal) * 100).toFixed(2)) : 0),
-        custDiscountType,
-        custDiscountAmount: custDiscountType === 'amount' ? custDiscountAmount : Number(custDiscountAmt.toFixed(2)),
-        selectedTermsPresetId,
-        bankDetailId: bankDetailId || null,
-        bankDetails: selectedBank ? JSON.stringify(selectedBank) : (bankDetailId === 'none' ? 'none' : null),
-        custTotals: { subtotal: custSubtotal, discount: custDiscountAmt, total: custTotal, withSSCL: custWithSSCL },
-        jobTotals: { totalMaterialCost, totalMachiningCost, totalCost: jobTotalCost, withSSCL: jobWithSSCL },
-        taxEnabled, selectedProfileId, serviceChargePct, selectedProfile, custSscl, custVat, jobSscl, jobVat,
-        currency: currency || 'LKR',
-        exchangeRate: Number((currencies.find(c => c.code === currency) || {}).exchangeRate || 1),
-        customerCompany: currentEntity?.company || selectedCustomer?.company || selectedLead?.company || currentEntity?.name || customerName,
-        createdBy: user?.id || user?.username || '',
-        createdByName: user?.name || user?.username || '',
-        createdByUsername: user?.username || ''
-      }
-
+      const snapshot = buildMainSnapshot();
       const amount = custWithSSCL
       const currCode = currency || 'LKR'
       const exRate = Number((currencies.find(c => c.code === currency) || {}).exchangeRate || 1)
@@ -2239,19 +2313,34 @@ export const QuotationBuilder: React.FC = () => {
                 : ' To modify this quotation, request edit approval from management.'}
             </span>
           </div>
-          {currentQuote?.status === 'Approved' && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                setEditReasonInput('');
-                setShowRequestEditModal(true);
-              }}
-              className="text-xs bg-amber-500/20 hover:bg-amber-500/30 text-amber-800 dark:text-amber-300 font-bold rounded-none h-6 px-2.5"
-            >
-              Request Edit Approval
-            </Button>
-          )}
+          <div className="flex items-center gap-2">
+            {selectedLeadId && (
+              <Button
+                variant="primary"
+                size="sm"
+                icon={Plus}
+                onClick={handleCreateNewVersion}
+                disabled={isCreatingVersion}
+                className="text-xs bg-rex-600 hover:bg-rex-500 text-white font-bold rounded-none h-6 px-2.5"
+                title="Create a new editable version (-1, -2, -3) copying all data from this quotation"
+              >
+                {isCreatingVersion ? 'Creating...' : 'New Version'}
+              </Button>
+            )}
+            {currentQuote?.status === 'Approved' && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setEditReasonInput('');
+                  setShowRequestEditModal(true);
+                }}
+                className="text-xs bg-amber-500/20 hover:bg-amber-500/30 text-amber-800 dark:text-amber-300 font-bold rounded-none h-6 px-2.5"
+              >
+                Request Edit Approval
+              </Button>
+            )}
+          </div>
         </div>
       )}
 
@@ -2266,44 +2355,72 @@ export const QuotationBuilder: React.FC = () => {
       {/* HISTORY PANEL */}
       {showHistory && (
         <div className="border-b border-theme-subtle bg-surface/40 px-5 py-3 shrink-0">
-          <div className="flex items-center gap-3 mb-2">
-            <span className="text-[11px] font-bold text-muted uppercase tracking-widest">Quotation History</span>
-            <span className="text-[10px] text-muted">({mainVersions.length} saved)</span>
-          </div>
-          {mainVersions.length === 0 ? (
-            <p className="text-xs text-muted italic">No saved versions yet.</p>
-          ) : (
-            <div className="flex gap-2 flex-wrap">
-              {mainVersions.map(v => (
-                <div key={v.id} className="flex items-center gap-2 bg-surface border border-theme-subtle/40 rounded-xl px-3 py-2 text-xs">
-                  <div>
-                    <div className="font-bold text-primary capitalize">
-                      v{v.version}
-                      {v.id === currentId && <span className="ml-1.5 text-[9px] bg-green-500/20 text-green-500 px-1.5 py-0.5 rounded-full font-mono">ACTIVE</span>}
-                    </div>
-                    <div className="text-[10px] text-muted">
-                      {v.date ? String(v.date).slice(0,10) : ''} · {formatCurrency(v.totalAmount || 0)}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <button onClick={() => handleLoadVersion(v)}
-                      className="flex items-center gap-1 px-2 py-1 bg-rex-500/10 text-rex-500 rounded-lg hover:bg-rex-500/20 transition-colors text-[11px] font-semibold">
-                      <RotateCcw size={11} /> Load
-                    </button>
-                    {isAdmin && (
-                      <button 
-                        onClick={() => handleDeleteVersion(v)}
-                        className="p-1 text-muted/60 hover:text-red-500 hover:bg-red-500/10 rounded-lg transition-colors"
-                        title={`Delete Version v${v.version}`}
-                      >
-                        <Trash2 size={13} />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
+          <div className="flex items-center justify-between gap-3 mb-2">
+            <div className="flex items-center gap-3">
+              <span className="text-[11px] font-bold text-muted uppercase tracking-widest">Quotation History</span>
+              <span className="text-[10px] text-muted">({mainVersions.length} saved)</span>
             </div>
-          )}
+            <button
+              type="button"
+              onClick={handleCreateNewVersion}
+              disabled={isCreatingVersion || !selectedLeadId}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rex-600 hover:bg-rex-500 disabled:opacity-50 text-white text-[11px] font-bold shadow-xs transition-colors cursor-pointer"
+              title="Create new quotation version (-1, -2, -3) copying current data"
+            >
+              <Plus size={13} /> {isCreatingVersion ? 'Creating...' : 'Add Version'}
+            </button>
+          </div>
+          <div className="flex gap-2 flex-wrap items-stretch">
+            {mainVersions.length === 0 ? (
+              <p className="text-xs text-muted italic py-2">No saved versions yet.</p>
+            ) : (
+              mainVersions.map(v => {
+                let vParsed: any = {};
+                try { vParsed = typeof v.data === 'string' ? JSON.parse(v.data || '{}') : (v.data || {}); } catch {}
+                const vQuoNo = v.quotationNo || vParsed.quotationNo || `v${v.version}`;
+                return (
+                  <div key={v.id} className={`flex items-center gap-2 bg-surface border rounded-xl px-3 py-2 text-xs ${v.id === currentId ? 'border-rex-500/50 bg-rex-500/5' : 'border-theme-subtle/40'}`}>
+                    <div>
+                      <div className="font-bold text-primary flex items-center gap-1.5 flex-wrap">
+                        <span className="font-mono">{vQuoNo}</span>
+                        <span className="text-[10px] text-muted font-mono">v{v.version}</span>
+                        {v.id === currentId && <span className="text-[9px] bg-green-500/20 text-green-500 px-1.5 py-0.5 rounded-full font-mono">ACTIVE</span>}
+                        {v.status && <span className="text-[9px] bg-surface2 text-muted px-1.5 py-0.5 rounded-full">{v.status}</span>}
+                      </div>
+                      <div className="text-[10px] text-muted">
+                        {v.date ? String(v.date).slice(0,10) : ''} · {formatCurrency(v.totalAmount || 0, false, v.currency || currency || 'LKR')}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button onClick={() => handleLoadVersion(v)}
+                        className="flex items-center gap-1 px-2 py-1 bg-rex-500/10 text-rex-500 rounded-lg hover:bg-rex-500/20 transition-colors text-[11px] font-semibold">
+                        <RotateCcw size={11} /> Load
+                      </button>
+                      {isAdmin && (
+                        <button 
+                          onClick={() => handleDeleteVersion(v)}
+                          className="p-1 text-muted/60 hover:text-red-500 hover:bg-red-500/10 rounded-lg transition-colors"
+                          title={`Delete Version v${v.version}`}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+            <button
+              type="button"
+              onClick={handleCreateNewVersion}
+              disabled={isCreatingVersion || !selectedLeadId}
+              className="flex items-center justify-center gap-1.5 px-3.5 py-2 border-2 border-dashed border-rex-500/40 hover:border-rex-500 bg-rex-500/5 hover:bg-rex-500/10 text-rex-600 dark:text-rex-400 rounded-xl text-xs font-bold transition-all cursor-pointer disabled:opacity-50"
+              title="Copy current quotation data into a new version (-1, -2, -3)"
+            >
+              <Plus size={16} />
+              <span>{isCreatingVersion ? 'Creating...' : 'New Version'}</span>
+            </button>
+          </div>
         </div>
       )}
 

@@ -5261,6 +5261,7 @@ app.post('/api/quotations', async (req, res) => {
       totalAmount: data.totalAmount,
       customAmount: data.customAmount || null,
       type: qType,
+      status: data.status || 'Draft',
       quotationNo: data.quotationNo || qData.quotationNo || null,
       docNo: data.docNo || qData.docNo || null,
       issueNo: data.issueNo || qData.issueNo || null,
@@ -5287,8 +5288,9 @@ app.post('/api/quotations', async (req, res) => {
       }
     }
 
-    // Auto-advance sequence for quotation numbers upon official creation
-    if (qType !== 'draft' && qType !== 'product_draft' && newQuotation.quotationNo) {
+    // Auto-advance sequence for quotation numbers upon official creation (skip for -1/-2/-3 version revisions)
+    const isRevision = Boolean(data.isRevision || qData.isRevision);
+    if (!isRevision && qType !== 'draft' && qType !== 'product_draft' && newQuotation.quotationNo) {
       try {
         let userPfx = '';
         if (createdBy) {
@@ -5332,8 +5334,8 @@ app.post('/api/quotations', async (req, res) => {
       }
     }
 
-    // Clean up any drafts associated with this finalized quotation
-    if (qType !== 'draft' && qType !== 'product_draft') {
+    // Clean up any drafts associated with this finalized quotation (skip when branching a version revision)
+    if (!isRevision && qType !== 'draft' && qType !== 'product_draft') {
       try {
         const cleanupIds = [data.draftId, data.id].filter(Boolean);
         const cleanupNos = [newQuotation.quotationNo, newQuotation.docNo, data.quotationNo, data.docNo].filter(Boolean);

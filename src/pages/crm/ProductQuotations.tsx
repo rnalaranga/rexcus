@@ -22,7 +22,7 @@ import { useAuth } from '@/contexts/AuthContext'
 import { useQuotations, useLeads, useCustomers, useInvoices, useFinishedGoodsOrders, useWorkOrders } from '@/hooks/useData'
 import { TraceabilityDropdown, TraceNode } from '@/components/TraceabilityDropdown'
 import { useTaxProfiles } from '@/hooks/useFinance'
-import { formatCurrency, formatDate } from '@/lib/utils'
+import { formatCurrency, formatDate, getBaseQuotationNo } from '@/lib/utils'
 import { UsdLkrHint } from '@/components/ui/UsdLkrHint'
 import { deleteQuotation, updateQuotationStatus, createInvoice, createFinishedGoodsOrder, fetchPaymentReceipts, submitQuotationForApproval, approveQuotation, rejectQuotation, fetchAllCustomerGRNs } from '@/lib/api'
 import { CreatePaymentReceiptModal } from '@/components/CreatePaymentReceiptModal'
@@ -314,10 +314,11 @@ export const ProductQuotations: React.FC = () => {
 
       const isDraft = q.type === "product_draft" || q.type === "draft";
       const isAutoPregenNo = !quoNo || quoNo.startsWith('PQ-DRAFT-') || quoNo.startsWith('QT-DRAFT-') || quoNo === 'PQ-2206' || quoNo === 'QT-2206';
+      const baseQuoNo = getBaseQuotationNo(quoNo, parsed) || quoNo;
 
       let groupKey: string;
-      if (quoNo && !isAutoPregenNo) {
-        groupKey = `${quoNo}_${resolvedLeadId}`;
+      if (baseQuoNo && !isAutoPregenNo) {
+        groupKey = `${baseQuoNo}_${resolvedLeadId}`;
       } else if (isDraft && resolvedLeadId !== 'WALK-IN') {
         groupKey = `PQ_DRAFT_${resolvedLeadId}`;
       } else {
@@ -509,7 +510,7 @@ export const ProductQuotations: React.FC = () => {
 
       if (search.trim()) {
         const q = search.toLowerCase();
-        const matchNo = (g.quoNo || '').toLowerCase().includes(q);
+        const matchNo = (g.quoNo || '').toLowerCase().includes(q) || (g.versions || []).some((v: any) => (v.quotationNo || v.parsed?.quotationNo || '').toLowerCase().includes(q));
         const matchName = (g.clientName || '').toLowerCase().includes(q);
         const matchComp = (g.clientCompany || '').toLowerCase().includes(q);
         const matchSubj = (latest?.parsed?.subject || '').toLowerCase().includes(q);
@@ -1770,58 +1771,83 @@ export const ProductQuotations: React.FC = () => {
                       <tr className={`hover:bg-surface2/40 transition-colors ${openActionId === group.quoNo ? 'relative z-50 bg-surface2/60' : 'relative z-0'}`}>
                         {/* Quote # & Version */}
                         <td className="px-3.5 py-2 whitespace-nowrap">
-                          <div className="flex items-center gap-1.5 flex-nowrap">
-                            {isUSD && (
-                              <span className="w-2 h-2 rounded-full bg-blue-500 inline-block shrink-0 shadow-sm shadow-blue-500/50" title="USD Foreign Export Quotation" />
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => navigate(`/crm/product-quotations/new/${group.leadId || 'WALK-IN'}?quoteId=${latest.id}`)}
-                              className="font-mono font-bold text-xs text-emerald-600 dark:text-emerald-400 hover:underline hover:text-amber-500 cursor-pointer text-left transition-colors whitespace-nowrap"
-                              title="Click to open quotation in builder"
-                            >
-                              {group.quoNo}
-                            </button>
-                            <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-none bg-surface2 text-muted border border-theme-subtle shrink-0">
-                              v{latest?.version || 1}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (openInfoId === group.quoNo) {
-                                  setOpenInfoId(null);
-                                  setInfoCoords(null);
-                                } else {
-                                  const rect = e.currentTarget.getBoundingClientRect();
-                                  setOpenInfoId(group.quoNo);
-                                  setInfoCoords({
-                                    top: rect.top,
-                                    bottom: rect.bottom,
-                                    left: rect.left,
-                                    right: rect.right,
-                                  });
-                                }
-                              }}
-                              className={`product-quotation-info-trigger-btn p-1 rounded-none border transition-colors shrink-0 ${
-                                isInfoOpen
-                                  ? 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border-emerald-500/40'
-                                  : 'bg-surface2 hover:bg-surface3 text-muted hover:text-primary border-theme-subtle'
-                              }`}
-                              title="View Quote Info & Tags"
-                            >
-                              <Info size={11} className="shrink-0" />
-                            </button>
-                            {group.versions.length > 1 && (
+                          <div className="flex flex-col gap-1">
+                            <div className="flex items-center gap-1.5 flex-nowrap">
+                              {isUSD && (
+                                <span className="w-2 h-2 rounded-full bg-blue-500 inline-block shrink-0 shadow-sm shadow-blue-500/50" title="USD Foreign Export Quotation" />
+                              )}
                               <button
                                 type="button"
-                                onClick={() => setExpandedRevisions(p => ({ ...p, [group.quoNo]: !p[group.quoNo] }))}
-                                className="text-[10px] font-mono px-1.5 py-0.2 rounded-none bg-surface2 hover:bg-surface3 text-muted hover:text-primary border border-theme-subtle transition-colors flex items-center gap-0.5 shrink-0"
-                                title="Toggle version revisions"
+                                onClick={() => navigate(`/crm/product-quotations/new/${group.leadId || 'WALK-IN'}?quoteId=${latest.id}`)}
+                                className="font-mono font-bold text-xs text-emerald-600 dark:text-emerald-400 hover:underline hover:text-amber-500 cursor-pointer text-left transition-colors whitespace-nowrap"
+                                title="Click to open quotation in builder"
                               >
-                                {group.versions.length} revs
-                                <ChevronDown size={9} className={`transition-transform duration-150 ${isRevisionsExpanded ? 'rotate-180' : ''}`} />
+                                {latest?.quotationNo || parsed?.quotationNo || group.quoNo}
                               </button>
+                              <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-none bg-surface2 text-muted border border-theme-subtle shrink-0">
+                                v{latest?.version || 1}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (openInfoId === group.quoNo) {
+                                    setOpenInfoId(null);
+                                    setInfoCoords(null);
+                                  } else {
+                                    const rect = e.currentTarget.getBoundingClientRect();
+                                    setOpenInfoId(group.quoNo);
+                                    setInfoCoords({
+                                      top: rect.top,
+                                      bottom: rect.bottom,
+                                      left: rect.left,
+                                      right: rect.right,
+                                    });
+                                  }
+                                }}
+                                className={`product-quotation-info-trigger-btn p-1 rounded-none border transition-colors shrink-0 ${
+                                  isInfoOpen
+                                    ? 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border-emerald-500/40'
+                                    : 'bg-surface2 hover:bg-surface3 text-muted hover:text-primary border-theme-subtle'
+                                }`}
+                                title="View Quote Info & Tags"
+                              >
+                                <Info size={11} className="shrink-0" />
+                              </button>
+                              {group.versions.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setExpandedRevisions(p => ({ ...p, [group.quoNo]: !p[group.quoNo] }))}
+                                  className="text-[10px] font-mono px-1.5 py-0.2 rounded-none bg-surface2 hover:bg-surface3 text-muted hover:text-primary border border-theme-subtle transition-colors flex items-center gap-0.5 shrink-0"
+                                  title="Toggle version revisions"
+                                >
+                                  {group.versions.length} revs
+                                  <ChevronDown size={9} className={`transition-transform duration-150 ${isRevisionsExpanded ? 'rotate-180' : ''}`} />
+                                </button>
+                              )}
+                            </div>
+                            {group.versions.length > 1 && (
+                              <div className="flex items-center gap-1 flex-wrap">
+                                {group.versions.map((v: any) => {
+                                  const vNo = v.quotationNo || v.parsed?.quotationNo || `v${v.version}`;
+                                  const isCurrent = v.id === latest?.id;
+                                  return (
+                                    <button
+                                      key={v.id}
+                                      type="button"
+                                      onClick={() => navigate(`/crm/product-quotations/new/${group.leadId || 'WALK-IN'}?quoteId=${v.id}`)}
+                                      className={`text-[9.5px] font-mono px-1.5 py-0.2 border transition-colors cursor-pointer ${
+                                        isCurrent
+                                          ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/40 font-bold'
+                                          : 'bg-surface2/70 text-muted hover:text-primary border-theme-subtle hover:border-emerald-500/30'
+                                      }`}
+                                      title={`Open ${vNo} (v${v.version} • ${v.status || 'Draft'})`}
+                                    >
+                                      {vNo}
+                                    </button>
+                                  );
+                                })}
+                              </div>
                             )}
                           </div>
 
@@ -2275,6 +2301,7 @@ export const ProductQuotations: React.FC = () => {
                               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2">
                                 {group.versions.map((v: any) => {
                                   const isLatest = v.id === latest.id;
+                                  const vNo = v.quotationNo || v.parsed?.quotationNo || group.quoNo;
                                   return (
                                     <div
                                       key={v.id}
@@ -2284,17 +2311,27 @@ export const ProductQuotations: React.FC = () => {
                                           : 'bg-surface border-theme-subtle text-secondary'
                                       }`}
                                     >
-                                      <div className="flex items-center gap-1.5 min-w-0">
-                                        <span className="font-bold font-mono text-primary shrink-0">v{v.version}</span>
-                                        {isLatest && (
-                                          <span className="text-[10px] font-semibold bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 px-1 py-0.2 rounded-none uppercase">
-                                            Active
+                                      <div className="min-w-0">
+                                        <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                                          <span className="font-bold font-mono text-primary shrink-0">{vNo}</span>
+                                          <span className="text-[10px] font-mono text-muted shrink-0">v{v.version}</span>
+                                          {isLatest && (
+                                            <span className="text-[10px] font-semibold bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 px-1 py-0.2 rounded-none uppercase">
+                                              Active
+                                            </span>
+                                          )}
+                                          {v.status && (
+                                            <span className={`text-[9px] uppercase font-semibold px-1 py-0.2 border ${getStatusColor(v.status)}`}>
+                                              {v.status}
+                                            </span>
+                                          )}
+                                        </div>
+                                        <div className="flex items-center gap-1.5 mt-0.5">
+                                          <span className="font-mono text-secondary text-xs truncate">
+                                            {formatCurrency(Number(v.totalAmount || 0), false, v.currency || quoteCurrency)}
                                           </span>
-                                        )}
-                                        <span className="font-mono text-secondary text-xs truncate">
-                                          {formatCurrency(Number(v.totalAmount || 0), false, v.currency || quoteCurrency)}
-                                        </span>
-                                        <span className="text-[10px] text-muted truncate">{formatDate(v.date)}</span>
+                                          <span className="text-[10px] text-muted truncate">{formatDate(v.date)}</span>
+                                        </div>
                                       </div>
                                       <div className="flex items-center gap-1 shrink-0 ml-1">
                                         <button
@@ -2367,11 +2404,16 @@ export const ProductQuotations: React.FC = () => {
                         className="font-mono font-bold text-sm text-emerald-600 dark:text-emerald-400 hover:underline hover:text-amber-500 cursor-pointer text-left transition-colors"
                         title="Click to open quotation in builder"
                       >
-                        {group.quoNo}
+                        {latest?.quotationNo || parsed?.quotationNo || group.quoNo}
                       </button>
                       <span className="text-[10px] font-mono px-1.5 py-0.2 bg-surface2 text-muted border border-theme-subtle">
                         v{latest?.version || 1}
                       </span>
+                      {group.versions.length > 1 && (
+                        <span className="text-[10px] font-mono px-1.5 py-0.2 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 font-semibold">
+                          {group.versions.length} versions
+                        </span>
+                      )}
                       <span className={`text-[10px] uppercase font-semibold px-2 py-0.5 border ${getStatusColor(status)}`}>
                         {status}
                       </span>
@@ -2392,6 +2434,29 @@ export const ProductQuotations: React.FC = () => {
                     )}
                     {parsed.subject && (
                       <p className="text-xs text-secondary truncate mt-1">{parsed.subject}</p>
+                    )}
+                    {group.versions.length > 1 && (
+                      <div className="flex items-center gap-1 flex-wrap pt-1">
+                        {group.versions.map((v: any) => {
+                          const vNo = v.quotationNo || v.parsed?.quotationNo || `v${v.version}`;
+                          const isCurrent = v.id === latest?.id;
+                          return (
+                            <button
+                              key={v.id}
+                              type="button"
+                              onClick={() => navigate(`/crm/product-quotations/new/${group.leadId || 'WALK-IN'}?quoteId=${v.id}`)}
+                              className={`text-[9.5px] font-mono px-1.5 py-0.2 border transition-colors cursor-pointer ${
+                                isCurrent
+                                  ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/40 font-bold'
+                                  : 'bg-surface2/70 text-muted hover:text-primary border-theme-subtle'
+                              }`}
+                              title={`Open ${vNo} (${v.status || 'Draft'})`}
+                            >
+                              {vNo}
+                            </button>
+                          );
+                        })}
+                      </div>
                     )}
                   </div>
 
