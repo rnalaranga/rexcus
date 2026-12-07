@@ -183,17 +183,17 @@ const RowActionMenu: React.FC<{ items: RowActionItem[] }> = ({ items }) => {
         ref={btnRef}
         type="button"
         onClick={toggle}
-        className="inline-flex items-center gap-1 h-7 px-2.5 text-xs font-medium rounded-md border border-theme-subtle bg-surface hover:bg-surface2 text-primary transition-colors"
+        className="inline-flex items-center gap-1 h-7 px-2.5 text-xs font-semibold rounded-none border border-indigo-500/40 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 transition-colors"
       >
         Actions
-        <ChevronDown size={12} className="text-muted" />
+        <ChevronDown size={12} />
       </button>
       {open &&
         createPortal(
           <>
             <div className="fixed inset-0 z-[90]" onClick={() => setOpen(false)} />
             <div
-              className="fixed z-[100] w-56 py-1 rounded-lg border border-theme-subtle bg-surface shadow-lg"
+              className="fixed z-[100] w-56 py-1 rounded-none border border-theme-subtle bg-surface shadow-lg"
               style={{ top: pos.top, left: pos.left }}
             >
               {items.map((it) => (
@@ -2020,7 +2020,7 @@ export const DesignerDashboard: React.FC = () => {
                         {/* Status */}
                         <td className="px-3 py-3 text-center">
                           <span
-                            className={`inline-block text-[10px] uppercase font-semibold px-2.5 py-0.5 rounded-full border ${getStatusColor(
+                            className={`inline-block text-[10px] uppercase font-semibold px-2.5 py-0.5 rounded-none border ${getStatusColor(
                               status
                             )}`}
                           >
@@ -2209,22 +2209,22 @@ export const DesignerDashboard: React.FC = () => {
                                   return (
                                     <div
                                       key={wo.id || wIdx}
-                                      className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-4 px-3.5 py-2.5 bg-surface rounded-lg border border-theme-subtle hover:border-zinc-400 dark:hover:border-zinc-600 transition-colors min-w-0"
+                                      className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-4 px-3.5 py-2.5 bg-surface rounded-none border border-theme-subtle border-l-2 border-l-indigo-500 hover:border-indigo-500/50 transition-colors min-w-0"
                                     >
                                       {/* Left: WO identity + meta */}
                                       <div className="min-w-0 space-y-0.5">
                                         <div className="flex items-center gap-2 min-w-0">
-                                          <CornerDownRight size={13} className="text-muted shrink-0" />
-                                          <span className="font-mono font-bold text-xs text-primary shrink-0">
+                                          <CornerDownRight size={13} className="text-indigo-500 shrink-0" />
+                                          <span className="font-mono font-bold text-xs px-1.5 py-0.2 rounded-none bg-indigo-500/10 text-indigo-700 dark:text-indigo-400 border border-indigo-500/30 shrink-0">
                                             {woNo}
                                           </span>
                                           <span
-                                            className="font-medium text-xs text-primary truncate"
+                                            className="font-semibold text-xs text-primary truncate"
                                             title={woTitle}
                                           >
                                             {woTitle}
                                           </span>
-                                          <span className="font-mono text-[11px] text-muted shrink-0">
+                                          <span className="font-mono text-[11px] text-secondary shrink-0">
                                             &middot; {woQty} {woUom}
                                           </span>
                                         </div>
@@ -2248,25 +2248,40 @@ export const DesignerDashboard: React.FC = () => {
                                         </div>
                                       </div>
 
-                                      {/* Middle: quiet status + hours */}
-                                      <div className="hidden md:flex items-center gap-4 shrink-0 text-[11px]">
-                                        <span className="inline-flex items-center gap-1.5 text-secondary whitespace-nowrap">
-                                          <span
-                                            className={`w-1.5 h-1.5 rounded-full ${
-                                              wo.isBomPlanned ? 'bg-emerald-500' : 'bg-amber-500'
-                                            }`}
-                                          />
-                                          {wo.isBomPlanned
-                                            ? `BOM planned · ${wo.matCount} mat · ${wo.routeCount} steps`
-                                            : 'Pending BOM plan'}
-                                        </span>
+                                      {/* Middle: Colored BOM Status + Machine Hours indicator */}
+                                      <div className="hidden md:flex items-center gap-2 shrink-0 text-[11px]">
                                         <span
-                                          className="inline-flex items-center gap-1 font-mono text-secondary whitespace-nowrap"
-                                          title="Machine hours"
+                                          className={`inline-flex items-center gap-1 text-[10px] font-bold uppercase px-2 py-0.5 rounded-none border whitespace-nowrap ${
+                                            wo.isBomPlanned
+                                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30'
+                                              : 'bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30'
+                                          }`}
                                         >
-                                          <Clock size={11} className="text-muted" />
-                                          {woHoursLabel}
+                                          {wo.isBomPlanned ? (
+                                            <CheckCircle2 size={10} />
+                                          ) : (
+                                            <AlertCircle size={10} />
+                                          )}
+                                          {wo.isBomPlanned
+                                            ? `BOM Planned (${wo.matCount}M · ${wo.routeCount}S)`
+                                            : 'Pending BOM Plan'}
                                         </span>
+
+                                        <button
+                                          type="button"
+                                          onClick={() => setMachineHoursModalWo(wo)}
+                                          className={`inline-flex items-center gap-1 text-[10.5px] font-mono font-bold px-2 py-0.5 rounded-none border whitespace-nowrap transition-colors cursor-pointer ${
+                                            wo.totalPlannedHours > 0
+                                              ? wo.machineHoursSource === 'quoted'
+                                                ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30 hover:bg-sky-500/25'
+                                                : 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border-cyan-500/30 hover:bg-cyan-500/25'
+                                              : 'bg-rose-500/10 text-rose-700 dark:text-rose-400 border-rose-500/30 hover:bg-rose-500/20'
+                                          }`}
+                                          title="Click to view Machine Hours breakdown"
+                                        >
+                                          <Clock size={10} />
+                                          {wo.totalPlannedHours > 0 ? woHoursLabel : 'No Machine Hrs'}
+                                        </button>
                                       </div>
 
                                       {/* Right: single actions dropdown */}
