@@ -94,6 +94,8 @@ export const PurchasingHub: React.FC = () => {
   const [gatePasses, setGatePasses] = useState<any[]>([]);
   const [linkPoGrn, setLinkPoGrn] = useState<any>(null);
   const [selectedLinkPoId, setSelectedLinkPoId] = useState<string>('');
+  const [linkPoSearch, setLinkPoSearch] = useState<string>('');
+  const [showLinkPoDropdown, setShowLinkPoDropdown] = useState<boolean>(false);
   const [linkingPo, setLinkingPo] = useState(false);
 
   useEffect(() => {
@@ -742,6 +744,8 @@ export const PurchasingHub: React.FC = () => {
                         closeDropdown();
                         setLinkPoGrn(row);
                         setSelectedLinkPoId(row.poId || '');
+                        setLinkPoSearch(row.poId ? `${row.poId} — ${getSupplierName(row.supplierId)}` : '');
+                        setShowLinkPoDropdown(false);
                       }}
                       className="w-full text-left px-3.5 py-1.5 text-xs text-amber-600 dark:text-amber-400 hover:bg-amber-500/10 flex items-center gap-2 cursor-pointer transition-colors font-medium"
                     >
@@ -2460,29 +2464,76 @@ export const PurchasingHub: React.FC = () => {
               )}
             </div>
 
-            <div>
+            <div className="relative">
               <label className="block text-xs font-semibold text-secondary mb-1.5">
-                Select Purchase Order (PO)
+                Search Purchase Order (by PO # or Supplier / Company Name)
               </label>
-              <select
-                value={selectedLinkPoId}
-                onChange={(e) => setSelectedLinkPoId(e.target.value)}
+              <input
+                type="text"
+                value={linkPoSearch}
+                onFocus={() => setShowLinkPoDropdown(true)}
+                onBlur={() => setTimeout(() => setShowLinkPoDropdown(false), 180)}
+                onChange={(e) => {
+                  setLinkPoSearch(e.target.value);
+                  setSelectedLinkPoId('');
+                  setShowLinkPoDropdown(true);
+                }}
+                placeholder="Type PO # (e.g. PO-0359) or Supplier / Company Name..."
                 className="w-full input-base text-xs font-mono"
-              >
-                <option value="">-- Select PO --</option>
-                {[...(pos || [])]
-                  .sort((a: any, b: any) => {
-                    const aMatch = a.supplierId === linkPoGrn.supplierId ? 0 : 1;
-                    const bMatch = b.supplierId === linkPoGrn.supplierId ? 0 : 1;
-                    if (aMatch !== bMatch) return aMatch - bMatch;
-                    return new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime();
-                  })
-                  .map((p: any) => (
-                    <option key={p.id} value={p.id}>
-                      {p.id} — {getSupplierName(p.supplierId)} ({formatDate(p.date)}) • {formatCurrency(Number(p.totalAmount || 0), false, p.currency || 'LKR')}
-                    </option>
-                  ))}
-              </select>
+              />
+              {showLinkPoDropdown && (
+                <div className="absolute z-50 left-0 right-0 top-full mt-1 bg-surface border border-theme-subtle rounded-lg shadow-xl max-h-60 overflow-y-auto">
+                  {(() => {
+                    const q = linkPoSearch.trim().toLowerCase();
+                    const matches = [...(pos || [])]
+                      .filter((p: any) => {
+                        if (!q) return true;
+                        const supName = (getSupplierName(p.supplierId) || '').toLowerCase();
+                        const poId = String(p.id || '').toLowerCase();
+                        const poNo = String(p.poNo || '').toLowerCase();
+                        return poId.includes(q) || poNo.includes(q) || supName.includes(q);
+                      })
+                      .sort((a: any, b: any) => {
+                        const aMatch = a.supplierId === linkPoGrn.supplierId ? 0 : 1;
+                        const bMatch = b.supplierId === linkPoGrn.supplierId ? 0 : 1;
+                        if (aMatch !== bMatch) return aMatch - bMatch;
+                        return new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime();
+                      })
+                      .slice(0, 25);
+
+                    if (matches.length === 0) {
+                      return <div className="p-3 text-xs text-muted text-center">No matching Purchase Orders found.</div>;
+                    }
+
+                    return matches.map((p: any) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          setSelectedLinkPoId(p.id);
+                          setLinkPoSearch(`${p.id} — ${getSupplierName(p.supplierId)}`);
+                          setShowLinkPoDropdown(false);
+                        }}
+                        className={`w-full text-left px-3 py-2 border-b border-theme-subtle/40 last:border-b-0 hover:bg-surface2/80 transition-colors flex items-center justify-between gap-2 cursor-pointer ${
+                          selectedLinkPoId === p.id ? 'bg-amber-500/10' : ''
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-mono font-bold text-primary truncate">{p.id}</div>
+                          <div className="text-[11px] text-secondary truncate">{getSupplierName(p.supplierId)}</div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div className="text-xs font-mono font-bold text-primary">
+                            {formatCurrency(Number(p.totalAmount || 0), false, p.currency || 'LKR')}
+                          </div>
+                          <div className="text-[10px] text-muted font-mono">{formatDate(p.date)}</div>
+                        </div>
+                      </button>
+                    ));
+                  })()}
+                </div>
+              )}
             </div>
 
             <div className="flex justify-end gap-2 pt-2 border-t border-theme-subtle">
