@@ -1,4 +1,5 @@
-import React, { useState } from 'react'
+import React, { useState, useMemo } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { Modal } from '@/components/ui/Modal'
 import { Button } from '@/components/ui/Button'
 import { createCustomer } from '@/lib/api'
@@ -14,8 +15,11 @@ interface CustomerModalProps {
 }
 
 export const CustomerModal: React.FC<CustomerModalProps> = ({ isOpen, onClose, onSuccess }) => {
+  const navigate = useNavigate()
   const { toast } = useDialog()
   const [submitting, setSubmitting] = useState(false)
+  const [showCompanySuggestions, setShowCompanySuggestions] = useState(false)
+  const [showNameSuggestions, setShowNameSuggestions] = useState(false)
   const { data: customers } = useCustomers()
   const [formData, setFormData] = useState({
     prefix: '', name: '', company: '', email: '', phone: '', phone2: '', industry: '', segment: 'sme', address: '', vat: '', svat: '', brNumber: '', rating: 0, isCreditCustomer: null as boolean | null, creditLimit: 0, creditDays: 30, defaultPaymentMode: 'Cash', paymentTerms: '', deliveryTerms: '', financeContactName: '', financeContactEmail: '', financeContactPhone: '', bankName: '', bankBranch: '', bankAccountNo: '', requiresAdvance: false, accountManager: 'System Admin', currency: 'LKR', isForeign: false, contacts: [] as any[]
@@ -27,6 +31,55 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({ isOpen, onClose, o
       c.company && c.company.trim().toUpperCase() === trimmedCompany
     )
   )
+
+  const getMatchingCustomers = (query: string) => {
+    const q = (query || '').trim().toLowerCase()
+    if (q.length < 2) return []
+    return (customers || [])
+      .filter((c: any) =>
+        (c.company && c.company.toLowerCase().includes(q)) ||
+        (c.name && c.name.toLowerCase().includes(q))
+      )
+      .slice(0, 6)
+  }
+
+  const companyMatches = useMemo(() => getMatchingCustomers(formData.company), [formData.company, customers])
+  const nameMatches = useMemo(() => getMatchingCustomers(formData.name), [formData.name, customers])
+
+  const renderExistingMatches = (matches: any[], visible: boolean, onDismiss: () => void) => {
+    if (!visible || matches.length === 0) return null
+    return (
+      <div className="absolute z-50 left-0 right-0 top-full mt-1 bg-surface border border-amber-500/40 rounded-lg shadow-xl overflow-hidden max-h-52 overflow-y-auto">
+        <div className="px-2.5 py-1 bg-amber-500/10 border-b border-amber-500/20 text-[10px] font-bold text-amber-700 dark:text-amber-300 uppercase tracking-wider flex items-center justify-between">
+          <span>Already Registered Customers ({matches.length})</span>
+          <button type="button" onClick={onDismiss} className="text-muted hover:text-primary px-1">✕</button>
+        </div>
+        {matches.map((c: any) => (
+          <button
+            key={c.id}
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault()
+              onDismiss()
+              onClose()
+              navigate(`/crm/customers/${c.id}`)
+            }}
+            className="w-full text-left px-3 py-2 hover:bg-surface2/80 border-b border-theme-subtle/40 last:border-b-0 flex items-center justify-between gap-2 transition-colors cursor-pointer"
+          >
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-primary truncate">{c.company || c.name}</div>
+              <div className="text-[10px] text-muted truncate">
+                {c.name}{c.phone ? ` • ${c.phone}` : ''}
+              </div>
+            </div>
+            <span className="text-[9.5px] font-mono font-bold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 shrink-0">
+              Open Existing
+            </span>
+          </button>
+        ))}
+      </div>
+    )
+  }
 
   const handleCreateCustomer = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -118,17 +171,23 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({ isOpen, onClose, o
                   <label className="text-[10px] font-semibold text-secondary uppercase tracking-wider">Prefix</label>
                   <input value={formData.prefix} onChange={e => setFormData({...formData, prefix: e.target.value})} className="w-full input-base" placeholder="ACM" maxLength={5} />
                 </div>
-                <div className="space-y-1.5 col-span-6 sm:col-span-3">
+                <div className="space-y-1.5 col-span-6 sm:col-span-3 relative">
                   <label className="text-[10px] font-semibold text-secondary uppercase tracking-wider">
                     Company Name <span className="text-rose-500 font-bold">*</span> (BLOCK CAPITALS)
                   </label>
                   <input 
                     required 
                     value={formData.company} 
-                    onChange={e => setFormData({...formData, company: e.target.value.toUpperCase()})} 
+                    onFocus={() => setShowCompanySuggestions(true)}
+                    onBlur={() => setTimeout(() => setShowCompanySuggestions(false), 180)}
+                    onChange={e => {
+                      setFormData({...formData, company: e.target.value.toUpperCase()})
+                      setShowCompanySuggestions(true)
+                    }} 
                     className={`w-full input-base uppercase font-semibold ${duplicateCompany ? 'border-rose-500 bg-rose-500/5' : ''}`} 
                     placeholder="E.G. ACME CORPORATION" 
                   />
+                  {renderExistingMatches(companyMatches, showCompanySuggestions, () => setShowCompanySuggestions(false))}
                   {duplicateCompany && (
                     <p className="text-[10px] font-bold text-rose-500 mt-1">
                       ⚠️ Company name &quot;{trimmedCompany}&quot; already exists! Duplicate company names are not allowed.
@@ -406,9 +465,21 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({ isOpen, onClose, o
               Primary Contact Person
             </h3>
             <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-1.5 col-span-2">
+              <div className="space-y-1.5 col-span-2 relative">
                 <label className="text-[10px] font-semibold text-secondary uppercase tracking-wider">Full Name <span className="text-rose-500 font-bold">*</span></label>
-                <input required value={formData.name} onChange={e => setFormData({...formData, name: e.target.value})} className="w-full input-base" placeholder="John Doe" />
+                <input
+                  required
+                  value={formData.name}
+                  onFocus={() => setShowNameSuggestions(true)}
+                  onBlur={() => setTimeout(() => setShowNameSuggestions(false), 180)}
+                  onChange={e => {
+                    setFormData({...formData, name: e.target.value})
+                    setShowNameSuggestions(true)
+                  }}
+                  className="w-full input-base"
+                  placeholder="John Doe"
+                />
+                {renderExistingMatches(nameMatches, showNameSuggestions, () => setShowNameSuggestions(false))}
               </div>
               <div className="space-y-1.5 col-span-2">
                 <label className="text-[10px] font-semibold text-secondary uppercase tracking-wider">Email Address</label>
