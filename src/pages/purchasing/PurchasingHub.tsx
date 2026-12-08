@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Download, Plus, Filter, FileText, Truck, CreditCard, GitPullRequest, Package, Trash2, ChevronDown, Eye, ShoppingCart, PackageCheck, Printer, Paperclip, Edit } from 'lucide-react';
+import { Download, Plus, Filter, FileText, Truck, CreditCard, GitPullRequest, Package, Trash2, ChevronDown, Eye, ShoppingCart, PackageCheck, Printer, Paperclip, Edit, Link2 } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
 import { CustomerGRNPrintView } from '@/components/CustomerGRNPrintView';
 import { POPrintView } from '@/components/purchasing/POPrintView';
@@ -92,6 +92,9 @@ export const PurchasingHub: React.FC = () => {
   const [printGatePassData, setPrintGatePassData] = useState<any>(null);
   const [custGrns, setCustGrns] = useState<any[]>([]);
   const [gatePasses, setGatePasses] = useState<any[]>([]);
+  const [linkPoGrn, setLinkPoGrn] = useState<any>(null);
+  const [selectedLinkPoId, setSelectedLinkPoId] = useState<string>('');
+  const [linkingPo, setLinkingPo] = useState(false);
 
   useEffect(() => {
     fetchAllCustomerGRNs().then(setCustGrns).catch(console.error);
@@ -728,6 +731,22 @@ export const PurchasingHub: React.FC = () => {
                     >
                       <CreditCard size={13} className="text-emerald-500" />
                       <span>Create Vendor Bill</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-no-row-click="true"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        closeDropdown();
+                        setLinkPoGrn(row);
+                        setSelectedLinkPoId(row.poId || '');
+                      }}
+                      className="w-full text-left px-3.5 py-1.5 text-xs text-amber-600 dark:text-amber-400 hover:bg-amber-500/10 flex items-center gap-2 cursor-pointer transition-colors font-medium"
+                    >
+                      <Link2 size={13} className="text-amber-500" />
+                      <span>{row.poId ? 'Change / Link PO' : 'Link PO'}</span>
                     </button>
 
                     {row.billAttachment && (
@@ -2422,6 +2441,84 @@ export const PurchasingHub: React.FC = () => {
             toast('Payment moved to selected bill(s) & GL updated!', 'success');
           }}
         />
+      )}
+      {/* Link PO to GRN Modal */}
+      {linkPoGrn && (
+        <Modal
+          isOpen={Boolean(linkPoGrn)}
+          onClose={() => setLinkPoGrn(null)}
+          title={`Link Purchase Order to GRN #${linkPoGrn.id}`}
+          size="md"
+        >
+          <div className="space-y-4">
+            <div className="p-3 bg-surface2/60 border border-theme-subtle rounded-lg text-xs space-y-1">
+              <div><span className="text-muted">GRN #:</span> <strong className="font-mono text-primary">{linkPoGrn.id}</strong></div>
+              <div><span className="text-muted">Supplier:</span> <strong className="text-primary">{getSupplierName(linkPoGrn.supplierId)}</strong></div>
+              <div><span className="text-muted">Date:</span> <span className="font-mono">{formatDate(linkPoGrn.date)}</span></div>
+              {linkPoGrn.poId && (
+                <div><span className="text-muted">Currently Linked PO:</span> <strong className="font-mono text-amber-600">{linkPoGrn.poId}</strong></div>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-secondary mb-1.5">
+                Select Purchase Order (PO)
+              </label>
+              <select
+                value={selectedLinkPoId}
+                onChange={(e) => setSelectedLinkPoId(e.target.value)}
+                className="w-full input-base text-xs font-mono"
+              >
+                <option value="">-- Select PO --</option>
+                {[...(pos || [])]
+                  .sort((a: any, b: any) => {
+                    const aMatch = a.supplierId === linkPoGrn.supplierId ? 0 : 1;
+                    const bMatch = b.supplierId === linkPoGrn.supplierId ? 0 : 1;
+                    if (aMatch !== bMatch) return aMatch - bMatch;
+                    return new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime();
+                  })
+                  .map((p: any) => (
+                    <option key={p.id} value={p.id}>
+                      {p.id} — {getSupplierName(p.supplierId)} ({formatDate(p.date)}) • {formatCurrency(Number(p.totalAmount || 0), false, p.currency || 'LKR')}
+                    </option>
+                  ))}
+              </select>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-theme-subtle">
+              <Button variant="ghost" type="button" onClick={() => setLinkPoGrn(null)} disabled={linkingPo}>
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                type="button"
+                disabled={!selectedLinkPoId || linkingPo}
+                onClick={async () => {
+                  if (!selectedLinkPoId) return;
+                  setLinkingPo(true);
+                  try {
+                    const res = await fetch(`${import.meta.env.VITE_API_URL || '/api'}/purchasing/grns/${encodeURIComponent(linkPoGrn.id)}/link-po`, {
+                      method: 'PUT',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ poId: selectedLinkPoId }),
+                    });
+                    const data = await res.json();
+                    if (!res.ok) throw new Error(data.error || 'Failed to link PO');
+                    await Promise.all([refetchGRNs(), refetchPOs()]);
+                    toast(`Linked PO ${selectedLinkPoId} to GRN ${linkPoGrn.id}`, 'success');
+                    setLinkPoGrn(null);
+                  } catch (err: any) {
+                    toast(err.message || 'Failed to link PO', 'error');
+                  } finally {
+                    setLinkingPo(false);
+                  }
+                }}
+              >
+                {linkingPo ? 'Linking...' : 'Link PO'}
+              </Button>
+            </div>
+          </div>
+        </Modal>
       )}
     </div>
   );

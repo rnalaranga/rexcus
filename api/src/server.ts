@@ -10550,6 +10550,31 @@ app.post('/api/purchasing/grns', async (req, res) => {
   }
 });
 
+app.put('/api/purchasing/grns/:id/link-po', async (req, res) => {
+  try {
+    const { poId } = req.body || {};
+    if (!poId) {
+      return res.status(400).json({ error: 'poId is required' });
+    }
+    const cleanPoId = String(poId).trim();
+    const [grnRows]: any = await db.query('SELECT id, supplierId FROM grns WHERE id = ? LIMIT 1', [req.params.id]);
+    if (!grnRows || grnRows.length === 0) {
+      return res.status(404).json({ error: 'GRN not found' });
+    }
+    await db.query(
+      'UPDATE grns SET poId = ?, poIds = ? WHERE id = ?',
+      [cleanPoId, JSON.stringify([cleanPoId]), req.params.id]
+    );
+    await db.query(
+      "UPDATE purchase_orders SET status = 'received' WHERE id = ? AND status IN ('sent', 'approved', 'partial', 'pending', 'draft')",
+      [cleanPoId]
+    );
+    res.json({ success: true, id: req.params.id, poId: cleanPoId });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
 app.put('/api/purchasing/grns/:id', async (req, res) => {
   try {
     const data = { ...req.body };
