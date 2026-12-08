@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { formatCurrency, openDataUriOrUrl } from '@/lib/utils';
 import { settleCustomerOutstanding, uploadFileToStorage } from '@/lib/api';
+import { useAccounts } from '@/hooks/useFinance';
 import { CustomerAutocomplete } from '@/components/ui/CustomerAutocomplete';
 import { AccountAutocomplete } from '@/components/ui/AccountAutocomplete';
 
@@ -44,6 +45,9 @@ export const MultiInvoiceSettlementModal: React.FC<MultiInvoiceSettlementModalPr
   const [depositAccountId, setDepositAccountId] = useState<string>('');
   const [reference, setReference] = useState<string>('');
   const [notes, setNotes] = useState<string>('');
+  const [postRoundOff, setPostRoundOff] = useState<boolean>(false);
+  const [roundOffAccountId, setRoundOffAccountId] = useState<string>('');
+  const { data: allAccounts = [] } = useAccounts();
   const [totalAmount, setTotalAmount] = useState<string>('');
   const [depositSlip, setDepositSlip] = useState<string>('');
   const [isUploadingSlip, setIsUploadingSlip] = useState<boolean>(false);
@@ -225,7 +229,8 @@ export const MultiInvoiceSettlementModal: React.FC<MultiInvoiceSettlementModalPr
 
   const numEnteredTotal = parseFloat(totalAmount) || 0;
   const unallocatedDifference = Math.round((numEnteredTotal - totalAllocated) * 100) / 100;
-  const isAllocationMismatch = Math.abs(unallocatedDifference) > 0.05 && numEnteredTotal > 0;
+  const canRoundOff = postRoundOff && Boolean(roundOffAccountId) && unallocatedDifference > 0.05;
+  const isAllocationMismatch = Math.abs(unallocatedDifference) > 0.05 && numEnteredTotal > 0 && !canRoundOff;
 
   // Active settled invoices count
   const activeSettledCount = useMemo(() => {
@@ -291,6 +296,7 @@ export const MultiInvoiceSettlementModal: React.FC<MultiInvoiceSettlementModalPr
 
     setSubmitting(true);
     try {
+      const settlementAmount = canRoundOff ? Math.round(totalAllocated * 100) / 100 : numEnteredTotal;
       const res = await settleCustomerOutstanding({
         customerId: selectedCustomerId,
         customerName: currentCustomer?.company || currentCustomer?.name || 'Customer',
@@ -300,10 +306,31 @@ export const MultiInvoiceSettlementModal: React.FC<MultiInvoiceSettlementModalPr
         reference: reference.trim() || undefined,
         notes: notes.trim() || undefined,
         depositSlip: depositSlip || undefined,
-        totalAmount: numEnteredTotal,
+        totalAmount: settlementAmount,
         currency: settlementCurrency,
         allocations: validAllocationsList
       });
+
+      if (canRoundOff && unallocatedDifference > 0 && depositAccountId) {
+        const jRes = await fetch(`${import.meta.env.VITE_API_URL || '/api'}/finance/journals`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            date: paymentDate,
+            reference: reference.trim() || res?.receipt?.receiptNo || 'ROUND-OFF',
+            description: `Receipt Round-off (${currentCustomer?.company || currentCustomer?.name || selectedCustomerId})`,
+            status: 'posted',
+            lines: [
+              { accountId: depositAccountId, debit: unallocatedDifference, credit: 0, description: 'Receipt Round-off' },
+              { accountId: roundOffAccountId, debit: 0, credit: unallocatedDifference, description: 'Receipt Round-off' }
+            ]
+          })
+        });
+        if (!jRes.ok) {
+          const errData = await jRes.json().catch(() => ({}));
+          throw new Error(errData.error || 'Failed to post round-off GL entry');
+        }
+      }
 
       if (res && res.receipt) {
         onSuccess(res.receipt);
@@ -363,9 +390,19 @@ export const MultiInvoiceSettlementModal: React.FC<MultiInvoiceSettlementModalPr
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
             {/* Total Payment Received */}
             <div>
-              <label className="block text-xs font-bold text-primary mb-1">
-                Payment Received ({settlementCurrency}) *
-              </label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-bold text-primary">
+                  Payment Received ({settlementCurrency}) *
+                </label>
+                <button
+                  type="button"
+                  onClick={() => handleTotalAmountChange(String(Math.round(Number(totalAmount || 0))))}
+                  className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 hover:bg-amber-500/25 transition-colors cursor-pointer"
+                  title="Round off payment amount to nearest whole number"
+                >
+                  Round Off
+                </button>
+              </div>
               <div className="relative">
                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted text-xs font-bold">
                   {settlementCurrency === 'USD' ? '$' : 'Rs.'}
@@ -679,6 +716,31 @@ export const MultiInvoiceSettlementModal: React.FC<MultiInvoiceSettlementModalPr
             </div>
           </div>
         </div>
+
+        {/* Round-off GL Account Option when customer pays slightly more */}
+        {unallocatedDifference > 0.05 && (
+          <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl space-y-2 text-xs">
+            <label className="flex items-center gap-2 font-semibold text-amber-700 dark:text-amber-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={postRoundOff}
+                onChange={e => setPostRoundOff(e.target.checked)}
+                className="w-3.5 h-3.5 accent-amber-500 rounded"
+              />
+              <span>Post unallocated difference ({formatCurrency(unallocatedDifference, false, settlementCurrency)}) to Round-off GL Account</span>
+            </label>
+            {postRoundOff && (
+              <div>
+                <AccountAutocomplete
+                  accounts={allAccounts}
+                  value={roundOffAccountId}
+                  onChange={(val) => setRoundOffAccountId(val)}
+                  placeholder="Select Round-off / Other Income Account..."
+                />
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Real-Time Allocation Summary Footer Bar */}
         <div className="p-3 bg-surface-secondary border border-theme rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
