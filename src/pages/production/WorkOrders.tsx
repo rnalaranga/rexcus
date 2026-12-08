@@ -21,7 +21,7 @@ import { WorkOrderPrintModal } from '@/components/production/WorkOrderPrintModal
 import { ActualBomModal } from '@/components/production/ActualBomModal'
 import { SalesOrderPrintModal } from '@/components/crm/SalesOrderPrintModal'
 import { GatePassPrintModal } from '@/components/GatePassPrintModal'
-import { ShoppingBag, Truck, ChevronDown, UserCheck } from 'lucide-react'
+import { ShoppingBag, Truck, ChevronDown, UserCheck, GitBranch } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
 import { useSettings } from '@/contexts/SettingsContext'
 import { SamplePhotoViewerModal } from '@/components/crm/SamplePhotoViewerModal'
@@ -781,6 +781,21 @@ export const WorkOrders: React.FC = () => {
 
               {isOpen && (
                 <div className="absolute right-0 mt-1 w-52 bg-surface border border-theme-subtle shadow-xl z-50 py-1 text-left">
+                  <button
+                    type="button"
+                    onClick={() => { setOpenActionWoId(null); navigate(`/production/work-orders/${row.id}/adjust?tab=material`) }}
+                    className="w-full px-3 py-1.5 text-xs flex items-center gap-2 hover:bg-surface2 text-emerald-600 dark:text-emerald-400 font-semibold"
+                  >
+                    <Layers size={12} /> Material Planning
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setOpenActionWoId(null); navigate(`/production/work-orders/${row.id}/adjust?tab=workflow`) }}
+                    className="w-full px-3 py-1.5 text-xs flex items-center gap-2 hover:bg-surface2 text-blue-600 dark:text-blue-400 font-semibold"
+                  >
+                    <GitBranch size={12} /> Workflow Planning
+                  </button>
+                  <div className="my-1 border-t border-theme-subtle" />
                   {row.bomSubmitted || row.bomAdjusted ? (
                     <button
                       type="button"

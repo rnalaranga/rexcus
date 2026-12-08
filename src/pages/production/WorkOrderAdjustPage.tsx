@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   ArrowRight,
@@ -541,10 +541,22 @@ const MachineAutocompleteInput: React.FC<MachineAutocompleteInputProps> = ({
 export const WorkOrderAdjustPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const tabParam = searchParams.get('tab');
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [activeStepTab, setActiveStepTab] = useState<'bom' | 'routes'>('bom');
+  const [activeStepTab, setActiveStepTab] = useState<'bom' | 'routes'>(
+    tabParam === 'workflow' || tabParam === 'routes' ? 'routes' : 'bom'
+  );
+
+  useEffect(() => {
+    if (tabParam === 'workflow' || tabParam === 'routes') {
+      setActiveStepTab('routes');
+    } else if (tabParam === 'material' || tabParam === 'bom') {
+      setActiveStepTab('bom');
+    }
+  }, [tabParam]);
   const [flowViewMode, setFlowViewMode] = useState<'3d' | '2d'>('2d');
   const [selectedFlowStepId, setSelectedFlowStepId] = useState<string | null>(null);
   const [draggedRouteIdx, setDraggedRouteIdx] = useState<number | null>(null);
@@ -1505,7 +1517,8 @@ export const WorkOrderAdjustPage: React.FC = () => {
       </div>
 
       {/* ── 2-STEP WIZARD NAVIGATION RIBBON ─────────────────────────────────────── */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+      <div className={`grid grid-cols-1 ${!tabParam ? 'md:grid-cols-2' : ''} gap-3`}>
+        {tabParam !== 'workflow' && tabParam !== 'routes' && (
         <button
           type="button"
           onClick={() => setActiveStepTab('bom')}
@@ -1527,7 +1540,7 @@ export const WorkOrderAdjustPage: React.FC = () => {
             </div>
             <div>
               <div className="text-xs sm:text-sm font-extrabold text-primary">
-                Step 1: Adjust Work Order BOM (Materials)
+                {tabParam === 'material' ? 'Material Planning (Work Order BOM)' : 'Step 1: Adjust Work Order BOM (Materials)'}
               </div>
               <p className="text-[11px] text-muted mt-0.5">
                 Compare with Quoted BOM & assign numbered materials (Mat #1, Mat #2...)
@@ -1543,7 +1556,9 @@ export const WorkOrderAdjustPage: React.FC = () => {
             </span>
           </div>
         </button>
+        )}
 
+        {tabParam !== 'material' && tabParam !== 'bom' && (
         <button
           type="button"
           onClick={() => setActiveStepTab('routes')}
@@ -1561,11 +1576,11 @@ export const WorkOrderAdjustPage: React.FC = () => {
                   : 'bg-surface2 text-muted border border-theme-subtle'
               }`}
             >
-              2
+              {tabParam === 'workflow' ? '2' : '2'}
             </div>
             <div>
               <div className="text-xs sm:text-sm font-extrabold text-primary">
-                Step 2: Production Routes Flowchart
+                {tabParam === 'workflow' ? 'Workflow Planning (Production Routes)' : 'Step 2: Production Routes Flowchart'}
               </div>
               <p className="text-[11px] text-muted mt-0.5">
                 Step-by-step routing flowchart with Quoted Machine Hours vs Planned Route Hours
@@ -1581,6 +1596,7 @@ export const WorkOrderAdjustPage: React.FC = () => {
             </span>
           </div>
         </button>
+        )}
       </div>
 
       {/* ============================================================================
@@ -1915,14 +1931,16 @@ export const WorkOrderAdjustPage: React.FC = () => {
                     <strong className="font-mono text-rex-600 dark:text-rex-400">{numberedMaterials.length} Items</strong>
                   </div>
 
-                  <Button
-                    variant="primary"
-                    onClick={() => setActiveStepTab('routes')}
-                    className="bg-rex-600 hover:bg-rex-700 text-white font-bold text-xs px-5 py-2 flex items-center gap-2 shadow-sm"
-                  >
-                    <span>Next: Production Routes Flowchart (Step 2)</span>
-                    <ArrowRight size={15} />
-                  </Button>
+                  {!tabParam && (
+                    <Button
+                      variant="primary"
+                      onClick={() => setActiveStepTab('routes')}
+                      className="bg-rex-600 hover:bg-rex-700 text-white font-bold text-xs px-5 py-2 flex items-center gap-2 shadow-sm"
+                    >
+                      <span>Next: Production Routes Flowchart (Step 2)</span>
+                      <ArrowRight size={15} />
+                    </Button>
+                  )}
                 </div>
               </div>
             </GlassCard>
@@ -1991,13 +2009,15 @@ export const WorkOrderAdjustPage: React.FC = () => {
                   <Package size={14} className="text-rex-500" />
                   <span>Work Order BOM Materials ({numberedMaterials.length})</span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setActiveStepTab('bom')}
-                  className="text-xs font-bold text-rex-600 dark:text-rex-400 hover:underline cursor-pointer flex items-center gap-1"
-                >
-                  <ArrowLeft size={12} /> Edit BOM Materials
-                </button>
+                {!tabParam && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveStepTab('bom')}
+                    className="text-xs font-bold text-rex-600 dark:text-rex-400 hover:underline cursor-pointer flex items-center gap-1"
+                  >
+                    <ArrowLeft size={12} /> Edit BOM Materials
+                  </button>
+                )}
               </div>
 
               <div className="flex items-center gap-2 flex-wrap">
