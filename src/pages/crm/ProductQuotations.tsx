@@ -969,6 +969,34 @@ export const ProductQuotations: React.FC = () => {
               );
             })()}
 
+            {/* Generate Advance Proforma Invoice */}
+            <button
+              type="button"
+              onClick={() => {
+                setOpenActionId(null);
+                setActionCoords(null);
+                handleGenerateAdvanceProforma(group, latest);
+              }}
+              className="w-full px-3.5 py-2 text-xs font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/10 flex items-center gap-2.5 transition-colors text-left cursor-pointer"
+            >
+              <FileText size={14} className="text-indigo-500 shrink-0" />
+              <span>Generate Advance Proforma</span>
+            </button>
+
+            {/* Record Advance Payment / Issue Receipt */}
+            <button
+              type="button"
+              onClick={() => {
+                setOpenActionId(null);
+                setActionCoords(null);
+                handleOpenReceiptModal(group, latest);
+              }}
+              className="w-full px-3.5 py-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10 flex items-center gap-2.5 transition-colors text-left cursor-pointer"
+            >
+              <Receipt size={14} className="text-emerald-500 shrink-0" />
+              <span>Record Advance Payment</span>
+            </button>
+
             {/* 3. Send Email */}
             <button
               type="button"
@@ -2863,6 +2891,7 @@ export const ProductQuotations: React.FC = () => {
           latestReceipt={snapshotModalData.latestReceipt}
           onCreateSalesOrder={() => handleCreateSalesOrder(snapshotModalData.group, snapshotModalData.quotation)}
           onGenerateAdvanceProforma={() => handleGenerateAdvanceProforma(snapshotModalData.group, snapshotModalData.quotation)}
+          onIssueReceipt={() => handleOpenReceiptModal(snapshotModalData.group, snapshotModalData.quotation)}
           onPreviewPdf={() => setPreviewData({
             quotation: snapshotModalData.quotation,
             lead: snapshotModalData.group
