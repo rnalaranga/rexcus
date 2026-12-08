@@ -4328,23 +4328,27 @@ app.post('/api/customers', async (req, res) => {
       }
     }
     let isPending = false;
-    
+    const reqAdv = data.requiresAdvance === true || data.requiresAdvance === 1 || data.requiresAdvance === '1' || data.requiresAdvance === 'true';
+
+    if (!reqAdv) {
+      // Setting "Advance Not Required" requires first-time Finance approval
+      data.pendingRequiresAdvance = 0;
+      data.requiresAdvance = 1;
+      isPending = true;
+    } else {
+      data.requiresAdvance = 1;
+      data.pendingRequiresAdvance = null;
+    }
+
     if (!data.isCreditCustomer) {
       data.creditLimit = 0;
       data.creditDays = 0;
       data.pendingCreditLimit = 0;
       data.pendingCreditDays = null;
-      data.creditLimitStatus = 'approved';
     } else {
       if (data.creditLimit && Number(data.creditLimit) > 0) {
         data.pendingCreditLimit = data.creditLimit;
         data.creditLimit = 0;
-        isPending = true;
-      }
-      
-      if (data.requiresAdvance) {
-        data.pendingRequiresAdvance = 1;
-        data.requiresAdvance = 0;
         isPending = true;
       }
 
@@ -4353,9 +4357,9 @@ app.post('/api/customers', async (req, res) => {
         data.creditDays = 30;
         isPending = true;
       }
-
-      data.creditLimitStatus = isPending ? 'pending' : 'approved';
     }
+
+    data.creditLimitStatus = isPending ? 'pending' : 'approved';
 
     const [result] = await db.query('INSERT INTO customers SET ?', data);
     res.json({ success: true, id: data.id });
@@ -4426,10 +4430,19 @@ app.put('/api/customers/:id', async (req, res) => {
           isPending = true;
        }
        
-       if (data.requiresAdvance !== undefined && Boolean(data.requiresAdvance) !== Boolean(existing.requiresAdvance)) {
-          data.pendingRequiresAdvance = data.requiresAdvance ? 1 : 0;
-          data.requiresAdvance = existing.requiresAdvance;
-          isPending = true;
+       if (data.requiresAdvance !== undefined) {
+          const newReqAdv = Boolean(data.requiresAdvance === true || data.requiresAdvance === 1 || data.requiresAdvance === '1' || data.requiresAdvance === 'true');
+          const oldReqAdv = Boolean(existing.requiresAdvance === true || existing.requiresAdvance === 1);
+          if (oldReqAdv && !newReqAdv) {
+            // Requesting "Advance Not Required" requires Finance approval
+            data.pendingRequiresAdvance = 0;
+            data.requiresAdvance = 1;
+            isPending = true;
+          } else if (!oldReqAdv && newReqAdv) {
+            // Tightening to "Advance Required" takes effect immediately
+            data.requiresAdvance = 1;
+            data.pendingRequiresAdvance = null;
+          }
        }
 
        if (data.creditDays !== undefined && Number(data.creditDays) !== Number(existing.creditDays)) {
@@ -4588,6 +4601,8 @@ async function findOrCreateCustomerFromLead(leadData: any) {
     financeContactName: leadData.financeContactName || '',
     financeContactPhone: leadData.financeContactPhone || '',
     requiresAdvance: 1,
+    pendingRequiresAdvance: (leadData.requiresAdvance === false || leadData.requiresAdvance === 0 || leadData.requiresAdvance === '0') ? 0 : null,
+    creditLimitStatus: (leadData.requiresAdvance === false || leadData.requiresAdvance === 0 || leadData.requiresAdvance === '0') ? 'pending' : 'approved',
     isCreditCustomer: 0,
     defaultPaymentMode: 'Cash',
     currency: leadData.currency || 'LKR',
@@ -5243,6 +5258,48 @@ app.post('/api/quotations', async (req, res) => {
       }
     }
 
+    // Enforce first-time Finance approval for "Advance Not Required" customers/leads
+    if (qType !== 'draft' && qType !== 'product_draft' && data.leadId && data.leadId !== 'WALK-IN') {
+      const [custDirect]: any = await db.query(
+        'SELECT id, name, company, requiresAdvance, pendingRequiresAdvance, creditLimitStatus FROM customers WHERE id = ? LIMIT 1',
+        [data.leadId]
+      );
+      if (custDirect && custDirect.length > 0) {
+        const c = custDirect[0];
+        if (c.creditLimitStatus === 'pending' && c.pendingRequiresAdvance === 0) {
+          return res.status(400).json({
+            error: `Cannot create quotation: "Advance Not Required" for ${c.company || c.name} is pending first-time Finance approval.`
+          });
+        }
+      } else {
+        const [leadRows]: any = await db.query(
+          'SELECT id, name, company, customerId, requiresAdvance FROM leads WHERE id = ? LIMIT 1',
+          [data.leadId]
+        );
+        if (leadRows && leadRows.length > 0) {
+          const ld = leadRows[0];
+          if (ld.customerId) {
+            const [linkedCust]: any = await db.query(
+              'SELECT id, name, company, requiresAdvance, pendingRequiresAdvance, creditLimitStatus FROM customers WHERE id = ? LIMIT 1',
+              [ld.customerId]
+            );
+            if (linkedCust && linkedCust.length > 0) {
+              const lc = linkedCust[0];
+              if (lc.creditLimitStatus === 'pending' && lc.pendingRequiresAdvance === 0) {
+                return res.status(400).json({
+                  error: `Cannot create quotation: "Advance Not Required" for ${lc.company || lc.name} is pending first-time Finance approval.`
+                });
+              }
+            }
+          } else if (!ld.requiresAdvance) {
+            return res.status(400).json({
+              error: `Cannot create quotation: Lead "${ld.company || ld.name}" has Advance Not Required and must be saved as a Customer and approved by Finance first.`
+            });
+          }
+        }
+      }
+    }
+
     // Version per leadId+type
     const [rows]: any = await db.query(
       'SELECT MAX(version) as maxVer FROM quotations WHERE leadId = ? AND type = ?',
@@ -5559,13 +5616,25 @@ app.put('/api/quotations/status/:id', async (req, res) => {
 app.post('/api/quotations/:id/submit-approval', async (req, res) => {
   try {
     const { id } = req.params;
-    const [rows]: any = await db.query('SELECT id, type, status FROM quotations WHERE id = ?', [id]);
+    const [rows]: any = await db.query('SELECT id, type, status, data FROM quotations WHERE id = ?', [id]);
     if (!rows || rows.length === 0) {
       return res.status(404).json({ error: 'Quotation not found' });
     }
     const q = rows[0];
     if (q.type === 'draft' || q.type === 'product_draft') {
       return res.status(400).json({ error: 'Quotation drafts cannot be submitted for approval. Please save the quotation first.' });
+    }
+    if (q.type !== 'product') {
+      let parsed: any = {};
+      try {
+        parsed = typeof q.data === 'string' ? JSON.parse(q.data || '{}') : (q.data || {});
+      } catch (e) {}
+      const hasBom = (Array.isArray(parsed?.boms) && parsed.boms.length > 0) ||
+        (Array.isArray(parsed?.autoMats) && parsed.autoMats.length > 0) ||
+        (Array.isArray(parsed?.manualMats) && parsed.manualMats.length > 0);
+      if (!hasBom) {
+        return res.status(400).json({ error: 'At least one BOM is required before submitting this quotation for approval.' });
+      }
     }
     await db.query(
       "UPDATE quotations SET status = 'Pending Approval', rejectionReason = NULL WHERE id = ?",

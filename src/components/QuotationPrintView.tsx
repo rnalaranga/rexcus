@@ -54,6 +54,12 @@ const cleanDescLines = (rawDesc: string) => {
 
 export const QuotationPrintView = ({ data, type, lead, settings, hidePrices = false }: { data: any, type: string, lead: any, settings: any, hidePrices?: boolean }) => {
   const quotationType = type || 'main'
+  const isAdvanceRequired = Boolean(
+    lead?.requiresAdvance === true ||
+    lead?.requiresAdvance === 1 ||
+    data?.requiresAdvance === true ||
+    data?.requiresAdvance === 1
+  )
   
   // Safe extraction of all fields
   const docNo = data.docNo || 'FO/PD/02'
@@ -925,6 +931,12 @@ export const QuotationPrintView = ({ data, type, lead, settings, hidePrices = fa
               </div>
             </div>
           </div>
+
+          {isAdvanceRequired && !hidePrices && (
+            <div className="border-t border-black px-3 py-1.5 bg-amber-50/70 text-[10px] font-bold text-black flex items-center justify-between print-no-break">
+              <span>NOTE: ADVANCE PAYMENT REQUIRED — Order confirmation &amp; production will commence upon receipt of advance payment.</span>
+            </div>
+          )}
 
           <div className="mt-auto border-t flex items-center justify-between px-3 py-1 text-[8px] font-bold text-black w-full print-no-break">
             <span>DOC NO: {docNo}</span>

@@ -352,7 +352,7 @@ export const ProductQuotationBuilder: React.FC = () => {
   const templateIdParam = searchParams.get('templateId')
 
   const navigate = useNavigate()
-  const { showConfirm } = useDialog()
+  const { showConfirm, showAlert } = useDialog()
   const [showTemplatesModal, setShowTemplatesModal] = useState(false)
   const [polishingItemId, setPolishingItemId] = useState<number | null>(null)
   const [isPolishingAll, setIsPolishingAll] = useState(false)
@@ -916,6 +916,56 @@ export const ProductQuotationBuilder: React.FC = () => {
     e.target.value = '';
   };
 
+  // --- Optional BOMs (Not mandatory for Product Quotations) ---
+  const [boms, setBoms] = useState<any[]>([])
+  const [showOptionalBomSection, setShowOptionalBomSection] = useState(false)
+
+  const addOptionalBom = () => {
+    setShowOptionalBomSection(true);
+    setBoms(prev => [...prev, {
+      id: Date.now() + Math.floor(Math.random() * 1000),
+      title: `BOM Part ${prev.length + 1}`,
+      description: '',
+      qty: 1,
+      autoMats: [],
+      manualMats: [{ id: Date.now() + 1, material: '', qty: 1, unit: 'pcs', unitPrice: 0, note: '' }],
+      procState: {},
+      attachments: []
+    }]);
+  };
+
+  const updateOptionalBom = (bomId: number, updates: any) => {
+    setBoms(prev => prev.map(b => b.id === bomId ? { ...b, ...updates } : b));
+  };
+
+  const removeOptionalBom = (bomId: number) => {
+    setBoms(prev => prev.filter(b => b.id !== bomId));
+  };
+
+  const addOptionalBomMat = (bomId: number) => {
+    setBoms(prev => prev.map(b => b.id === bomId ? {
+      ...b,
+      manualMats: [...(b.manualMats || []), { id: Date.now() + Math.floor(Math.random() * 1000), material: '', qty: 1, unit: 'pcs', unitPrice: 0, note: '' }]
+    } : b));
+  };
+
+  const updateOptionalBomMat = (bomId: number, matId: number, field: string, value: any) => {
+    setBoms(prev => prev.map(b => {
+      if (b.id !== bomId) return b;
+      return {
+        ...b,
+        manualMats: (b.manualMats || []).map((m: any) => m.id === matId ? { ...m, [field]: value } : m)
+      };
+    }));
+  };
+
+  const removeOptionalBomMat = (bomId: number, matId: number) => {
+    setBoms(prev => prev.map(b => b.id === bomId ? {
+      ...b,
+      manualMats: (b.manualMats || []).filter((m: any) => m.id !== matId)
+    } : b));
+  };
+
   // --- Product Quotation Lines (Finished Goods) ---
   const [custItems, setCustItems] = useState<ProductQuotationItem[]>([
     { id: Date.now(), desc: '', qty: 1, unitPrice: 0, unitCost: 0, uom: 'pcs', stock: 0, note: '' }
@@ -1223,6 +1273,8 @@ export const ProductQuotationBuilder: React.FC = () => {
     setSelectedProfileId(snap.selectedProfileId || 'tp_vat18');
     setJobItems(snap.jobItems || []);
     setAttachments(snap.attachments || []);
+    setBoms(Array.isArray(snap.boms) ? snap.boms : []);
+    if (Array.isArray(snap.boms) && snap.boms.length > 0) setShowOptionalBomSection(true);
     setCustItems(snap.custItems || []);
     setCustTerms(snap.custTerms || snap.terms || snap.paymentTerms || '');
     setCustValidity(snap.custValidity || snap.validity || '30 Days');
@@ -1268,6 +1320,7 @@ export const ProductQuotationBuilder: React.FC = () => {
         linkedQuoteNo: linkedCustomQuoteNo || null,
         linkedQuoteId: linkedCustomQuoteId || null,
         taxEnabled, selectedProfileId,
+        boms,
         custItems, custTerms, custValidity, custDelivery,
         custDiscount: custDiscountType === 'percent' ? custDiscount : (custSubtotal > 0 ? Number(((custDiscountAmt / custSubtotal) * 100).toFixed(2)) : 0),
         custDiscountType,
@@ -1411,6 +1464,7 @@ export const ProductQuotationBuilder: React.FC = () => {
       approvedBy: isRev ? undefined : currentQuote?.approvedBy,
       ...(isRev ? { isRevision: true } : {}),
       docNo, issueNo, issueDate, quoDate, vatNo, tinNo, quotationNo: activeQuoNo, baseQuotationNo, jobQty, jobItems, attention, subject, attachments, customerName, customerAddress,
+      boms,
       custItems, custTerms, custValidity, custDelivery,
       custDiscount: custDiscountType === 'percent' ? custDiscount : (custSubtotal > 0 ? Number(((custDiscountAmt / custSubtotal) * 100).toFixed(2)) : 0),
       custDiscountType,
@@ -1432,6 +1486,7 @@ export const ProductQuotationBuilder: React.FC = () => {
       linkedCustomQuoteId: linkedCustomQuoteId || null,
       currency: currency || 'LKR',
       exchangeRate: Number((currencies.find((c: any) => c.code === currency) || {}).exchangeRate || 1),
+      requiresAdvance: Boolean(currentEntity?.requiresAdvance === true || currentEntity?.requiresAdvance === 1 || selectedCustomer?.requiresAdvance === true || selectedCustomer?.requiresAdvance === 1),
       customerCompany: currentEntity?.company || selectedCustomer?.company || selectedLead?.company || currentEntity?.name || customerName,
       createdBy: user?.id || user?.username || '',
       createdByName: user?.name || user?.username || '',
@@ -1443,6 +1498,26 @@ export const ProductQuotationBuilder: React.FC = () => {
     if (!customerName.trim() && !selectedLeadId) {
       showToast('error', 'Please select or enter a Customer name first');
       return;
+    }
+
+    // Check first-time Finance approval for "Advance Not Required" customers/leads
+    if (selectedLeadId && selectedLeadId !== 'WALK-IN') {
+      const targetCust = selectedCustomer || (selectedLead?.customerId ? customers?.find((c: any) => c.id === selectedLead.customerId) : null);
+      if (targetCust) {
+        if (targetCust.creditLimitStatus === 'pending' && targetCust.pendingRequiresAdvance === 0) {
+          await showAlert(
+            `"Advance Not Required" for ${targetCust.company || targetCust.name} is currently pending first-time Finance approval. You cannot create a quotation until Finance approves it.`,
+            'Finance Approval Required'
+          );
+          return;
+        }
+      } else if (selectedLead && !selectedLead.requiresAdvance) {
+        await showAlert(
+          `Lead "${selectedLead.company || selectedLead.name}" has Advance Not Required and must be saved as a Customer and approved by Finance before creating a quotation.`,
+          'Finance Approval Required'
+        );
+        return;
+      }
     }
     if (isCreatingVersion || isSaving) return;
     setIsCreatingVersion(true);
@@ -1508,6 +1583,26 @@ export const ProductQuotationBuilder: React.FC = () => {
     if (!customerName.trim() && !selectedLeadId) {
       showToast('error', 'Please select or enter a Customer name first');
       return;
+    }
+
+    // Check first-time Finance approval for "Advance Not Required" customers/leads
+    if (selectedLeadId && selectedLeadId !== 'WALK-IN') {
+      const targetCust = selectedCustomer || (selectedLead?.customerId ? customers?.find((c: any) => c.id === selectedLead.customerId) : null);
+      if (targetCust) {
+        if (targetCust.creditLimitStatus === 'pending' && targetCust.pendingRequiresAdvance === 0) {
+          await showAlert(
+            `"Advance Not Required" for ${targetCust.company || targetCust.name} is currently pending first-time Finance approval. You cannot create a quotation until Finance approves it.`,
+            'Finance Approval Required'
+          );
+          return;
+        }
+      } else if (selectedLead && !selectedLead.requiresAdvance) {
+        await showAlert(
+          `Lead "${selectedLead.company || selectedLead.name}" has Advance Not Required and must be saved as a Customer and approved by Finance before creating a quotation.`,
+          'Finance Approval Required'
+        );
+        return;
+      }
     }
     setIsSaving(true);
     try {
@@ -2656,6 +2751,170 @@ export const ProductQuotationBuilder: React.FC = () => {
           </div>
         </div>
 
+        {/* Optional Section: Bill of Materials (BOM) - Not Mandatory */}
+        <div className="border border-theme-subtle/50 rounded-2xl bg-surface/40 p-5 shadow-sm space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Wrench size={16} className="text-indigo-500" />
+              <div>
+                <h2 className="text-[13px] font-bold text-primary flex items-center gap-2">
+                  Bill of Materials (BOM)
+                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-surface2 text-muted border border-theme-subtle">
+                    Optional
+                  </span>
+                </h2>
+                <p className="text-[11px] text-muted mt-0.5">
+                  Add BOM parts or raw materials if needed for production. Not mandatory for Product Quotations.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={Plus}
+                onClick={addOptionalBom}
+                className="text-indigo-600 bg-indigo-500/10 hover:bg-indigo-500/20 font-bold border border-indigo-500/20 h-7 text-[11px]"
+              >
+                Add BOM Part
+              </Button>
+              {boms.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowOptionalBomSection(!showOptionalBomSection)}
+                  className="p-1.5 rounded-lg hover:bg-surface2 text-muted hover:text-primary transition-colors"
+                >
+                  {showOptionalBomSection ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {showOptionalBomSection && boms.length > 0 && (
+            <div className="space-y-4 pt-2 border-t border-theme-subtle/40">
+              {boms.map((bom: any, bIdx: number) => (
+                <div key={bom.id} className="p-4 rounded-xl border border-theme-subtle bg-surface space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 flex-1">
+                      <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-600">
+                        BOM #{bIdx + 1}
+                      </span>
+                      <input
+                        value={bom.title || ''}
+                        onChange={(e) => updateOptionalBom(bom.id, { title: e.target.value })}
+                        placeholder="BOM Part Name / Title"
+                        className="flex-1 bg-transparent border-b border-theme-subtle focus:border-indigo-500 px-2 py-1 text-xs font-bold text-primary outline-none"
+                      />
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[10px] text-muted uppercase font-semibold">Qty:</span>
+                        <input
+                          type="number"
+                          min={1}
+                          value={bom.qty || 1}
+                          onChange={(e) => updateOptionalBom(bom.id, { qty: Math.max(1, Number(e.target.value) || 1) })}
+                          className="w-16 bg-surface2 border border-theme-subtle rounded px-2 py-1 text-xs font-mono text-primary outline-none text-center"
+                        />
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        icon={Plus}
+                        onClick={() => addOptionalBomMat(bom.id)}
+                        className="h-7 text-[11px] text-emerald-600 bg-emerald-500/10 hover:bg-emerald-500/20"
+                      >
+                        Add Material
+                      </Button>
+                      <button
+                        type="button"
+                        onClick={() => removeOptionalBom(bom.id)}
+                        className="p-1.5 rounded text-muted hover:text-rose-500 hover:bg-rose-500/10 transition-colors"
+                        title="Remove BOM Part"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-theme-subtle text-[10px] text-muted uppercase">
+                          <th className="py-1.5 px-2">Material / Component</th>
+                          <th className="py-1.5 px-2 w-20 text-center">Qty</th>
+                          <th className="py-1.5 px-2 w-20">Unit</th>
+                          <th className="py-1.5 px-2 w-28 text-right">Est. Unit Cost</th>
+                          <th className="py-1.5 px-2">Notes</th>
+                          <th className="py-1.5 px-2 w-10"></th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-theme-subtle/30">
+                        {(bom.manualMats || []).map((mat: any) => (
+                          <tr key={mat.id}>
+                            <td className="py-1.5 px-2">
+                              <input
+                                value={mat.material || ''}
+                                onChange={(e) => updateOptionalBomMat(bom.id, mat.id, 'material', e.target.value)}
+                                placeholder="Material or component name..."
+                                className={tableInputClass}
+                              />
+                            </td>
+                            <td className="py-1.5 px-2">
+                              <input
+                                type="number"
+                                min={0}
+                                step="any"
+                                value={mat.qty ?? 1}
+                                onChange={(e) => updateOptionalBomMat(bom.id, mat.id, 'qty', Number(e.target.value) || 0)}
+                                className={tableInputClass + ' text-center font-mono'}
+                              />
+                            </td>
+                            <td className="py-1.5 px-2">
+                              <input
+                                value={mat.unit || 'pcs'}
+                                onChange={(e) => updateOptionalBomMat(bom.id, mat.id, 'unit', e.target.value)}
+                                className={tableInputClass}
+                              />
+                            </td>
+                            <td className="py-1.5 px-2">
+                              <input
+                                type="number"
+                                min={0}
+                                step="any"
+                                value={mat.unitPrice ?? 0}
+                                onChange={(e) => updateOptionalBomMat(bom.id, mat.id, 'unitPrice', Number(e.target.value) || 0)}
+                                className={tableInputClass + ' text-right font-mono'}
+                              />
+                            </td>
+                            <td className="py-1.5 px-2">
+                              <input
+                                value={mat.note || ''}
+                                onChange={(e) => updateOptionalBomMat(bom.id, mat.id, 'note', e.target.value)}
+                                placeholder="Specs / notes"
+                                className={tableInputClass}
+                              />
+                            </td>
+                            <td className="py-1.5 px-2 text-center">
+                              <button
+                                type="button"
+                                onClick={() => removeOptionalBomMat(bom.id, mat.id)}
+                                className="p-1 text-muted hover:text-rose-500 transition-colors"
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
         {/* Section 3: Quotation Terms & Summary */}
         <div className="flex flex-col lg:flex-row gap-5 items-start">
           
@@ -2995,7 +3254,8 @@ export const ProductQuotationBuilder: React.FC = () => {
                            isTaxInclusive: true,
                            status: currentQuote?.status || 'Draft',
                            approvedBy: currentQuote?.approvedBy,
-                           custItems, custDiscount, custDiscountType, custDiscountAmount, boms: [],
+                           custItems, custDiscount, custDiscountType, custDiscountAmount, boms,
+                           requiresAdvance: Boolean(currentEntity?.requiresAdvance === true || currentEntity?.requiresAdvance === 1 || selectedCustomer?.requiresAdvance === true || selectedCustomer?.requiresAdvance === 1),
                            custTotals: {
                              subtotal: isTaxSeparated ? custBaseSubtotal : custSubtotal,
                              discount: isTaxSeparated ? custBaseDiscountAmt : custDiscountAmt,
@@ -3055,7 +3315,8 @@ export const ProductQuotationBuilder: React.FC = () => {
                  isTaxInclusive: true,
                  status: currentQuote?.status || 'Draft',
                  approvedBy: currentQuote?.approvedBy,
-                 custItems, custDiscount, custDiscountType, custDiscountAmount, boms: [],
+                 custItems, custDiscount, custDiscountType, custDiscountAmount, boms,
+                 requiresAdvance: Boolean(currentEntity?.requiresAdvance === true || currentEntity?.requiresAdvance === 1 || selectedCustomer?.requiresAdvance === true || selectedCustomer?.requiresAdvance === 1),
                  custTotals: {
                    subtotal: isTaxSeparated ? custBaseSubtotal : custSubtotal,
                    discount: isTaxSeparated ? custBaseDiscountAmt : custDiscountAmt,

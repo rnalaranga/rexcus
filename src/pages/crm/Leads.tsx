@@ -125,6 +125,30 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
       ? `/crm/product-quotations/new/${leadId}`
       : `/crm/quotations/new/${leadId}`
   const { toast, showAlert, showConfirm } = useDialog()
+
+  const handleNavigateToNewQuote = async (leadObj: any, targetPath: string) => {
+    if (!leadObj) {
+      navigate(targetPath);
+      return;
+    }
+    if (leadObj.customerId) {
+      const linkedCust = customers.find((c: any) => c.id === leadObj.customerId);
+      if (linkedCust && linkedCust.creditLimitStatus === 'pending' && linkedCust.pendingRequiresAdvance === 0) {
+        await showAlert(
+          `"Advance Not Required" for ${linkedCust.company || linkedCust.name} is pending first-time Finance approval. You cannot create a quotation until Finance approves it.`,
+          'Finance Approval Required'
+        );
+        return;
+      }
+    } else if (!leadObj.requiresAdvance) {
+      await showAlert(
+        `Lead "${leadObj.company || leadObj.name}" has Advance Not Required. Please save it to the Customer Database and get first-time Finance approval before creating a quotation.`,
+        'Finance Approval Required'
+      );
+      return;
+    }
+    navigate(targetPath);
+  };
   const isAdmin = Boolean(
     user?.role === 'admin' ||
     user?.roleName?.toLowerCase() === 'admin' ||
@@ -181,7 +205,7 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
   const [showCustomerSearch, setShowCustomerSearch] = useState<boolean>(false)
 
   const [formData, setFormData] = useState<any>({
-    name: '', company: '', email: '', phone: '', source: 'website', priority: 'medium', value: '', stage: 'new', vat: '', svat: '', description: '', customerId: '', saveToCustomerDatabase: true, address: '', brNumber: '', financeContactName: '', financeContactPhone: '', industry: '', includeGRN: false, grnItems: '', grnReceivedBy: '', grnList: [] as any[]
+    name: '', company: '', email: '', phone: '', source: 'website', priority: 'medium', value: '', stage: 'new', vat: '', svat: '', description: '', customerId: '', saveToCustomerDatabase: true, requiresAdvance: false, address: '', brNumber: '', financeContactName: '', financeContactPhone: '', industry: '', includeGRN: false, grnItems: '', grnReceivedBy: '', grnList: [] as any[]
   })
 
   const [leadQuotations, setLeadQuotations] = React.useState<any[]>([])
@@ -401,7 +425,7 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
     setDeletedGrnIds([])
     setShowCustomerSearch(false)
     setFormData({ 
-      name: '', company: '', email: '', phone: '', source: 'website', priority: 'medium', value: '', stage: 'new', vat: '', svat: '', description: '', customerId: '', saveToCustomerDatabase: true, address: '', brNumber: '', financeContactName: '', financeContactPhone: '', industry: '', 
+      name: '', company: '', email: '', phone: '', source: 'website', priority: 'medium', value: '', stage: 'new', vat: '', svat: '', description: '', customerId: '', saveToCustomerDatabase: true, requiresAdvance: false, address: '', brNumber: '', financeContactName: '', financeContactPhone: '', industry: '', 
       grnList: [] as any[] 
     })
     setIsModalOpen(true)
@@ -1065,7 +1089,7 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
           {row.stage === 'qualified' && (
             <button
               type="button"
-              onClick={() => navigate(getNewQuotePath(row.id))}
+              onClick={() => handleNavigateToNewQuote(row, getNewQuotePath(row.id))}
               className="px-2 py-1 text-xs font-bold rounded-none bg-rex-600 hover:bg-rex-700 text-white transition-colors flex items-center gap-1"
               title="Create Quotation"
             >
@@ -2047,7 +2071,7 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
                             lead.stage === 'qualified' && (
                               <button
                                 type="button"
-                                onClick={(e) => { e.stopPropagation(); navigate(getNewQuotePath(lead.id)); }}
+                                onClick={(e) => { e.stopPropagation(); handleNavigateToNewQuote(lead, getNewQuotePath(lead.id)); }}
                                 className="text-[10px] font-bold py-1 px-2 rounded-none bg-rex-600 hover:bg-rex-700 text-white transition-colors flex items-center justify-center gap-1"
                                 title="Create Quotation"
                               >
@@ -2528,6 +2552,21 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
                     <span>Sync and update Customer Master Database record ({formData.customerId})</span>
                   </label>
                 )}
+
+                <label className="mt-2 flex items-start gap-2.5 cursor-pointer p-2.5 rounded-lg bg-amber-500/5 border border-amber-500/20 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(formData.requiresAdvance)}
+                    onChange={e => setFormData({ ...formData, requiresAdvance: e.target.checked })}
+                    className="mt-0.5 rounded border-amber-500 text-amber-600 focus:ring-amber-500"
+                  />
+                  <div>
+                    <span className="font-semibold text-primary block">Requires Advance Payment</span>
+                    <span className="text-[11px] text-muted">
+                      If unchecked (Advance Not Required), the customer/lead must be saved and approved by Finance first before creating a quotation.
+                    </span>
+                  </div>
+                </label>
               </div>
             </div>
           </div>
@@ -3481,7 +3520,7 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
                       {quotationMode !== 'product' && (
                         <button
                           type="button"
-                          onClick={() => navigate(`/crm/quotations/new/${selectedLead.id}`)}
+                          onClick={() => handleNavigateToNewQuote(selectedLead, `/crm/quotations/new/${selectedLead.id}`)}
                           className="px-2 py-0.5 text-[10px] font-bold bg-surface border border-theme-subtle hover:border-amber-500 hover:text-amber-600 text-primary transition-colors flex items-center gap-1 cursor-pointer"
                           title="New Custom Job Costing Quotation"
                         >
@@ -3491,7 +3530,7 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
                       {quotationMode !== 'normal' && (
                         <button
                           type="button"
-                          onClick={() => navigate(`/crm/product-quotations/new/${selectedLead.id}`)}
+                          onClick={() => handleNavigateToNewQuote(selectedLead, `/crm/product-quotations/new/${selectedLead.id}`)}
                           className="px-2 py-0.5 text-[10px] font-bold bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30 transition-colors flex items-center gap-1 cursor-pointer"
                           title="New Product Catalog Quotation"
                         >
@@ -3508,7 +3547,7 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
                         {quotationMode !== 'product' && (
                           <button
                             type="button"
-                            onClick={() => navigate(`/crm/quotations/new/${selectedLead.id}`)}
+                            onClick={() => handleNavigateToNewQuote(selectedLead, `/crm/quotations/new/${selectedLead.id}`)}
                             className="px-2.5 py-1 text-xs font-bold bg-amber-500 text-slate-900 hover:bg-amber-400 transition-colors cursor-pointer"
                           >
                             + Create Custom Quote
@@ -3517,7 +3556,7 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
                         {quotationMode !== 'normal' && (
                           <button
                             type="button"
-                            onClick={() => navigate(`/crm/product-quotations/new/${selectedLead.id}`)}
+                            onClick={() => handleNavigateToNewQuote(selectedLead, `/crm/product-quotations/new/${selectedLead.id}`)}
                             className="px-2.5 py-1 text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 transition-colors cursor-pointer"
                           >
                             + Create Product Quote

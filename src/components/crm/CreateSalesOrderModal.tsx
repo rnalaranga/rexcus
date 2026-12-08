@@ -124,11 +124,19 @@ export const CreateSalesOrderModal: React.FC<CreateSalesOrderModalProps> = ({
 
   // Is Advance explicitly requested in this customer's registration conditions?
   const isAdvanceRequiredByCustomer = useMemo(() => {
-    if (!matchedCustomer) {
-      return false; // Customer has not been set to require advance
+    if (matchedCustomer) {
+      return Boolean(matchedCustomer.requiresAdvance === true || matchedCustomer.requiresAdvance === 1);
     }
-    return Boolean(matchedCustomer.requiresAdvance === true || matchedCustomer.requiresAdvance === 1);
-  }, [matchedCustomer]);
+    if (quotationData) {
+      const { group, quotation } = quotationData;
+      const qLeadId = group?.leadId || quotation?.leadId;
+      const lead = leads.find((l: any) => l.id === qLeadId);
+      if (lead) {
+        return Boolean((lead as any).requiresAdvance === true || (lead as any).requiresAdvance === 1);
+      }
+    }
+    return false;
+  }, [matchedCustomer, quotationData, leads]);
 
   // Advance is missing ONLY if customer registration mandates it AND no advance proforma exists
   const isAdvanceMissing = isAdvanceRequiredByCustomer && !hasAdvance;

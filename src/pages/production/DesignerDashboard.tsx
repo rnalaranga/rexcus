@@ -45,6 +45,7 @@ import {
   useLeads,
   useCustomers,
   useFinishedGoodsOrders,
+  useInventory,
 } from '@/hooks/useData';
 import { TraceabilityDropdown, TraceNode } from '@/components/TraceabilityDropdown';
 import { formatDate } from '@/lib/utils';
@@ -230,6 +231,7 @@ export const DesignerDashboard: React.FC = () => {
   const { data: leads = [] } = useLeads();
   const { data: customers = [] } = useCustomers();
   const { data: allOrders = [], refetch: refetchOrders } = useFinishedGoodsOrders();
+  const { data: inventory = [] } = useInventory();
 
   const [workOrdersList, setWorkOrdersList] = useState<any[]>([]);
   const [allCustomerGrns, setAllCustomerGrns] = useState<any[]>([]);
@@ -540,6 +542,72 @@ export const DesignerDashboard: React.FC = () => {
     const routeCount = opsSource.length;
     const isBomPlanned = Boolean(wo.bomSubmitted || wo.bomAdjusted || routeCount > 0);
 
+    // Check material availability against inventory
+    const reqMaterials: Array<{ material: string; qty: number; inventoryId?: string }> = [];
+    const pushMat = (matName: any, qtyVal: any, invId?: any) => {
+      const name = String(matName || '').trim();
+      if (!name) return;
+      reqMaterials.push({ material: name, qty: Math.max(0, Number(qtyVal || 1)), inventoryId: invId });
+    };
+
+    if (Array.isArray(bomList) && bomList.length > 0) {
+      bomList.forEach((entry: any) => {
+        if (Array.isArray(entry?.materials) && entry.materials.length > 0) {
+          entry.materials.forEach((m: any) => pushMat(m.material || m.name, m.qty, m.inventoryId));
+        } else if (Array.isArray(entry?.autoMats) || Array.isArray(entry?.manualMats)) {
+          (entry.autoMats || []).forEach((m: any) => pushMat(m.material || m.name, m.qty, m.inventoryId));
+          (entry.manualMats || []).forEach((m: any) => pushMat(m.material || m.name, m.qty, m.inventoryId));
+        } else if (entry?.material || entry?.name) {
+          pushMat(entry.material || entry.name, entry.qty, entry.inventoryId);
+        }
+      });
+    } else if (quoteData) {
+      let qParsed: any = quoteData;
+      if (typeof quoteData === 'string') {
+        try { qParsed = JSON.parse(quoteData); } catch { qParsed = {}; }
+      }
+      if (Array.isArray(qParsed?.boms) && qParsed.boms.length > 0) {
+        qParsed.boms.forEach((b: any) => {
+          (b.autoMats || []).forEach((m: any) => pushMat(m.material || m.name, m.qty, m.inventoryId));
+          (b.manualMats || []).forEach((m: any) => pushMat(m.material || m.name, m.qty, m.inventoryId));
+        });
+      }
+    }
+
+    const issuedList = Array.isArray(wo.issuedMaterials) ? wo.issuedMaterials : [];
+    const shortageMaterials: Array<{ material: string; pendingQty: number; stockQty: number }> = [];
+    let totalPendingQty = 0;
+
+    reqMaterials.forEach((rm) => {
+      const invMatch = (inventory || []).find((inv: any) =>
+        (rm.inventoryId && inv.id === rm.inventoryId) ||
+        (inv.name || '').toLowerCase() === rm.material.toLowerCase() ||
+        (inv.sku || '').toLowerCase() === rm.material.toLowerCase()
+      );
+      const alreadyIssuedQty = issuedList
+        .filter((im: any) =>
+          (im.itemName && im.itemName.toLowerCase() === rm.material.toLowerCase()) ||
+          (im.notes && im.notes.toLowerCase().includes(rm.material.toLowerCase())) ||
+          (invMatch && im.inventoryId === invMatch.id)
+        )
+        .reduce((sum: number, im: any) => sum + Number(im.qty || 0), 0);
+      const pendingQty = Math.max(0, rm.qty - alreadyIssuedQty);
+      totalPendingQty += pendingQty;
+      const stockQty = invMatch ? Number(invMatch.quantity ?? invMatch.stock ?? 0) : 0;
+      if (pendingQty > 0 && stockQty < pendingQty) {
+        shortageMaterials.push({ material: rm.material, pendingQty, stockQty });
+      }
+    });
+
+    const materialAvailabilityStatus: 'no_bom' | 'issued' | 'available' | 'shortage' =
+      reqMaterials.length === 0
+        ? 'no_bom'
+        : totalPendingQty === 0
+        ? 'issued'
+        : shortageMaterials.length === 0
+        ? 'available'
+        : 'shortage';
+
     return {
       ...wo,
       matCount,
@@ -550,8 +618,11 @@ export const DesignerDashboard: React.FC = () => {
       machineHoursSource,
       totalPlannedHours,
       totalActualHours,
+      materialAvailabilityStatus,
+      totalMaterialsCount: reqMaterials.length,
+      shortageMaterials,
     };
-  }, []);
+  }, [inventory]);
 
   // Open Technical BOM & Dimensions Modal (Price-Free twin of Quotations.tsx Costing modal)
   const openTechnicalBomModal = (group: any, parsed: any, defaultIndex: number = 0) => {
@@ -2267,6 +2338,42 @@ export const DesignerDashboard: React.FC = () => {
                                             : 'Pending BOM Plan'}
                                         </span>
 
+                                        {wo.materialAvailabilityStatus === 'available' && (
+                                          <span
+                                            className="inline-flex items-center gap-1 text-[10px] font-bold uppercase px-2 py-0.5 rounded-none border bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/30 whitespace-nowrap"
+                                            title={`All ${wo.totalMaterialsCount} BOM material(s) are available in stock`}
+                                          >
+                                            <CheckCircle2 size={10} />
+                                            Materials Available
+                                          </span>
+                                        )}
+                                        {wo.materialAvailabilityStatus === 'issued' && (
+                                          <span
+                                            className="inline-flex items-center gap-1 text-[10px] font-bold uppercase px-2 py-0.5 rounded-none border bg-blue-500/10 text-blue-700 dark:text-blue-400 border-blue-500/30 whitespace-nowrap"
+                                            title="All required BOM materials have been issued"
+                                          >
+                                            <Package size={10} />
+                                            Materials Issued
+                                          </span>
+                                        )}
+                                        {wo.materialAvailabilityStatus === 'shortage' && (
+                                          <span
+                                            className="inline-flex items-center gap-1 text-[10px] font-bold uppercase px-2 py-0.5 rounded-none border bg-rose-500/10 text-rose-700 dark:text-rose-400 border-rose-500/30 whitespace-nowrap"
+                                            title={`Material shortage:\n${(wo.shortageMaterials || []).map((s: any) => `${s.material}: Need ${s.pendingQty}, Stock ${s.stockQty}`).join('\n')}`}
+                                          >
+                                            <AlertCircle size={10} />
+                                            Material Shortage ({(wo.shortageMaterials || []).length})
+                                          </span>
+                                        )}
+                                        {wo.materialAvailabilityStatus === 'no_bom' && (
+                                          <span
+                                            className="inline-flex items-center gap-1 text-[10px] font-medium uppercase px-2 py-0.5 rounded-none border bg-surface2 text-muted border-theme-subtle whitespace-nowrap"
+                                            title="No BOM materials defined yet"
+                                          >
+                                            No Materials
+                                          </span>
+                                        )}
+
                                         <button
                                           type="button"
                                           onClick={() => setMachineHoursModalWo(wo)}
@@ -2426,6 +2533,24 @@ export const DesignerDashboard: React.FC = () => {
                               <span className="text-[10px] font-mono text-muted">
                                 Qty: {wo.jobQty || wo.qty || 1}
                               </span>
+                              {wo.materialAvailabilityStatus === 'available' && (
+                                <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30">
+                                  Materials Available
+                                </span>
+                              )}
+                              {wo.materialAvailabilityStatus === 'issued' && (
+                                <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 bg-blue-500/10 text-blue-700 dark:text-blue-400 border border-blue-500/30">
+                                  Issued
+                                </span>
+                              )}
+                              {wo.materialAvailabilityStatus === 'shortage' && (
+                                <span
+                                  className="text-[9px] font-bold uppercase px-1.5 py-0.5 bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-500/30"
+                                  title={(wo.shortageMaterials || []).map((s: any) => `${s.material}: Need ${s.pendingQty}, Stock ${s.stockQty}`).join('\n')}
+                                >
+                                  Shortage ({(wo.shortageMaterials || []).length})
+                                </span>
+                              )}
                             </div>
                             <div className="text-[11px] text-primary truncate">
                               {wo.productName || wo.partName || wo.title}

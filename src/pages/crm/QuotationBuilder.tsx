@@ -217,7 +217,7 @@ export const QuotationBuilder: React.FC = () => {
   const [rejectReasonInput, setRejectReasonInput] = useState('')
   const [emailModalOpen, setEmailModalOpen] = useState(false)
   const navigate = useNavigate()
-  const { showConfirm } = useDialog()
+  const { showConfirm, showAlert } = useDialog()
   const [useAiPolish, setUseAiPolish] = useState(true)
   const [isGeneratingQuote, setIsGeneratingQuote] = useState(false)
   const [polishingItemId, setPolishingItemId] = useState<number | null>(null)
@@ -1676,6 +1676,7 @@ export const QuotationBuilder: React.FC = () => {
       linkedProductQuoteId: linkedProductQuoteId || null,
       currency: currency || 'LKR',
       exchangeRate: Number((currencies.find(c => c.code === currency) || {}).exchangeRate || 1),
+      requiresAdvance: Boolean(currentEntity?.requiresAdvance === true || currentEntity?.requiresAdvance === 1 || selectedCustomer?.requiresAdvance === true || selectedCustomer?.requiresAdvance === 1),
       customerCompany: currentEntity?.company || selectedCustomer?.company || selectedLead?.company || currentEntity?.name || customerName,
       createdBy: user?.id || user?.username || '',
       createdByName: user?.name || user?.username || '',
@@ -1753,6 +1754,26 @@ export const QuotationBuilder: React.FC = () => {
     if (!selectedLeadId) {
        showToast('error', 'Please select a Customer from the dropdown!');
        return;
+    }
+
+    // Check first-time Finance approval for "Advance Not Required" customers/leads
+    if (selectedLeadId !== 'WALK-IN') {
+      const targetCust = selectedCustomer || (selectedLead?.customerId ? customers?.find((c: any) => c.id === selectedLead.customerId) : null);
+      if (targetCust) {
+        if (targetCust.creditLimitStatus === 'pending' && targetCust.pendingRequiresAdvance === 0) {
+          await showAlert(
+            `"Advance Not Required" for ${targetCust.company || targetCust.name} is currently pending first-time Finance approval. You cannot create a quotation until Finance approves it.`,
+            'Finance Approval Required'
+          );
+          return;
+        }
+      } else if (selectedLead && !selectedLead.requiresAdvance) {
+        await showAlert(
+          `Lead "${selectedLead.company || selectedLead.name}" has Advance Not Required and must be saved as a Customer and approved by Finance before creating a quotation.`,
+          'Finance Approval Required'
+        );
+        return;
+      }
     }
     
     setIsSaving(true)
@@ -2224,6 +2245,13 @@ export const QuotationBuilder: React.FC = () => {
                     size="sm"
                     className="text-xs bg-surface border border-theme-subtle"
                     onClick={async () => {
+                      if (!boms || boms.length === 0) {
+                        await showAlert(
+                          'At least one BOM is required before submitting this quotation for approval. Please add a BOM first.',
+                          'BOM Required for Approval'
+                        );
+                        return;
+                      }
                       try {
                         await submitQuotationForApproval(currentQuote.id);
                         showToast('success', 'Resubmitted for approval');
@@ -2244,6 +2272,13 @@ export const QuotationBuilder: React.FC = () => {
                     icon={Send}
                     className="text-xs bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-400 border border-amber-500/30 font-semibold"
                     onClick={async () => {
+                      if (!boms || boms.length === 0) {
+                        await showAlert(
+                          'At least one BOM is required before submitting this quotation for approval. Please add a BOM first.',
+                          'BOM Required for Approval'
+                        );
+                        return;
+                      }
                       try {
                         await submitQuotationForApproval(currentQuote.id);
                         showToast('success', 'Quotation submitted for approval!');

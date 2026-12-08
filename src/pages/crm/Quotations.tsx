@@ -95,7 +95,7 @@ const extractQuoteAttachments = (parsed: any): QuotationAttachmentItem[] => {
 
 
 export const Quotations: React.FC = () => {
-  const { toast, showConfirm } = useDialog();
+  const { toast, showConfirm, showAlert } = useDialog();
   const { user, can } = useAuth();
   const isAdmin = Boolean(
     user?.role === 'admin' ||
@@ -1968,6 +1968,22 @@ export const Quotations: React.FC = () => {
                     type="button"
                     onClick={async () => {
                       setOpenActionId(null);
+                      if (latestMain?.type !== 'product') {
+                        let qParsed: any = {};
+                        try {
+                          qParsed = typeof latestMain?.data === 'string' ? JSON.parse(latestMain.data || '{}') : (latestMain?.data || {});
+                        } catch {}
+                        const hasBom = (Array.isArray(qParsed?.boms) && qParsed.boms.length > 0) ||
+                          (Array.isArray(qParsed?.autoMats) && qParsed.autoMats.length > 0) ||
+                          (Array.isArray(qParsed?.manualMats) && qParsed.manualMats.length > 0);
+                        if (!hasBom) {
+                          await showAlert(
+                            'At least one BOM is required before submitting this quotation for approval. Please edit the quotation and add a BOM first.',
+                            'BOM Required for Approval'
+                          );
+                          return;
+                        }
+                      }
                       try {
                         await submitQuotationForApproval(latestMain.id);
                         toast('Quotation submitted for approval!', 'success');
