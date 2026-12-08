@@ -210,10 +210,15 @@ export const RecordCustomerPoModal: React.FC<RecordCustomerPoModalProps> = ({
           setCustomerPoAttachment(uploaded.url);
           toast('PO document attached successfully', 'success');
         } else {
-          toast('PO document attached', 'info');
+          setCustomerPoAttachment('');
+          setCustomerPoAttachmentName('');
+          toast('Failed to upload PO document to server. Please try again.', 'error');
         }
       } catch (err) {
         console.warn('PO file upload warning:', err);
+        setCustomerPoAttachment('');
+        setCustomerPoAttachmentName('');
+        toast('Failed to upload PO document to server. Please try again.', 'error');
       } finally {
         setIsUploading(false);
       }
@@ -236,10 +241,15 @@ export const RecordCustomerPoModal: React.FC<RecordCustomerPoModalProps> = ({
         setCustomerPoAttachment(uploaded.url);
         toast('Optimized Customer PO image uploaded & attached!', 'success');
       } else {
-        toast('Customer PO image cropped and attached', 'info');
+        setCustomerPoAttachment('');
+        setCustomerPoAttachmentName('');
+        toast('Failed to upload cropped PO image to server. Please try again.', 'error');
       }
     } catch (err) {
       console.warn('Cropped PO upload warning:', err);
+      setCustomerPoAttachment('');
+      setCustomerPoAttachmentName('');
+      toast('Failed to upload cropped PO image to server. Please try again.', 'error');
     } finally {
       setIsUploading(false);
     }

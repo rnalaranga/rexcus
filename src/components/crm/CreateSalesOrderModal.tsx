@@ -581,10 +581,21 @@ export const CreateSalesOrderModal: React.FC<CreateSalesOrderModalProps> = ({
           }));
           toast('Customer PO attached successfully', 'success');
         } else {
-          toast('Customer PO attached', 'info');
+          setFormData(prev => ({
+            ...prev,
+            customerPoAttachment: '',
+            customerPoAttachmentName: ''
+          }));
+          toast('Failed to upload Customer PO to server. Please try again.', 'error');
         }
       } catch (err) {
         console.warn('PO file upload error:', err);
+        setFormData(prev => ({
+          ...prev,
+          customerPoAttachment: '',
+          customerPoAttachmentName: ''
+        }));
+        toast('Failed to upload Customer PO to server. Please try again.', 'error');
       } finally {
         setIsUploading(false);
       }
