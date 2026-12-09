@@ -9463,6 +9463,58 @@ app.delete('/api/finished-goods-orders/:id', async (req, res) => {
 });
 
 // CANCEL SALES ORDER WITH CUSTOMER RATING IMPACT
+app.post('/api/finished-goods-orders/:id/return', async (req, res) => {
+  try {
+    const orderId = req.params.id;
+    const { items = [], reason = '', restockToInventory = true } = req.body || {};
+
+    const [rows]: any = await db.query('SELECT * FROM finished_goods_orders WHERE id = ? LIMIT 1', [orderId]);
+    if (!rows || rows.length === 0) {
+      return res.status(404).json({ error: 'Sales Order not found' });
+    }
+    const order = rows[0];
+
+    const validItems = (Array.isArray(items) ? items : []).filter((it: any) => Number(it.returnQty || 0) > 0);
+    if (validItems.length === 0) {
+      return res.status(400).json({ error: 'Please specify at least one item with return quantity > 0' });
+    }
+
+    let orderItems: any[] = [];
+    try {
+      orderItems = typeof order.items === 'string' ? JSON.parse(order.items) : (Array.isArray(order.items) ? order.items : []);
+    } catch {}
+    const totalOrderedQty = orderItems.reduce((s: number, it: any) => s + Number(it.qty || it.quantity || 0), 0);
+    const totalReturnedQty = validItems.reduce((s: number, it: any) => s + Number(it.returnQty || 0), 0);
+    const returnTotal = validItems.reduce((s: number, it: any) => s + (Number(it.returnQty || 0) * Number(it.unitPrice || it.price || 0)), 0);
+
+    if (restockToInventory !== false) {
+      for (const it of validItems) {
+        const invId = it.inventoryId || it.productId || it.itemId;
+        const qty = Number(it.returnQty || 0);
+        if (invId && qty > 0) {
+          await db.query('UPDATE inventory SET quantity = quantity + ? WHERE id = ?', [qty, invId]);
+          try {
+            await db.query(
+              'INSERT INTO stock_ledger (id, itemId, type, quantity, reference, date, notes) VALUES (?, ?, ?, ?, ?, NOW(), ?)',
+              [`SL-RET-${Date.now()}-${Math.floor(Math.random() * 1000)}`, invId, 'in', qty, order.orderNo || order.id, `Sales Return: ${reason || 'Customer Return'}`]
+            );
+          } catch {}
+        }
+      }
+    }
+
+    const newStatus = totalOrderedQty > 0 && totalReturnedQty < totalOrderedQty ? 'partially_returned' : 'returned';
+    const returnNote = `[Sales Return ${new Date().toISOString().slice(0, 10)}] Qty: ${totalReturnedQty}, Value: ${returnTotal.toFixed(2)}${reason ? ` — ${reason}` : ''}`;
+    const updatedNotes = order.notes ? `${order.notes}\n${returnNote}` : returnNote;
+
+    await db.query('UPDATE finished_goods_orders SET status = ?, notes = ? WHERE id = ?', [newStatus, updatedNotes, order.id]);
+
+    res.json({ success: true, orderId: order.id, status: newStatus, returnTotal });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || 'Failed to process sales order return' });
+  }
+});
+
 app.post('/api/finished-goods-orders/:id/cancel', async (req, res) => {
   const conn = await db.getConnection();
   try {

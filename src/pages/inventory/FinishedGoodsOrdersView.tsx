@@ -251,6 +251,11 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
   
   // Cancellation Modal State & Customer Rating Impact
   const [cancelOrderTarget, setCancelOrderTarget] = useState<any | null>(null)
+  const [returnModalOrder, setReturnModalOrder] = useState<any | null>(null)
+  const [returnItems, setReturnItems] = useState<any[]>([])
+  const [returnReason, setReturnReason] = useState('')
+  const [returnRestock, setReturnRestock] = useState(true)
+  const [submittingReturn, setSubmittingReturn] = useState(false)
   const [cancellationReason, setCancellationReason] = useState<string>('Customer Default / Refused Advance')
   const [cancellationNotes, setCancellationNotes] = useState<string>('')
   const [ratingMode, setRatingMode] = useState<'penalty_minus_one' | 'penalty_poor' | 'custom' | 'no_penalty'>('penalty_minus_one')
@@ -3308,6 +3313,31 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
               <span className="text-[9.5px] font-mono px-1.5 py-0.2 rounded bg-rex-500/15 text-rex-600 dark:text-rex-400 border border-rex-500/25">
                 SO-RE
               </span>
+            </button>
+
+            {/* Sales Order Return */}
+            <button
+              type="button"
+              onClick={() => {
+                setOpenActionOrderId(null)
+                setActionCoords(null)
+                let parsedItems: any[] = []
+                try {
+                  parsedItems = typeof order.items === 'string' ? JSON.parse(order.items) : (Array.isArray(order.items) ? order.items : [])
+                } catch {}
+                setReturnItems(parsedItems.map((it: any) => ({
+                  ...it,
+                  orderedQty: Number(it.qty || it.quantity || 0),
+                  returnQty: Number(it.qty || it.quantity || 0),
+                  unitPrice: Number(it.unitPrice || it.price || 0)
+                })))
+                setReturnReason('')
+                setReturnRestock(true)
+                setReturnModalOrder(order)
+              }}
+              className="w-full px-3 py-2 text-xs flex items-center gap-2 hover:bg-rose-500/10 transition-colors text-rose-600 dark:text-rose-400 font-semibold cursor-pointer"
+            >
+              <RotateCcw size={13} className="text-rose-500 shrink-0" /> Sales Order Return
             </button>
 
             {/* Update Rework Billing / Custom Amount (if this is already a Rework SO) */}
@@ -7274,6 +7304,131 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
             }
           }}
         />
+      )}
+
+      {/* Sales Order Return Modal */}
+      {returnModalOrder && (
+        <Modal
+          isOpen={Boolean(returnModalOrder)}
+          onClose={() => !submittingReturn && setReturnModalOrder(null)}
+          title={`Sales Order Return — ${returnModalOrder.orderNo || returnModalOrder.id}`}
+          size="lg"
+        >
+          <div className="space-y-4 text-xs">
+            <div className="p-3 bg-surface2/60 border border-theme-subtle rounded-lg flex items-center justify-between">
+              <div>
+                <div className="font-bold text-primary">{returnModalOrder.customerCompany || returnModalOrder.customerName || 'Customer'}</div>
+                <div className="text-[11px] text-muted font-mono">Order: {returnModalOrder.orderNo || returnModalOrder.id}</div>
+              </div>
+              <div className="text-right font-mono">
+                <div className="text-[10px] text-muted uppercase">Return Value</div>
+                <div className="font-bold text-rose-600 text-sm">
+                  {formatCurrency(
+                    returnItems.reduce((s, it) => s + (Number(it.returnQty || 0) * Number(it.unitPrice || 0)), 0),
+                    false,
+                    returnModalOrder.currency || 'LKR'
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="border border-theme-subtle rounded-lg overflow-hidden">
+              <table className="w-full text-left">
+                <thead className="bg-surface2 text-[10px] uppercase text-muted">
+                  <tr>
+                    <th className="px-3 py-2">Item</th>
+                    <th className="px-3 py-2 text-right">Ordered Qty</th>
+                    <th className="px-3 py-2 text-right w-28">Return Qty</th>
+                    <th className="px-3 py-2 text-right">Unit Price</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-theme-subtle/50">
+                  {returnItems.map((it, idx) => (
+                    <tr key={idx}>
+                      <td className="px-3 py-2 font-medium text-primary">{it.name || it.desc || it.description || 'Item'}</td>
+                      <td className="px-3 py-2 text-right font-mono text-muted">{it.orderedQty}</td>
+                      <td className="px-3 py-2 text-right">
+                        <input
+                          type="number"
+                          min={0}
+                          max={it.orderedQty}
+                          step="any"
+                          value={it.returnQty}
+                          onChange={e => {
+                            const val = Math.max(0, Math.min(it.orderedQty, Number(e.target.value) || 0))
+                            setReturnItems(prev => prev.map((x, i) => i === idx ? { ...x, returnQty: val } : x))
+                          }}
+                          className="w-24 input-base text-right font-mono py-1"
+                        />
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono">{formatCurrency(Number(it.unitPrice || 0), false, returnModalOrder.currency || 'LKR')}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <label className="flex items-center gap-2 font-semibold text-secondary cursor-pointer">
+              <input
+                type="checkbox"
+                checked={returnRestock}
+                onChange={e => setReturnRestock(e.target.checked)}
+                className="w-3.5 h-3.5 accent-emerald-500 rounded"
+              />
+              <span>Restock returned items back to Inventory</span>
+            </label>
+
+            <div>
+              <label className="block font-semibold text-secondary mb-1">Return Reason / Notes</label>
+              <textarea
+                rows={2}
+                value={returnReason}
+                onChange={e => setReturnReason(e.target.value)}
+                placeholder="e.g. Damaged on delivery, customer cancelled..."
+                className="w-full input-base"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-theme-subtle">
+              <Button variant="ghost" type="button" onClick={() => setReturnModalOrder(null)} disabled={submittingReturn}>
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                type="button"
+                disabled={submittingReturn || returnItems.every(it => !(Number(it.returnQty) > 0))}
+                className="bg-rose-600 hover:bg-rose-700 text-white"
+                onClick={async () => {
+                  setSubmittingReturn(true)
+                  try {
+                    const res = await fetch(`${import.meta.env.VITE_API_URL || '/api'}/finished-goods-orders/${encodeURIComponent(returnModalOrder.id)}/return`, {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        items: returnItems.filter(it => Number(it.returnQty) > 0),
+                        reason: returnReason,
+                        restockToInventory: returnRestock
+                      })
+                    })
+                    const data = await res.json()
+                    if (!res.ok) throw new Error(data.error || 'Failed to process return')
+                    invalidateDataCache('finishedGoodsOrders')
+                    invalidateDataCache('inventory')
+                    await refetch()
+                    toast(`Sales Order ${returnModalOrder.orderNo || returnModalOrder.id} marked as ${data.status}!`, 'success')
+                    setReturnModalOrder(null)
+                  } catch (err: any) {
+                    toast(err?.message || 'Failed to process return', 'error')
+                  } finally {
+                    setSubmittingReturn(false)
+                  }
+                }}
+              >
+                {submittingReturn ? 'Processing...' : 'Confirm Sales Return'}
+              </Button>
+            </div>
+          </div>
+        </Modal>
       )}
 
     </div>
