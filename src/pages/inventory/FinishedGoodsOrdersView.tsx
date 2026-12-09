@@ -32,6 +32,7 @@ import { CreatePaymentReceiptModal } from '@/components/CreatePaymentReceiptModa
 import { PaymentReceiptPrintModal } from '@/components/PaymentReceiptPrintModal'
 import { CreateAdvanceProformaModal } from '@/components/crm/CreateAdvanceProformaModal'
 import { ProformaInvoicePrintModal } from '@/components/crm/ProformaInvoicePrintModal'
+import { SalesReturnNotePrintModal } from '@/components/crm/SalesReturnNotePrintModal'
 import { WorkflowPipelineBanner } from '@/components/common/WorkflowPipelineBanner'
 import { WorkOrderPrintModal } from '@/components/production/WorkOrderPrintModal'
 import { printElement } from '@/lib/printElement'
@@ -154,8 +155,11 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
 
   const [searchParams, setSearchParams] = useSearchParams()
   const [search, setSearch] = useState(() => searchParams.get('search') || searchParams.get('id') || '')
-  const [activeViewTab, setActiveViewTab] = useState<'orders' | 'proformas'>(() => {
-    return searchParams.get('tab') === 'proformas' ? 'proformas' : 'orders'
+  const [activeViewTab, setActiveViewTab] = useState<'orders' | 'proformas' | 'returns'>(() => {
+    const t = searchParams.get('tab')
+    if (t === 'proformas') return 'proformas'
+    if (t === 'returns') return 'returns'
+    return 'orders'
   })
 
   useEffect(() => {
@@ -166,6 +170,8 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
     const tab = searchParams.get('tab')
     if (tab === 'proformas' && activeViewTab !== 'proformas') {
       setActiveViewTab('proformas')
+    } else if (tab === 'returns' && activeViewTab !== 'returns') {
+      setActiveViewTab('returns')
     } else if (!tab && activeViewTab !== 'orders') {
       setActiveViewTab('orders')
     }
@@ -182,10 +188,35 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
   const [createWoSubmitting, setCreateWoSubmitting] = useState<boolean>(false)
   const [allCustomerGrns, setAllCustomerGrns] = useState<any[]>([])
   const [activeViewingPhotos, setActiveViewingPhotos] = useState<{ photos: any[], title?: string } | null>(null)
+  const [salesReturns, setSalesReturns] = useState<any[]>([])
+  const [printReturnNote, setPrintReturnNote] = useState<any | null>(null)
+
+  const refetchSalesReturns = useCallback(async () => {
+    try {
+      const res = await fetch(`${import.meta.env.VITE_API_URL || '/api'}/sales-order-returns`)
+      if (res.ok) {
+        const data = await res.json()
+        setSalesReturns(Array.isArray(data) ? data : [])
+      }
+    } catch {}
+  }, [])
 
   useEffect(() => {
     fetchAllCustomerGRNs().then(setAllCustomerGrns).catch(() => {});
-  }, [])
+    refetchSalesReturns();
+  }, [refetchSalesReturns])
+
+  const orderReturnsMap = useMemo(() => {
+    const map = new Map<string, any[]>()
+    for (const r of salesReturns || []) {
+      const keys = [r.orderId, r.orderNo].filter(Boolean).map(String)
+      for (const k of keys) {
+        if (!map.has(k)) map.set(k, [])
+        if (!map.get(k)!.some(x => x.id === r.id)) map.get(k)!.push(r)
+      }
+    }
+    return map
+  }, [salesReturns])
   const [actionCoords, setActionCoords] = useState<{ top: number; bottom: number; left: number; right: number; width: number; height: number } | null>(null)
   const activeTriggerRef = useRef<HTMLElement | null>(null)
 
@@ -3325,12 +3356,17 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
                 try {
                   parsedItems = typeof order.items === 'string' ? JSON.parse(order.items) : (Array.isArray(order.items) ? order.items : [])
                 } catch {}
-                setReturnItems(parsedItems.map((it: any) => ({
-                  ...it,
-                  orderedQty: Number(it.qty || it.quantity || 0),
-                  returnQty: Number(it.qty || it.quantity || 0),
-                  unitPrice: Number(it.unitPrice || it.price || 0)
-                })))
+                setReturnItems(parsedItems.map((it: any) => {
+                  const ordQ = Number(it.qty || it.quantity || 0)
+                  const dispQ = Number(it.dispatchedQty ?? (order.isDispatched ? ordQ : (Number(order.dispatchedQty || 0) > 0 ? Math.min(ordQ, Number(order.dispatchedQty)) : ordQ)))
+                  return {
+                    ...it,
+                    orderedQty: ordQ,
+                    dispatchedQty: dispQ,
+                    returnQty: dispQ,
+                    unitPrice: Number(it.unitPrice || it.price || 0)
+                  }
+                }))
                 setReturnReason('')
                 setReturnRestock(true)
                 setReturnModalOrder(order)
@@ -3560,6 +3596,22 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
               <span>Advance Proforma Invoices ({proformaInvoicesList.length})</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveViewTab('returns')
+              setSearchParams({ tab: 'returns' })
+            }}
+            className={`px-4 py-2 text-xs font-bold border-b-2 transition-all flex items-center gap-2 ${
+              activeViewTab === 'returns'
+                ? 'border-rose-600 text-rose-600 dark:text-rose-400 bg-rose-500/10'
+                : 'border-transparent text-secondary hover:text-primary hover:bg-surface2/40'
+            }`}
+          >
+            <RotateCcw size={14} />
+            <span>Sales Returns ({salesReturns.length})</span>
+          </button>
         </div>
       </div>
 
@@ -3923,6 +3975,127 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
                       <p className="text-sm font-bold text-primary">No Advance Proforma Invoices Issued</p>
                       <p className="text-xs text-muted mt-0.5">
                         Click "+ Proforma" on any active Sales Order to generate a clean Advance Proforma Invoice with tax options.
+                      </p>
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        ) : activeViewTab === 'returns' ? (
+          <div className="overflow-x-auto min-h-[380px] custom-scrollbar">
+            <table className="w-full text-left text-xs min-w-[920px]">
+              <thead className="bg-surface2/60 border-b border-theme-subtle font-bold text-muted uppercase tracking-wider text-[11px]">
+                <tr>
+                  <th className="px-3.5 py-3">Return Note # & Date</th>
+                  <th className="px-3.5 py-3">Customer</th>
+                  <th className="px-3.5 py-3">Sales Order #</th>
+                  <th className="px-3.5 py-3 text-center">Dispatched vs Returned Qty</th>
+                  <th className="px-3.5 py-3 text-right">Return Value</th>
+                  <th className="px-3.5 py-3">Reason & Stock</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-theme-subtle/40">
+                {salesReturns
+                  .filter((r: any) => {
+                    if (!search.trim()) return true
+                    const q = search.toLowerCase()
+                    return (
+                      String(r.returnNo || r.id).toLowerCase().includes(q) ||
+                      String(r.orderNo || r.orderId).toLowerCase().includes(q) ||
+                      String(r.customerCompany || r.customerName || '').toLowerCase().includes(q) ||
+                      String(r.reason || '').toLowerCase().includes(q)
+                    )
+                  })
+                  .map((r: any) => {
+                    const dispQ = Number(r.totalDispatchedQty || 0)
+                    const retQ = Number(r.totalReturnedQty || 0)
+                    const netQ = Math.max(0, dispQ - retQ)
+                    const cur = r.currency || 'LKR'
+                    return (
+                      <tr key={r.id} className="hover:bg-surface2/40 transition-colors">
+                        <td className="px-3.5 py-3">
+                          <div className="font-mono font-bold text-rose-600 dark:text-rose-400">
+                            {r.returnNo || r.id}
+                          </div>
+                          <div className="text-[10.5px] text-muted font-mono mt-0.5">
+                            {formatDate(r.returnDate || r.createdAt)}
+                          </div>
+                        </td>
+                        <td className="px-3.5 py-3">
+                          <div className="font-semibold text-primary">
+                            {r.customerCompany || r.customerName || 'Customer'}
+                          </div>
+                          {r.customerName && r.customerCompany && r.customerName !== r.customerCompany && (
+                            <div className="text-[10.5px] text-muted">Attn: {r.customerName}</div>
+                          )}
+                        </td>
+                        <td className="px-3.5 py-3">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveViewTab('orders')
+                              setSearchParams({ search: r.orderNo || r.orderId })
+                            }}
+                            className="font-mono font-bold text-rex-600 dark:text-rex-400 hover:underline cursor-pointer"
+                          >
+                            {r.orderNo || r.orderId}
+                          </button>
+                          <div className="text-[10px] text-muted mt-0.5">
+                            {(r.items || []).length} item(s)
+                          </div>
+                        </td>
+                        <td className="px-3.5 py-3 text-center font-mono">
+                          <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded bg-surface2 border border-theme-subtle text-[11px]">
+                            <span className="text-secondary">Disp: <strong>{dispQ}</strong></span>
+                            <span className="text-muted">−</span>
+                            <span className="text-rose-600 dark:text-rose-400 font-bold">Ret: {retQ}</span>
+                            <span className="text-muted">=</span>
+                            <span className="text-emerald-600 dark:text-emerald-400 font-bold">Net: {netQ}</span>
+                          </div>
+                        </td>
+                        <td className="px-3.5 py-3 text-right font-mono font-bold text-rose-600 dark:text-rose-400">
+                          <div>{formatCurrency(Number(r.returnTotal || 0), false, cur)}</div>
+                          <UsdLkrHint amount={Number(r.returnTotal || 0)} currency={cur} />
+                        </td>
+                        <td className="px-3.5 py-3 max-w-[220px]">
+                          <span className={`inline-block text-[9.5px] font-bold px-1.5 py-0.5 rounded border ${
+                            r.restockToInventory
+                              ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
+                              : 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30'
+                          }`}>
+                            {r.restockToInventory ? 'Restocked' : 'Not Restocked'}
+                          </span>
+                          {r.reason && (
+                            <div className="text-[11px] text-secondary truncate mt-1" title={r.reason}>
+                              {r.reason}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          <div className="flex items-center justify-end gap-1.5">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              icon={Printer}
+                              onClick={() => setPrintReturnNote(r)}
+                              className="h-7 text-[11px] px-2.5 text-rose-600 border-rose-500/30 hover:bg-rose-500/10"
+                            >
+                              View / Print
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                {salesReturns.length === 0 && (
+                  <tr>
+                    <td colSpan={7} className="py-12 text-center text-muted">
+                      <RotateCcw size={28} className="mx-auto mb-2 opacity-30 text-rose-500" />
+                      <p className="text-sm font-bold text-primary">No Sales Return Notes Recorded</p>
+                      <p className="text-xs text-muted mt-0.5">
+                        Use "Sales Order Return" in any Sales Order's Actions menu to create a return note.
                       </p>
                     </td>
                   </tr>
@@ -4337,6 +4510,35 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
                             <span className="text-[9.5px] font-mono text-muted leading-tight">
                               {dispatchedQty} / {totalQty} dispatched
                             </span>
+                            {(() => {
+                              const ordReturns = orderReturnsMap.get(String(order.id)) || orderReturnsMap.get(String(order.orderNo)) || [];
+                              const retQty = ordReturns.reduce((s: number, r: any) => s + Number(r.totalReturnedQty || 0), 0);
+                              if (retQty <= 0) return null;
+                              const netDisp = Math.max(0, dispatchedQty - retQty);
+                              return (
+                                <div className="flex flex-col items-center gap-0.5 mt-0.5">
+                                  <span className="text-[9px] font-mono font-bold text-rose-600 dark:text-rose-400 bg-rose-500/10 px-1.5 py-0.2 rounded border border-rose-500/25">
+                                    Returned: {retQty} • Net: {netDisp}
+                                  </span>
+                                  <div className="flex items-center gap-1 flex-wrap justify-center">
+                                    {ordReturns.map((rn: any) => (
+                                      <button
+                                        key={rn.id}
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setPrintReturnNote(rn);
+                                        }}
+                                        className="text-[8.5px] font-mono font-bold text-rose-600 hover:underline cursor-pointer"
+                                        title={`View / Print Return Note ${rn.returnNo || rn.id}`}
+                                      >
+                                        {rn.returnNo || rn.id}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              );
+                            })()}
                             {isPartial && (
                               <span className="text-[8.5px] font-mono font-bold text-amber-600 dark:text-amber-400 bg-amber-500/10 px-1 py-0 rounded border border-amber-500/20">
                                 Partial ({pct}%)
@@ -7337,7 +7539,8 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
                 <thead className="bg-surface2 text-[10px] uppercase text-muted">
                   <tr>
                     <th className="px-3 py-2">Item</th>
-                    <th className="px-3 py-2 text-right">Ordered Qty</th>
+                    <th className="px-3 py-2 text-right">Ordered</th>
+                    <th className="px-3 py-2 text-right">Dispatched</th>
                     <th className="px-3 py-2 text-right w-28">Return Qty</th>
                     <th className="px-3 py-2 text-right">Unit Price</th>
                   </tr>
@@ -7347,15 +7550,17 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
                     <tr key={idx}>
                       <td className="px-3 py-2 font-medium text-primary">{it.name || it.desc || it.description || 'Item'}</td>
                       <td className="px-3 py-2 text-right font-mono text-muted">{it.orderedQty}</td>
+                      <td className="px-3 py-2 text-right font-mono text-secondary font-semibold">{it.dispatchedQty}</td>
                       <td className="px-3 py-2 text-right">
                         <input
                           type="number"
                           min={0}
-                          max={it.orderedQty}
+                          max={Math.max(it.orderedQty, it.dispatchedQty)}
                           step="any"
                           value={it.returnQty}
                           onChange={e => {
-                            const val = Math.max(0, Math.min(it.orderedQty, Number(e.target.value) || 0))
+                            const maxQ = Math.max(it.orderedQty, it.dispatchedQty)
+                            const val = Math.max(0, Math.min(maxQ, Number(e.target.value) || 0))
                             setReturnItems(prev => prev.map((x, i) => i === idx ? { ...x, returnQty: val } : x))
                           }}
                           className="w-24 input-base text-right font-mono py-1"
@@ -7414,9 +7619,10 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
                     if (!res.ok) throw new Error(data.error || 'Failed to process return')
                     invalidateDataCache('finishedGoodsOrders')
                     invalidateDataCache('inventory')
-                    await refetch()
-                    toast(`Sales Order ${returnModalOrder.orderNo || returnModalOrder.id} marked as ${data.status}!`, 'success')
+                    await Promise.all([refetch(), refetchSalesReturns()])
+                    toast(`Return Note ${data.returnNote?.returnNo || ''} created!`, 'success')
                     setReturnModalOrder(null)
+                    if (data.returnNote) setPrintReturnNote(data.returnNote)
                   } catch (err: any) {
                     toast(err?.message || 'Failed to process return', 'error')
                   } finally {
@@ -7431,6 +7637,16 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
         </Modal>
       )}
 
+      {/* Printable Sales Return Note Modal */}
+      {printReturnNote && (
+        <SalesReturnNotePrintModal
+          isOpen={Boolean(printReturnNote)}
+          onClose={() => setPrintReturnNote(null)}
+          returnNote={printReturnNote}
+          customer={customers.find((c: any) => c.id === printReturnNote.customerId)}
+          settings={settings}
+        />
+      )}
     </div>
   )
 }

@@ -2115,6 +2115,29 @@ async function runDatabaseSync() {
       INDEX idx_cdn_type (type),
       INDEX idx_cdn_date (date)
     )`,
+    `CREATE TABLE IF NOT EXISTS sales_order_returns (
+      id VARCHAR(50) PRIMARY KEY,
+      returnNo VARCHAR(100) NOT NULL,
+      orderId VARCHAR(50) NOT NULL,
+      orderNo VARCHAR(100) DEFAULT NULL,
+      customerId VARCHAR(50) DEFAULT NULL,
+      customerName VARCHAR(255) DEFAULT NULL,
+      customerCompany VARCHAR(255) DEFAULT NULL,
+      returnDate DATETIME NOT NULL,
+      reason TEXT DEFAULT NULL,
+      restockToInventory TINYINT(1) DEFAULT 1,
+      items LONGTEXT DEFAULT NULL,
+      totalOrderedQty DECIMAL(15,2) DEFAULT 0.00,
+      totalDispatchedQty DECIMAL(15,2) DEFAULT 0.00,
+      totalReturnedQty DECIMAL(15,2) DEFAULT 0.00,
+      returnTotal DECIMAL(15,2) DEFAULT 0.00,
+      currency VARCHAR(10) DEFAULT 'LKR',
+      createdBy VARCHAR(100) DEFAULT NULL,
+      createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_sor_orderId (orderId),
+      INDEX idx_sor_returnNo (returnNo),
+      INDEX idx_sor_date (returnDate)
+    )`,
     "ALTER TABLE credit_debit_notes ADD COLUMN attachment LONGTEXT DEFAULT NULL",
     "ALTER TABLE credit_debit_notes ADD COLUMN attachmentName VARCHAR(255) DEFAULT NULL",
     "ALTER TABLE credit_debit_notes ADD COLUMN externalRef VARCHAR(150) DEFAULT NULL",
@@ -9462,11 +9485,25 @@ app.delete('/api/finished-goods-orders/:id', async (req, res) => {
   }
 });
 
+app.get('/api/sales-order-returns', async (_req, res) => {
+  try {
+    const [rows]: any = await db.query('SELECT * FROM sales_order_returns ORDER BY returnDate DESC, createdAt DESC');
+    const parsed = (rows || []).map((r: any) => {
+      let items: any[] = [];
+      try { items = typeof r.items === 'string' ? JSON.parse(r.items) : (Array.isArray(r.items) ? r.items : []); } catch {}
+      return { ...r, items };
+    });
+    res.json(parsed);
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || 'Failed to fetch sales order returns' });
+  }
+});
+
 // CANCEL SALES ORDER WITH CUSTOMER RATING IMPACT
 app.post('/api/finished-goods-orders/:id/return', async (req, res) => {
   try {
     const orderId = req.params.id;
-    const { items = [], reason = '', restockToInventory = true } = req.body || {};
+    const { items = [], reason = '', restockToInventory = true, createdBy = null } = req.body || {};
 
     const [rows]: any = await db.query('SELECT * FROM finished_goods_orders WHERE id = ? LIMIT 1', [orderId]);
     if (!rows || rows.length === 0) {
@@ -9483,12 +9520,30 @@ app.post('/api/finished-goods-orders/:id/return', async (req, res) => {
     try {
       orderItems = typeof order.items === 'string' ? JSON.parse(order.items) : (Array.isArray(order.items) ? order.items : []);
     } catch {}
-    const totalOrderedQty = orderItems.reduce((s: number, it: any) => s + Number(it.qty || it.quantity || 0), 0);
+    const totalOrderedQty = orderItems.reduce((s: number, it: any) => s + Number(it.qty || it.quantity || 0), 0) || Number(order.qty || 0);
+    const totalDispatchedQty = Number(order.dispatchedQty || (order.isDispatched ? totalOrderedQty : 0)) || validItems.reduce((s: number, it: any) => s + Number(it.dispatchedQty ?? it.orderedQty ?? 0), 0);
     const totalReturnedQty = validItems.reduce((s: number, it: any) => s + Number(it.returnQty || 0), 0);
     const returnTotal = validItems.reduce((s: number, it: any) => s + (Number(it.returnQty || 0) * Number(it.unitPrice || it.price || 0)), 0);
 
+    const enrichedItems = validItems.map((it: any) => {
+      const orderedQ = Number(it.orderedQty ?? it.qty ?? it.quantity ?? 0);
+      const dispQ = Number(it.dispatchedQty ?? (order.isDispatched ? orderedQ : Number(order.dispatchedQty || orderedQ)));
+      const retQ = Number(it.returnQty || 0);
+      const unitP = Number(it.unitPrice || it.price || 0);
+      return {
+        ...it,
+        name: it.name || it.desc || it.description || 'Item',
+        orderedQty: orderedQ,
+        dispatchedQty: dispQ,
+        returnQty: retQ,
+        netQty: Math.max(0, dispQ - retQ),
+        unitPrice: unitP,
+        lineTotal: Math.round(retQ * unitP * 100) / 100,
+      };
+    });
+
     if (restockToInventory !== false) {
-      for (const it of validItems) {
+      for (const it of enrichedItems) {
         const invId = it.inventoryId || it.productId || it.itemId;
         const qty = Number(it.returnQty || 0);
         if (invId && qty > 0) {
@@ -9503,13 +9558,48 @@ app.post('/api/finished-goods-orders/:id/return', async (req, res) => {
       }
     }
 
-    const newStatus = totalOrderedQty > 0 && totalReturnedQty < totalOrderedQty ? 'partially_returned' : 'returned';
-    const returnNote = `[Sales Return ${new Date().toISOString().slice(0, 10)}] Qty: ${totalReturnedQty}, Value: ${returnTotal.toFixed(2)}${reason ? ` — ${reason}` : ''}`;
+    const [cntRows]: any = await db.query('SELECT COUNT(*) as cnt FROM sales_order_returns');
+    const nextSeq = 1001 + Number(cntRows?.[0]?.cnt || 0);
+    const returnNo = `SRN-${nextSeq}`;
+    const returnId = `SRN-${Date.now().toString().slice(-6)}`;
+
+    const returnRecord = {
+      id: returnId,
+      returnNo,
+      orderId: order.id,
+      orderNo: order.orderNo || order.id,
+      customerId: order.customerId || null,
+      customerName: order.customerName || null,
+      customerCompany: order.customerCompany || null,
+      returnDate: new Date().toISOString().slice(0, 19).replace('T', ' '),
+      reason: reason || null,
+      restockToInventory: restockToInventory !== false ? 1 : 0,
+      items: JSON.stringify(enrichedItems),
+      totalOrderedQty,
+      totalDispatchedQty,
+      totalReturnedQty,
+      returnTotal: Math.round(returnTotal * 100) / 100,
+      currency: order.currency || 'LKR',
+      createdBy: createdBy || (req as any).user?.name || (req as any).user?.username || 'System',
+    };
+
+    await db.query('INSERT INTO sales_order_returns SET ?', returnRecord);
+
+    const [prevRetRows]: any = await db.query('SELECT COALESCE(SUM(totalReturnedQty), 0) as sumRet FROM sales_order_returns WHERE orderId = ?', [order.id]);
+    const cumulativeReturned = Number(prevRetRows?.[0]?.sumRet || totalReturnedQty);
+    const newStatus = totalOrderedQty > 0 && cumulativeReturned < totalOrderedQty ? 'partially_returned' : 'returned';
+    const returnNote = `[${returnNo} ${new Date().toISOString().slice(0, 10)}] Returned: ${totalReturnedQty}, Value: ${returnTotal.toFixed(2)}${reason ? ` — ${reason}` : ''}`;
     const updatedNotes = order.notes ? `${order.notes}\n${returnNote}` : returnNote;
 
     await db.query('UPDATE finished_goods_orders SET status = ?, notes = ? WHERE id = ?', [newStatus, updatedNotes, order.id]);
 
-    res.json({ success: true, orderId: order.id, status: newStatus, returnTotal });
+    res.json({
+      success: true,
+      orderId: order.id,
+      status: newStatus,
+      returnTotal: returnRecord.returnTotal,
+      returnNote: { ...returnRecord, items: enrichedItems }
+    });
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Failed to process sales order return' });
   }
