@@ -1,10 +1,11 @@
 import * as pdfjsLib from 'pdfjs-dist';
+import pdfWorkerCode from 'pdfjs-dist/build/pdf.worker.min.mjs?raw';
 import { extractVatCertificate } from '@/lib/api';
 
-pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-  'pdfjs-dist/build/pdf.worker.min.mjs',
-  import.meta.url
-).toString();
+// Create a Blob URL with explicit application/javascript MIME type so Nginx servers
+// that lack .mjs in mime.types (serving application/octet-stream) never block the worker.
+const workerBlob = new Blob([pdfWorkerCode], { type: 'application/javascript' });
+pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(workerBlob);
 
 const readFileAsDataUrl = (file: File): Promise<string> =>
   new Promise((resolve, reject) => {
