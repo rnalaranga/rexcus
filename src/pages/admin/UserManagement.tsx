@@ -63,6 +63,7 @@ const getRoleBadgeStyle = (roleId: string) => {
     case 'finance_executive':
       return 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20';
     case 'production':
+    case 'planner':
     case 'bom_planner':
     case 'chief_designer':
     case 'assistant_designer':
@@ -580,8 +581,8 @@ export const UserManagement = ({ initialTab }: { initialTab?: 'users' | 'roles' 
         roles: roles.filter(r => ['store_keeper', 'store_assistant', 'procurement_officer', 'inventory'].includes(r.id))
       },
       {
-        label: 'Engineering & Design Roles',
-        roles: roles.filter(r => ['chief_designer', 'assistant_designer', 'cnc_programmer', 'production'].includes(r.id))
+        label: 'Engineering & Planning Roles',
+        roles: roles.filter(r => ['planner', 'bom_planner', 'chief_designer', 'assistant_designer', 'cnc_programmer', 'production'].includes(r.id))
       },
       {
         label: 'Finance & Accounts Roles',
@@ -593,7 +594,7 @@ export const UserManagement = ({ initialTab }: { initialTab?: 'users' | 'roles' 
       },
       {
         label: 'Custom Roles',
-        roles: roles.filter(r => !['admin', 'manager', 'hr', 'user', 'crm_manager', 'sales_engineer', 'tech_sales_officer', 'sales_head', 'sales', 'store_keeper', 'store_assistant', 'procurement_officer', 'inventory', 'chief_designer', 'assistant_designer', 'cnc_programmer', 'finance_manager', 'finance_executive'].includes(r.id))
+        roles: roles.filter(r => !['admin', 'manager', 'hr', 'user', 'crm_manager', 'sales_engineer', 'tech_sales_officer', 'sales_head', 'sales', 'store_keeper', 'store_assistant', 'procurement_officer', 'inventory', 'planner', 'bom_planner', 'chief_designer', 'assistant_designer', 'cnc_programmer', 'finance_manager', 'finance_executive'].includes(r.id))
       }
     ];
 

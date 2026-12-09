@@ -1681,7 +1681,12 @@ export const rejectMaterialSubstitute = async (woId: string, data: {
 };
 
 export const createMRForShortage = async (woId: string, data: {
-  bomIndex: number;
+  bomIndex?: number;
+  materialName?: string;
+  itemId?: string;
+  qty?: number;
+  unit?: string;
+  unitCost?: number;
   requestedBy?: string;
   department?: string;
   priority?: string;
@@ -1692,7 +1697,9 @@ export const createMRForShortage = async (woId: string, data: {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data)
   });
-  return res.json();
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(json.error || `Failed to create MR (${res.status})`);
+  return json;
 };
 
 export const changeBomMaterial = async (woId: string, data: {
@@ -1723,6 +1730,9 @@ export const adjustWorkOrderFullBom = async (
     boms: any[];
     overheadPct?: number;
     syncRouting?: boolean;
+    resyncRouting?: boolean;
+    planScope?: 'all' | 'material' | 'workflow';
+    submittedBy?: string;
   }
 ) => {
   const res = await fetch(`${API_URL}/production/work-orders/${woId}/adjust-full-bom`, {
@@ -1734,6 +1744,31 @@ export const adjustWorkOrderFullBom = async (
   if (!res.ok) {
     throw new Error(data.error || `Failed to save BOM (${res.status})`);
   }
+  return data;
+};
+
+export const fetchWorkOrderMaterialReservations = async (excludeWoId?: string) => {
+  const url = excludeWoId
+    ? `${API_URL}/production/material-reservations?excludeWoId=${encodeURIComponent(excludeWoId)}`
+    : `${API_URL}/production/material-reservations`;
+  const res = await fetch(url);
+  if (!res.ok) return { byItemId: {}, byMaterialName: {} };
+  return res.json();
+};
+
+export const updateWorkOrderAttachments = async (
+  woId: string,
+  attachments: any[],
+  markDrawingsUploaded = false,
+  uploadedBy?: string
+) => {
+  const res = await fetch(`${API_URL}/production/work-orders/${woId}/attachments`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ attachments, markDrawingsUploaded, uploadedBy })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to update attachments');
   return data;
 };
 

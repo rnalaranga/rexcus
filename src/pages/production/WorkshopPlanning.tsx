@@ -18,6 +18,7 @@ import {
   ChevronLeft,
   ChevronRight,
   GripVertical,
+  Package,
 } from 'lucide-react';
 import { GlassCard } from '@/components/ui/GlassCard';
 import { Button } from '@/components/ui/Button';
@@ -107,6 +108,7 @@ export const WorkshopPlanning: React.FC = () => {
   const [targetEmployeeId, setTargetEmployeeId] = useState<string>('');
   const [targetDate, setTargetDate] = useState<string>(selectedDate);
   const [savingAssign, setSavingAssign] = useState(false);
+  const [viewingMaterialsOp, setViewingMaterialsOp] = useState<any | null>(null);
 
   const showToast = (type: 'success' | 'error', msg: string) => {
     setToast({ type, msg });
@@ -138,8 +140,50 @@ export const WorkshopPlanning: React.FC = () => {
     const ops: any[] = [];
     workOrders.forEach((wo) => {
       const woStatus = String(wo.status || '').toLowerCase();
-      if (woStatus === 'completed' || woStatus === 'closed') return;
+      if (
+        wo.isFullyDispatched ||
+        Number(wo.dispatchedQty || 0) >= Math.max(1, Number(wo.jobQty || 1)) ||
+        ['completed', 'closed', 'dispatched', 'fully dispatched', 'cancelled'].includes(woStatus)
+      ) {
+        return;
+      }
       const urgency = computeDueUrgency(wo.dueDate || wo.deliveryDate);
+
+      let plannedMaterials: any[] = [];
+      try {
+        const rawBom = typeof wo.bom === 'string' ? JSON.parse(wo.bom || '[]') : (wo.bom || []);
+        if (Array.isArray(rawBom)) {
+          let matIdx = 1;
+          rawBom.forEach((b: any) => {
+            if (b && (b.autoMats || b.manualMats || b.materials)) {
+              const mats = [...(b.autoMats || []), ...(b.manualMats || []), ...(b.materials || [])];
+              mats.forEach((m: any) => {
+                plannedMaterials.push({
+                  matNumber: m.matNumber || `Mat #${matIdx++}`,
+                  partTitle: b.title || b.partName || '',
+                  material: m.material || m.name || 'Raw Material',
+                  profile: m.profile || 'Raw Stock',
+                  spec: m.rawSpec !== undefined ? m.rawSpec : String(m.spec || '').replace(/^\[Mat #\d+\]\s*/, ''),
+                  qty: Number(m.qty || 1),
+                  unit: m.unit || 'pcs',
+                });
+              });
+            } else if (b && (b.material || b.name)) {
+              plannedMaterials.push({
+                matNumber: b.matNumber || `Mat #${matIdx++}`,
+                partTitle: '',
+                material: b.material || b.name || 'Raw Material',
+                profile: b.profile || 'Raw Stock',
+                spec: b.rawSpec || b.spec || b.notes || '',
+                qty: Number(b.qty || 1),
+                unit: b.unit || 'pcs',
+              });
+            }
+          });
+        }
+      } catch {
+        plannedMaterials = [];
+      }
 
       let qcPoints: any[] = [];
       try {
@@ -170,6 +214,7 @@ export const WorkshopPlanning: React.FC = () => {
           dueDate: wo.dueDate || wo.deliveryDate || '',
           qcReadyForFloor: Boolean(wo.qcReadyForFloor),
           bomSubmitted: Boolean(wo.bomSubmitted),
+          plannedMaterials,
           stepQcPoints,
           urgency,
           plannedHrs: Number(op.plannedHours || 1),
@@ -579,15 +624,26 @@ export const WorkshopPlanning: React.FC = () => {
                       <span className="text-[10px] text-muted">QC Ready</span>
                     )}
 
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      icon={Wrench}
-                      onClick={() => openAssignModal(op)}
-                      className="h-7 px-2.5 text-[11px] bg-rex-600 hover:bg-rex-700 text-white"
-                    >
-                      Assign
-                    </Button>
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        icon={Package}
+                        onClick={() => setViewingMaterialsOp(op)}
+                        className="h-7 px-2 text-[11px]"
+                      >
+                        Mat ({op.plannedMaterials?.length || 0})
+                      </Button>
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        icon={Wrench}
+                        onClick={() => openAssignModal(op)}
+                        className="h-7 px-2.5 text-[11px] bg-rex-600 hover:bg-rex-700 text-white"
+                      >
+                        Assign
+                      </Button>
+                    </div>
                   </div>
                 </div>
               ))
@@ -762,10 +818,17 @@ export const WorkshopPlanning: React.FC = () => {
                                   </button>
                                   <button
                                     type="button"
+                                    onClick={() => setViewingMaterialsOp(op)}
+                                    className="text-[10.5px] font-semibold text-amber-600 dark:text-amber-400 hover:underline flex items-center gap-0.5"
+                                  >
+                                    <Package size={10} /> Materials ({op.plannedMaterials?.length || 0})
+                                  </button>
+                                  <button
+                                    type="button"
                                     onClick={() => navigate(`/production/work-orders/${op.woId}/adjust`)}
                                     className="text-[10.5px] font-semibold text-muted hover:text-primary flex items-center gap-0.5"
                                   >
-                                    <ExternalLink size={10} /> BOM
+                                    <ExternalLink size={10} /> Edit BOM
                                   </button>
                                 </div>
                                 <button
@@ -862,6 +925,73 @@ export const WorkshopPlanning: React.FC = () => {
                 Save Schedule
               </Button>
             </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* ── PLANNED MATERIALS DETAILS MODAL ───────────────────────────────────── */}
+      <Modal
+        isOpen={Boolean(viewingMaterialsOp)}
+        onClose={() => setViewingMaterialsOp(null)}
+        title={viewingMaterialsOp ? `Planned Materials — ${viewingMaterialsOp.woNo}` : 'Planned Materials'}
+        size="lg"
+      >
+        {viewingMaterialsOp && (
+          <div className="space-y-4">
+            <div className="p-3 rounded-lg bg-surface2/60 border border-theme-subtle flex items-center justify-between gap-3">
+              <div>
+                <div className="text-xs font-bold text-primary">{viewingMaterialsOp.woTitle}</div>
+                <div className="text-[11px] text-muted">{viewingMaterialsOp.customerName}</div>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                icon={ExternalLink}
+                onClick={() => {
+                  const woId = viewingMaterialsOp.woId;
+                  setViewingMaterialsOp(null);
+                  navigate(`/production/work-orders/${woId}/material-plan`);
+                }}
+              >
+                Edit Material Plan
+              </Button>
+            </div>
+
+            {!viewingMaterialsOp.plannedMaterials || viewingMaterialsOp.plannedMaterials.length === 0 ? (
+              <div className="p-6 text-center text-xs text-muted border border-dashed border-theme-subtle rounded-lg">
+                No materials have been planned for this Work Order yet.
+              </div>
+            ) : (
+              <div className="overflow-x-auto border border-theme-subtle rounded-lg">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-surface2/60 text-[10px] uppercase tracking-wider text-muted font-bold border-b border-theme-subtle">
+                    <tr>
+                      <th className="px-3 py-2">Mat #</th>
+                      <th className="px-3 py-2">Material</th>
+                      <th className="px-3 py-2">Profile</th>
+                      <th className="px-3 py-2">Spec / Dimensions</th>
+                      <th className="px-3 py-2 text-right">Planned Qty</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-theme-subtle/50">
+                    {viewingMaterialsOp.plannedMaterials.map((m: any, idx: number) => (
+                      <tr key={idx} className="hover:bg-surface2/30">
+                        <td className="px-3 py-2 font-mono font-bold text-rex-600 dark:text-rex-400">{m.matNumber}</td>
+                        <td className="px-3 py-2 font-semibold text-primary">
+                          {m.material}
+                          {m.partTitle && <span className="block text-[10px] text-muted font-normal">{m.partTitle}</span>}
+                        </td>
+                        <td className="px-3 py-2 text-secondary">{m.profile}</td>
+                        <td className="px-3 py-2 font-mono text-secondary">{m.spec || '-'}</td>
+                        <td className="px-3 py-2 text-right font-mono font-bold text-primary">
+                          {m.qty} {m.unit}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         )}
       </Modal>

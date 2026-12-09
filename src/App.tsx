@@ -67,7 +67,8 @@ const DesignerDashboard = lazy(() => import('@/pages/production/DesignerDashboar
 const Machinery = lazy(() => import('@/pages/production/Machinery').then(m => ({ default: m.Machinery })))
 const WorkshopPlanning = lazy(() => import('@/pages/production/WorkshopPlanning').then(m => ({ default: m.WorkshopPlanning })))
 const WorkOrders = lazy(() => import('@/pages/production/WorkOrders').then(m => ({ default: m.WorkOrders })))
-const WorkOrderAdjustPage = lazy(() => import('@/pages/production/WorkOrderAdjustPage').then(m => ({ default: m.WorkOrderAdjustPage })))
+const WorkOrderAdjustPage = lazy(() => import('@/pages/production/WorkOrderMaterialPlanPage').then(m => ({ default: m.WorkOrderMaterialPlanPage })))
+const WorkOrderWorkflowPlanPage = lazy(() => import('@/pages/production/WorkOrderWorkflowPlanPage').then(m => ({ default: m.WorkOrderWorkflowPlanPage })))
 const ProductionQCHub = lazy(() => import('@/pages/production/ProductionQCHub').then(m => ({ default: m.ProductionQCHub })))
 const ServiceInspectionHub = lazy(() => import('@/pages/production/ServiceInspectionHub').then(m => ({ default: m.ServiceInspectionHub })))
 
@@ -126,6 +127,7 @@ const RootRedirect = () => {
     return <Navigate to="/mobile/dashboard" replace />;
   }
   if (
+    user?.role === 'planner' ||
     user?.role === 'bom_planner' ||
     user?.role === 'chief_designer' ||
     user?.role === 'assistant_designer' ||
@@ -233,6 +235,8 @@ function AppRoutes() {
             <Route path="/production/designer" element={<DesignerDashboard />} />
             <Route path="/designer" element={<Navigate to="/production/planner" replace />} />
             <Route path="/production/work-orders" element={<WorkOrders />} />
+            <Route path="/production/work-orders/:id/material-plan" element={<WorkOrderAdjustPage />} />
+            <Route path="/production/work-orders/:id/workflow-plan" element={<WorkOrderWorkflowPlanPage />} />
             <Route path="/production/work-orders/:id/adjust" element={<WorkOrderAdjustPage />} />
             <Route path="/production/work-orders/:id" element={<WorkOrderAdjustPage />} />
             <Route path="/production/:id/adjust" element={<WorkOrderAdjustPage />} />

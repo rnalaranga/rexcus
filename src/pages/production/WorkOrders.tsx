@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react'
+import { createPortal } from 'react-dom'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { 
   Factory, Plus, Search, Filter, Layers, Wrench, Clock, CheckCircle2, 
@@ -49,26 +50,32 @@ export const WorkOrders: React.FC = () => {
   // Data State
   const [workOrders, setWorkOrders] = useState<any[]>([])
   const [openActionWoId, setOpenActionWoId] = useState<string | null>(null)
+  const [actionMenuPos, setActionMenuPos] = useState<{ top: number; right: number; openUp: boolean }>({ top: 0, right: 0, openUp: false })
   const [assignModalWo, setAssignModalWo] = useState<any | null>(null)
   const [actualBomWo, setActualBomWo] = useState<any | null>(null)
   const [assigningRoute, setAssigningRoute] = useState(false)
 
-  const getWoRoute = (notes?: string | null): 'Design Department' | 'Direct Production' | null => {
+  const getWoRoute = (woOrNotes?: any): 'Planning' | 'Direct Workshop' | null => {
+    if (woOrNotes && typeof woOrNotes === 'object') {
+      if (woOrNotes.routingType === 'planning') return 'Planning'
+      if (woOrNotes.routingType === 'direct_workshop') return 'Direct Workshop'
+    }
+    const notes = typeof woOrNotes === 'string' ? woOrNotes : woOrNotes?.notes
     if (!notes) return null
-    if (notes.includes('[Route: Design Department]')) return 'Design Department'
-    if (notes.includes('[Route: Direct Production]')) return 'Direct Production'
+    if (notes.includes('[Route: Design Department]')) return 'Planning'
+    if (notes.includes('[Route: Direct Production]')) return 'Direct Workshop'
     return null
   }
 
-  const handleAssignRoute = async (wo: any, route: 'Design Department' | 'Direct Production') => {
+  const handleAssignRoute = async (wo: any, route: 'Planning' | 'Direct Workshop') => {
     setAssigningRoute(true)
     try {
+      const routingType = route === 'Planning' ? 'planning' : 'direct_workshop'
       const cleanedNotes = String(wo.notes || '')
         .replace(/\[Route:\s*(Design Department|Direct Production)\]\s*/g, '')
         .trim()
-      const newNotes = `[Route: ${route}]${cleanedNotes ? `\n${cleanedNotes}` : ''}`
-      await updateWorkOrder(wo.id, { notes: newNotes })
-      setWorkOrders(prev => prev.map(w => (w.id === wo.id ? { ...w, notes: newNotes } : w)))
+      await updateWorkOrder(wo.id, { routingType, notes: cleanedNotes })
+      setWorkOrders(prev => prev.map(w => (w.id === wo.id ? { ...w, routingType, notes: cleanedNotes } : w)))
       setAssignModalWo(null)
     } catch (e) {
       console.error('Failed to assign work order route:', e)
@@ -94,6 +101,7 @@ export const WorkOrders: React.FC = () => {
   const [search, setSearch] = useState(() => searchParams.get('search') || searchParams.get('id') || '')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const [priorityFilter, setPriorityFilter] = useState<string>('all')
+  const [showDispatched, setShowDispatched] = useState<boolean>(false)
   const [viewMode, setViewMode] = useState<'list' | 'kanban'>('list')
 
   useEffect(() => {
@@ -260,9 +268,22 @@ export const WorkOrders: React.FC = () => {
     }
   }
 
-  // Filtered Work Orders
+  // Helper to check if a Work Order is fully dispatched
+  const isWoDispatched = (wo: any): boolean => {
+    if (!wo) return false
+    if (wo.isFullyDispatched) return true
+    const st = String(wo.status || '').trim().toLowerCase()
+    if (['dispatched', 'fully dispatched', 'closed'].includes(st)) return true
+    const jQty = Math.max(1, Number(wo.jobQty || 1))
+    const dQty = Number(wo.dispatchedQty || 0)
+    return dQty >= jQty
+  }
+
+  // Filtered Work Orders (hide dispatched work orders by default)
   const filteredWorkOrders = useMemo(() => {
     return workOrders.filter(wo => {
+      if (!showDispatched && isWoDispatched(wo)) return false
+
       // 1. Search filter
       const q = search.trim().toLowerCase()
       const matchSearch = !q || 
@@ -292,7 +313,7 @@ export const WorkOrders: React.FC = () => {
 
       return matchSearch && matchStatus && matchPriority
     })
-  }, [workOrders, search, statusFilter, priorityFilter])
+  }, [workOrders, search, statusFilter, priorityFilter, showDispatched])
 
   // Summary Metrics KPIs
   const metrics = useMemo(() => {
@@ -455,7 +476,7 @@ export const WorkOrders: React.FC = () => {
       header: 'Job & Customer',
       sortable: true,
       render: (_: any, row: any) => {
-        const route = getWoRoute(row.notes)
+        const route = getWoRoute(row)
         return (
         <div className="py-1">
           <div className="flex items-center gap-1.5 flex-wrap">
@@ -469,15 +490,25 @@ export const WorkOrders: React.FC = () => {
             )}
             <span
               className={`text-[9.5px] font-semibold px-1.5 py-0.2 border rounded-none ${
-                route === 'Design Department'
+                route === 'Planning'
                   ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/30'
-                  : route === 'Direct Production'
+                  : route === 'Direct Workshop'
                   ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
                   : 'bg-slate-100 text-slate-500 border-slate-300 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700'
               }`}
             >
               {route || 'Not Assigned'}
             </span>
+            {row.materialPlanned && (
+              <span className="text-[9px] font-semibold px-1 py-0.2 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                Mat ✓
+              </span>
+            )}
+            {row.workflowPlanned && (
+              <span className="text-[9px] font-semibold px-1 py-0.2 bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20">
+                Flow ✓
+              </span>
+            )}
           </div>
           <p className="text-xs font-semibold text-secondary truncate max-w-[200px]" title={row.title}>
             {row.title || 'Precision Machining Job'}
@@ -693,193 +724,219 @@ export const WorkOrders: React.FC = () => {
 
         return (
           <div className="flex items-center justify-end gap-1.5 relative" onClick={e => e.stopPropagation()}>
-            {/* Small direct image/attachment icon if samples or quotation images exist */}
-            {(sPhotos.length > 0 || qPhotos.length > 0) && (
+            {/* Clean Segmented Plan Controls */}
+            <div className="inline-flex items-center rounded-md border border-theme-subtle bg-surface overflow-hidden shadow-2xs">
               <button
                 type="button"
                 onClick={() => {
                   setOpenActionWoId(null)
-                  const combined = [...sPhotos, ...qPhotos]
-                  setActiveViewingPhotos({
-                    photos: combined,
-                    title: `Images & Drawings - Work Order #${row.orderNo || row.id}`
-                  })
+                  navigate(`/production/work-orders/${row.id}/material-plan`)
                 }}
-                className="p-1.5 text-amber-600 dark:text-amber-400 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 rounded-none transition-colors cursor-pointer"
-                title={`View ${sPhotos.length + qPhotos.length} Sample / Quotation Image(s)`}
+                className={`h-7 px-2.5 text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer border-r border-theme-subtle ${
+                  row.materialPlanned
+                    ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20'
+                    : 'text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10'
+                }`}
+                title="Material Planning (BOM, Stock, Reserved & Inline MR)"
               >
-                <Camera size={13} />
+                <Layers size={12} />
+                <span>Material</span>
+                {row.materialPlanned && <CheckCircle2 size={11} className="text-emerald-500" />}
               </button>
-            )}
-
-            {/* Planned & Submitted -> View Actual BOM; Pending -> Adjust WO & Routes */}
-            {row.bomSubmitted || row.bomAdjusted ? (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  setOpenActionWoId(null)
-                  setActualBomWo(row)
-                }}
-                className="text-xs font-bold text-indigo-600 dark:text-indigo-400 border border-indigo-500/40 hover:bg-indigo-500/10 rounded-none h-7 px-2.5"
-                title="View Actual BOM & Planned Workflow"
-              >
-                <Eye size={12} className="mr-1" /> View Actual BOM
-              </Button>
-            ) : (
-              <Button
-                variant="outline"
-                size="sm"
+              <button
+                type="button"
                 onClick={() => {
                   setOpenActionWoId(null)
-                  navigate(`/production/work-orders/${row.id}/adjust`)
+                  navigate(`/production/work-orders/${row.id}/workflow-plan`)
                 }}
-                className="text-xs font-bold text-indigo-600 dark:text-indigo-400 border border-indigo-500/40 hover:bg-indigo-500/10 rounded-none h-7 px-2.5"
-                title="Adjust Work Order BOM (Mat #1, #2) & Production Routes"
+                className={`h-7 px-2.5 text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer ${
+                  row.workflowPlanned
+                    ? 'bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/20'
+                    : 'text-indigo-600 dark:text-indigo-400 hover:bg-indigo-500/10'
+                }`}
+                title="Workflow Planning (MS Project Gantt Schedule)"
               >
-                <Wrench size={12} className="mr-1" /> Adjust WO &amp; Routes
-              </Button>
-            )}
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={(e) => {
-                e.stopPropagation()
-                navigate(`/production/qc?wo=${encodeURIComponent(row.orderNo || row.id)}`)
-              }}
-              title="Open Quality Control (QC) & Inspection"
-              className="h-7 px-2.5 text-[11px] font-bold border-emerald-500/40 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10"
-            >
-              <ShieldCheck size={12} className="mr-1" /> QC
-            </Button>
+                <GitBranch size={12} />
+                <span>Workflow</span>
+                {row.workflowPlanned && <CheckCircle2 size={11} className="text-indigo-500" />}
+              </button>
+            </div>
 
-            {/* Separate Assign Button */}
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setOpenActionWoId(null)
-                setAssignModalWo(row)
-              }}
-              className="text-xs font-bold text-blue-600 dark:text-blue-400 border border-blue-500/40 hover:bg-blue-500/10 rounded-none h-7 px-2.5"
-              title="Assign to Design Department or Direct Production"
-            >
-              <UserCheck size={12} className="mr-1" /> Assign
-            </Button>
-
-            {/* Actions Dropdown */}
+            {/* Actions Dropdown (All Secondary, QC, Assign, Media & Print Actions) */}
             <div className="relative">
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => setOpenActionWoId(isOpen ? null : row.id)}
-                className="text-xs font-semibold text-primary border border-theme-subtle hover:bg-surface2 rounded-none h-7 px-2.5"
+                onClick={(e) => {
+                  if (isOpen) {
+                    setOpenActionWoId(null)
+                    return
+                  }
+                  const rect = e.currentTarget.getBoundingClientRect()
+                  const spaceBelow = window.innerHeight - rect.bottom
+                  const openUp = spaceBelow < 320 && rect.top > 320
+                  setActionMenuPos({
+                    top: openUp ? rect.top - 6 : rect.bottom + 6,
+                    right: Math.max(12, window.innerWidth - rect.right),
+                    openUp
+                  })
+                  setOpenActionWoId(row.id)
+                }}
+                className={`text-xs font-semibold border rounded-md h-7 px-2.5 transition-colors ${
+                  isOpen
+                    ? 'bg-surface2 border-primary text-primary'
+                    : 'text-primary border-theme-subtle hover:bg-surface2'
+                }`}
               >
-                Actions <ChevronDown size={12} className="ml-1" />
+                Actions <ChevronDown size={12} className={`ml-1 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
               </Button>
 
-              {isOpen && (
-                <div className="absolute right-0 mt-1 w-52 bg-surface border border-theme-subtle shadow-xl z-50 py-1 text-left">
-                  <button
-                    type="button"
-                    onClick={() => { setOpenActionWoId(null); navigate(`/production/work-orders/${row.id}/adjust?tab=material`) }}
-                    className="w-full px-3 py-1.5 text-xs flex items-center gap-2 hover:bg-surface2 text-emerald-600 dark:text-emerald-400 font-semibold"
+              {isOpen && createPortal(
+                <>
+                  <div
+                    className="fixed inset-0 z-[9998]"
+                    onClick={() => setOpenActionWoId(null)}
+                  />
+                  <div
+                    style={{
+                      position: 'fixed',
+                      top: actionMenuPos.top,
+                      right: actionMenuPos.right,
+                      transform: actionMenuPos.openUp ? 'translateY(-100%)' : undefined,
+                      maxHeight: '75vh',
+                      overflowY: 'auto'
+                    }}
+                    className="w-56 bg-surface border border-theme-subtle rounded-lg shadow-2xl z-[9999] py-1.5 text-left"
                   >
-                    <Layers size={12} /> Material Planning
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => { setOpenActionWoId(null); navigate(`/production/work-orders/${row.id}/adjust?tab=workflow`) }}
-                    className="w-full px-3 py-1.5 text-xs flex items-center gap-2 hover:bg-surface2 text-blue-600 dark:text-blue-400 font-semibold"
-                  >
-                    <GitBranch size={12} /> Workflow Planning
-                  </button>
-                  <div className="my-1 border-t border-theme-subtle" />
-                  {row.bomSubmitted || row.bomAdjusted ? (
+                    <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-muted">
+                      Planning &amp; BOM
+                    </div>
+                    {(row.bomSubmitted || row.bomAdjusted || row.materialPlanned || row.workflowPlanned) && (
+                      <button
+                        type="button"
+                        onClick={() => { setOpenActionWoId(null); setActualBomWo(row) }}
+                        className="w-full px-3 py-1.5 text-xs flex items-center gap-2 hover:bg-surface2 text-emerald-600 dark:text-emerald-400 font-semibold"
+                      >
+                        <Eye size={13} /> View Actual BOM Summary
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={() => { setOpenActionWoId(null); setActualBomWo(row) }}
-                      className="w-full px-3 py-1.5 text-xs flex items-center gap-2 hover:bg-surface2 text-indigo-600 dark:text-indigo-400 font-semibold"
+                      onClick={() => { setOpenActionWoId(null); navigate(`/production/work-orders/${row.id}/material-plan`) }}
+                      className="w-full px-3 py-1.5 text-xs flex items-center gap-2 hover:bg-surface2 text-primary font-medium"
                     >
-                      <Eye size={12} /> View Actual BOM
+                      <Layers size={13} className="text-emerald-500" /> Material Planning Screen
                     </button>
-                  ) : (
                     <button
                       type="button"
-                      onClick={() => { setOpenActionWoId(null); navigate(`/production/work-orders/${row.id}/adjust`) }}
-                      className="w-full px-3 py-1.5 text-xs flex items-center gap-2 hover:bg-surface2 text-indigo-600 dark:text-indigo-400 font-semibold"
+                      onClick={() => { setOpenActionWoId(null); navigate(`/production/work-orders/${row.id}/workflow-plan`) }}
+                      className="w-full px-3 py-1.5 text-xs flex items-center gap-2 hover:bg-surface2 text-primary font-medium"
                     >
-                      <Wrench size={12} /> Adjust Work Order & Routes
+                      <GitBranch size={13} className="text-indigo-500" /> Workflow Planning (Gantt)
                     </button>
-                  )}
 
-                  {sPhotos.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOpenActionWoId(null)
-                        setActiveViewingPhotos({
-                          photos: sPhotos,
-                          title: `Sample Photos - Work Order #${row.orderNo || row.id} (${matchedGrns.map((g: any) => g.id).join(', ')})`
-                        })
-                      }}
-                      className="w-full px-3 py-1.5 text-xs flex items-center gap-2 hover:bg-surface2 text-amber-600 dark:text-amber-400 font-semibold"
-                    >
-                      <Camera size={12} /> Samples ({sPhotos.length})
-                    </button>
-                  )}
-
-                  {qPhotos.length > 0 && (
+                    <div className="my-1 border-t border-theme-subtle/70" />
+                    <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-muted">
+                      Floor &amp; Routing
+                    </div>
                     <button
                       type="button"
                       onClick={() => {
                         setOpenActionWoId(null)
-                        setActiveViewingPhotos({
-                          photos: qPhotos,
-                          title: `Quotation Images - ${linkedQuote?.docNo || linkedQuote?.quotationNo || row.quotationNo || row.orderNo}`
-                        })
+                        navigate(`/production/qc?wo=${encodeURIComponent(row.orderNo || row.id)}`)
                       }}
-                      className="w-full px-3 py-1.5 text-xs flex items-center gap-2 hover:bg-surface2 text-purple-600 dark:text-purple-400 font-semibold"
+                      className="w-full px-3 py-1.5 text-xs flex items-center gap-2 hover:bg-surface2 text-emerald-600 dark:text-emerald-400 font-semibold"
                     >
-                      <Camera size={12} /> Quotation Images ({qPhotos.length})
+                      <ShieldCheck size={13} /> Quality Control (QC)
                     </button>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => { setOpenActionWoId(null); setPrintWo(row) }}
-                    className="w-full px-3 py-1.5 text-xs flex items-center gap-2 hover:bg-surface2 text-secondary hover:text-primary"
-                  >
-                    <Printer size={12} /> Print Work Order
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => { setOpenActionWoId(null); handlePrintSalesOrder(row) }}
-                    className="w-full px-3 py-1.5 text-xs flex items-center gap-2 hover:bg-surface2 text-blue-600 dark:text-blue-400"
-                  >
-                    <ShoppingBag size={12} /> Print Sales Order
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => { setOpenActionWoId(null); handlePrintGatePass(row) }}
-                    className="w-full px-3 py-1.5 text-xs flex items-center gap-2 hover:bg-surface2 text-emerald-600 dark:text-emerald-400"
-                  >
-                    <Truck size={12} /> Print Gate Pass
-                  </button>
-
-                  {isAdmin && (
                     <button
                       type="button"
-                      onClick={() => { setOpenActionWoId(null); setDeleteWoId(row.id) }}
-                      className="w-full px-3 py-1.5 text-xs flex items-center gap-2 hover:bg-rose-500/10 text-rose-500 border-t border-theme-subtle/50 mt-1 pt-1.5"
+                      onClick={() => {
+                        setOpenActionWoId(null)
+                        setAssignModalWo(row)
+                      }}
+                      className="w-full px-3 py-1.5 text-xs flex items-center gap-2 hover:bg-surface2 text-blue-600 dark:text-blue-400 font-semibold"
                     >
-                      <Trash2 size={12} /> Delete Work Order
+                      <UserCheck size={13} /> Assign Route (Planning / Workshop)
                     </button>
-                  )}
-                </div>
+
+                    {(sPhotos.length > 0 || qPhotos.length > 0) && (
+                      <>
+                        <div className="my-1 border-t border-theme-subtle/70" />
+                        <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-muted">
+                          Drawings &amp; Photos
+                        </div>
+                      </>
+                    )}
+                    {sPhotos.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenActionWoId(null)
+                          setActiveViewingPhotos({
+                            photos: sPhotos,
+                            title: `Sample Photos - Work Order #${row.orderNo || row.id} (${matchedGrns.map((g: any) => g.id).join(', ')})`
+                          })
+                        }}
+                        className="w-full px-3 py-1.5 text-xs flex items-center gap-2 hover:bg-surface2 text-amber-600 dark:text-amber-400 font-semibold"
+                      >
+                        <Camera size={13} /> Sample Photos ({sPhotos.length})
+                      </button>
+                    )}
+                    {qPhotos.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenActionWoId(null)
+                          setActiveViewingPhotos({
+                            photos: qPhotos,
+                            title: `Quotation Images - ${linkedQuote?.docNo || linkedQuote?.quotationNo || row.quotationNo || row.orderNo}`
+                          })
+                        }}
+                        className="w-full px-3 py-1.5 text-xs flex items-center gap-2 hover:bg-surface2 text-purple-600 dark:text-purple-400 font-semibold"
+                      >
+                        <Camera size={13} /> Quotation Images ({qPhotos.length})
+                      </button>
+                    )}
+
+                    <div className="my-1 border-t border-theme-subtle/70" />
+                    <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-muted">
+                      Documents &amp; Print
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => { setOpenActionWoId(null); setPrintWo(row) }}
+                      className="w-full px-3 py-1.5 text-xs flex items-center gap-2 hover:bg-surface2 text-secondary hover:text-primary"
+                    >
+                      <Printer size={13} /> Print Work Order
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setOpenActionWoId(null); handlePrintSalesOrder(row) }}
+                      className="w-full px-3 py-1.5 text-xs flex items-center gap-2 hover:bg-surface2 text-blue-600 dark:text-blue-400"
+                    >
+                      <ShoppingBag size={13} /> Print Sales Order
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setOpenActionWoId(null); handlePrintGatePass(row) }}
+                      className="w-full px-3 py-1.5 text-xs flex items-center gap-2 hover:bg-surface2 text-emerald-600 dark:text-emerald-400"
+                    >
+                      <Truck size={13} /> Print Gate Pass
+                    </button>
+
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => { setOpenActionWoId(null); setDeleteWoId(row.id) }}
+                        className="w-full px-3 py-1.5 text-xs flex items-center gap-2 hover:bg-rose-500/10 text-rose-500 border-t border-theme-subtle/60 mt-1 pt-1.5 font-semibold"
+                      >
+                        <Trash2 size={13} /> Delete Work Order
+                      </button>
+                    )}
+                  </div>
+                </>,
+                document.body
               )}
             </div>
           </div>
@@ -1020,6 +1077,19 @@ export const WorkOrders: React.FC = () => {
               <option value="low">Low</option>
             </select>
 
+            <button
+              type="button"
+              onClick={() => setShowDispatched(v => !v)}
+              className={`px-2.5 py-1.5 text-xs font-semibold rounded-none border transition-colors whitespace-nowrap ${
+                showDispatched
+                  ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/40'
+                  : 'bg-surface border-theme-subtle text-muted hover:text-primary'
+              }`}
+              title="Dispatched work orders are hidden by default"
+            >
+              {showDispatched ? 'Showing Dispatched' : 'Show Dispatched'}
+            </button>
+
             <div className="flex items-center bg-surface border border-theme-subtle p-0.5 rounded-none">
               <button
                 onClick={() => setViewMode('list')}
@@ -1058,11 +1128,6 @@ export const WorkOrders: React.FC = () => {
               columns={columns}
               keyExtractor={(row: any) => row.id}
               emptyMessage="No work orders matching your filters. Click '+ Create Work Order' to begin a new job."
-              onRowClick={(row: any) =>
-                row.bomSubmitted || row.bomAdjusted
-                  ? setActualBomWo(row)
-                  : navigate(`/production/work-orders/${row.id}/adjust`)
-              }
               pagination
               itemsPerPage={25}
               itemLabel="work orders"
@@ -1098,12 +1163,7 @@ export const WorkOrders: React.FC = () => {
                       return (
                         <GlassCard
                           key={wo.id}
-                          onClick={() =>
-                            wo.bomSubmitted || wo.bomAdjusted
-                              ? setActualBomWo(wo)
-                              : navigate(`/production/work-orders/${wo.id}/adjust`)
-                          }
-                          className="p-4 border-theme-subtle hover:border-theme hover:shadow-md transition-all cursor-pointer space-y-3 rounded-none"
+                          className="p-4 border-theme-subtle hover:border-theme hover:shadow-md transition-all space-y-3 rounded-none"
                         >
                           <div className="flex items-start justify-between gap-2">
                             <span className="font-mono text-xs font-bold text-primary">
@@ -1328,20 +1388,20 @@ export const WorkOrders: React.FC = () => {
               <button
                 type="button"
                 disabled={assigningRoute}
-                onClick={() => handleAssignRoute(assignModalWo, 'Design Department')}
+                onClick={() => handleAssignRoute(assignModalWo, 'Planning')}
                 className="p-3.5 text-left border border-blue-500/40 bg-blue-500/5 hover:bg-blue-500/15 transition-colors"
               >
-                <div className="text-xs font-bold text-blue-600 dark:text-blue-400">To Design Department</div>
-                <div className="text-[11px] text-muted mt-1">CAD / Drawing &amp; Engineering review first</div>
+                <div className="text-xs font-bold text-blue-600 dark:text-blue-400">Planning (Planner Queue)</div>
+                <div className="text-[11px] text-muted mt-1">Planner uploads drawings &amp; plans materials first</div>
               </button>
               <button
                 type="button"
                 disabled={assigningRoute}
-                onClick={() => handleAssignRoute(assignModalWo, 'Direct Production')}
+                onClick={() => handleAssignRoute(assignModalWo, 'Direct Workshop')}
                 className="p-3.5 text-left border border-emerald-500/40 bg-emerald-500/5 hover:bg-emerald-500/15 transition-colors"
               >
-                <div className="text-xs font-bold text-emerald-600 dark:text-emerald-400">Direct Production</div>
-                <div className="text-[11px] text-muted mt-1">Release straight to workshop floor</div>
+                <div className="text-xs font-bold text-emerald-600 dark:text-emerald-400">Direct Workshop</div>
+                <div className="text-[11px] text-muted mt-1">Plan Material &amp; Workflow directly in BOM Planning</div>
               </button>
             </div>
           </div>

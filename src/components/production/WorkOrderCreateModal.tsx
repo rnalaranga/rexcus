@@ -51,6 +51,7 @@ export const WorkOrderCreateModal: React.FC<WorkOrderCreateModalProps> = ({
     jobQty: 1,
     overheadPct: 15,
     sourceQuoteId: '',
+    routingType: 'direct_workshop' as 'planning' | 'direct_workshop',
     notes: '',
     attachments: [] as any[]
   })
@@ -95,6 +96,7 @@ export const WorkOrderCreateModal: React.FC<WorkOrderCreateModalProps> = ({
         jobQty: 1,
         overheadPct: 15,
         sourceQuoteId: '',
+        routingType: 'direct_workshop',
         notes: '',
         attachments: []
       })
@@ -341,6 +343,7 @@ export const WorkOrderCreateModal: React.FC<WorkOrderCreateModalProps> = ({
         overheadPct: Number(formData.overheadPct || 15),
         estimatedCost: totalEstCost,
         sourceQuoteId: formData.sourceQuoteId || null,
+        routingType: formData.routingType,
         notes: formData.notes,
         attachments: formData.attachments,
         bom: bomRows.filter(b => b.material.trim()),
@@ -396,6 +399,49 @@ export const WorkOrderCreateModal: React.FC<WorkOrderCreateModalProps> = ({
               placeholder="Search quotation # to import BOM..."
               className="text-xs"
             />
+          </div>
+        </div>
+
+        {/* ── WORK ORDER ROUTING (PLANNING vs DIRECT WORKSHOP) ─────────────────── */}
+        <div className="space-y-2">
+          <label className="text-[10px] font-bold text-muted uppercase tracking-wider block">
+            Work Order Routing *
+          </label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => setFormData({ ...formData, routingType: 'planning' })}
+              className={`p-3 text-left border rounded-none transition-all ${
+                formData.routingType === 'planning'
+                  ? 'border-blue-500 bg-blue-500/10 text-blue-600 dark:text-blue-400'
+                  : 'border-theme-subtle bg-surface hover:bg-surface2 text-secondary'
+              }`}
+            >
+              <div className="text-xs font-bold flex items-center justify-between">
+                <span>Planning (Planner Queue)</span>
+                {formData.routingType === 'planning' && <CheckCircle2 size={14} />}
+              </div>
+              <div className="text-[11px] text-muted mt-0.5">
+                Planner uploads drawings &amp; plans materials first, then Workflow is planned
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setFormData({ ...formData, routingType: 'direct_workshop' })}
+              className={`p-3 text-left border rounded-none transition-all ${
+                formData.routingType === 'direct_workshop'
+                  ? 'border-emerald-500 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                  : 'border-theme-subtle bg-surface hover:bg-surface2 text-secondary'
+              }`}
+            >
+              <div className="text-xs font-bold flex items-center justify-between">
+                <span>Direct Workshop (BOM Planning)</span>
+                {formData.routingType === 'direct_workshop' && <CheckCircle2 size={14} />}
+              </div>
+              <div className="text-[11px] text-muted mt-0.5">
+                Plan Material &amp; Workflow directly in separate BOM Planning windows
+              </div>
+            </button>
           </div>
         </div>
 

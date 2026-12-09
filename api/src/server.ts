@@ -1417,6 +1417,16 @@ async function runDatabaseSync() {
         isSystem: 1
       },
       {
+        id: 'planner',
+        name: 'Planner',
+        description: 'View Planning-routed Work Orders, upload technical drawings, plan materials & raise MRs before workflow planning.',
+        permissions: JSON.stringify([
+          'production.designer.view','production.work_orders.view','production.work_orders.edit',
+          'production.operations.manage','production.planning.view','inventory.items.view','purchasing.mr.manage'
+        ]),
+        isSystem: 1
+      },
+      {
         id: 'bom_planner',
         name: 'Designer / BOM Planner',
         description: 'Access Designer/Planner Dashboard to inspect price-free Sales Order Quotations and adjust Work Order BOMs & machining routes.',
@@ -1971,6 +1981,16 @@ async function runDatabaseSync() {
     "ALTER TABLE work_orders ADD COLUMN qcReadyForFloor TINYINT(1) DEFAULT 0",
     "ALTER TABLE work_orders ADD COLUMN qcReadyAt DATETIME DEFAULT NULL",
     "ALTER TABLE work_orders ADD COLUMN qcReadyBy VARCHAR(150) DEFAULT NULL",
+    "ALTER TABLE work_orders ADD COLUMN routingType VARCHAR(30) DEFAULT 'direct_workshop'",
+    "ALTER TABLE work_orders ADD COLUMN materialPlanned TINYINT(1) DEFAULT 0",
+    "ALTER TABLE work_orders ADD COLUMN materialPlannedAt DATETIME DEFAULT NULL",
+    "ALTER TABLE work_orders ADD COLUMN materialPlannedBy VARCHAR(150) DEFAULT NULL",
+    "ALTER TABLE work_orders ADD COLUMN workflowPlanned TINYINT(1) DEFAULT 0",
+    "ALTER TABLE work_orders ADD COLUMN workflowPlannedAt DATETIME DEFAULT NULL",
+    "ALTER TABLE work_orders ADD COLUMN workflowPlannedBy VARCHAR(150) DEFAULT NULL",
+    "ALTER TABLE work_orders ADD COLUMN drawingsUploaded TINYINT(1) DEFAULT 0",
+    "ALTER TABLE work_orders ADD COLUMN drawingsUploadedAt DATETIME DEFAULT NULL",
+    "ALTER TABLE work_orders ADD COLUMN drawingsUploadedBy VARCHAR(150) DEFAULT NULL",
     "ALTER TABLE finished_goods_orders ADD COLUMN dispatchedQty INT DEFAULT 0",
     "ALTER TABLE finished_goods_orders ADD COLUMN dispatches LONGTEXT DEFAULT NULL",
     "ALTER TABLE finished_goods_orders ADD COLUMN soChangeInfo LONGTEXT DEFAULT NULL",
@@ -20804,9 +20824,35 @@ app.get('/api/production/work-orders', async (req, res) => {
         null;
 
       const resolvedQuoNo = (wo.quoteId && quoteNoMap[wo.quoteId]) || (wo.quoteId && quoteNoMap[wo.quoteId.toLowerCase()]) || (wo.quoteId && wo.quoteId.startsWith('QT-') ? wo.quoteId : null);
+      const rawNotes = String(wo.notes || '');
+      const inferredRoutingType = wo.routingType
+        ? wo.routingType
+        : rawNotes.includes('[Route: Design Department]')
+        ? 'planning'
+        : 'direct_workshop';
+      const dispQty = Number(wo.dispatchedQty || 0);
+      const jQty = Math.max(1, Number(wo.jobQty || 1));
+      const isFullyDispatched = Boolean(
+        dispQty >= jQty ||
+        ['dispatched', 'fully dispatched', 'closed'].includes(String(wo.status || '').toLowerCase())
+      );
+      const matPlanned = Boolean(wo.materialPlanned === 1 || wo.materialPlanned === true || wo.bomSubmitted === 1 || wo.bomSubmitted === true);
+      const wfPlanned = Boolean(wo.workflowPlanned === 1 || wo.workflowPlanned === true || wo.bomSubmitted === 1 || wo.bomSubmitted === true);
+      const drwUploaded = Boolean(wo.drawingsUploaded === 1 || wo.drawingsUploaded === true);
       return {
         ...wo,
-        bomSubmitted: Boolean(wo.bomSubmitted === 1 || wo.bomSubmitted === true),
+        routingType: inferredRoutingType,
+        materialPlanned: matPlanned,
+        materialPlannedAt: wo.materialPlannedAt || null,
+        materialPlannedBy: wo.materialPlannedBy || null,
+        workflowPlanned: wfPlanned,
+        workflowPlannedAt: wo.workflowPlannedAt || null,
+        workflowPlannedBy: wo.workflowPlannedBy || null,
+        drawingsUploaded: drwUploaded,
+        drawingsUploadedAt: wo.drawingsUploadedAt || null,
+        drawingsUploadedBy: wo.drawingsUploadedBy || null,
+        isFullyDispatched,
+        bomSubmitted: Boolean(wo.bomSubmitted === 1 || wo.bomSubmitted === true || (matPlanned && wfPlanned)),
         qcReadyForFloor: Boolean(wo.qcReadyForFloor === 1 || wo.qcReadyForFloor === true),
         qcReadyAt: wo.qcReadyAt || null,
         qcReadyBy: wo.qcReadyBy || null,
@@ -21056,9 +21102,29 @@ app.get('/api/production/work-orders/:id', async (req, res) => {
       }
     }
 
+    const rawNotesOne = String(wo.notes || '');
+    const inferredRoutingOne = wo.routingType
+      ? wo.routingType
+      : rawNotesOne.includes('[Route: Design Department]')
+      ? 'planning'
+      : 'direct_workshop';
+    const matPlannedOne = Boolean(wo.materialPlanned === 1 || wo.materialPlanned === true || wo.bomSubmitted === 1 || wo.bomSubmitted === true);
+    const wfPlannedOne = Boolean(wo.workflowPlanned === 1 || wo.workflowPlanned === true || wo.bomSubmitted === 1 || wo.bomSubmitted === true);
+    const drwUploadedOne = Boolean(wo.drawingsUploaded === 1 || wo.drawingsUploaded === true);
+
     res.json({
       ...wo,
-      bomSubmitted: Boolean(wo.bomSubmitted === 1 || wo.bomSubmitted === true),
+      routingType: inferredRoutingOne,
+      materialPlanned: matPlannedOne,
+      materialPlannedAt: wo.materialPlannedAt || null,
+      materialPlannedBy: wo.materialPlannedBy || null,
+      workflowPlanned: wfPlannedOne,
+      workflowPlannedAt: wo.workflowPlannedAt || null,
+      workflowPlannedBy: wo.workflowPlannedBy || null,
+      drawingsUploaded: drwUploadedOne,
+      drawingsUploadedAt: wo.drawingsUploadedAt || null,
+      drawingsUploadedBy: wo.drawingsUploadedBy || null,
+      bomSubmitted: Boolean(wo.bomSubmitted === 1 || wo.bomSubmitted === true || (matPlannedOne && wfPlannedOne)),
       bomSubmittedAt: wo.bomSubmittedAt || null,
       bomSubmittedBy: wo.bomSubmittedBy || null,
       qcReadyForFloor: Boolean(wo.qcReadyForFloor === 1 || wo.qcReadyForFloor === true),
@@ -21100,7 +21166,7 @@ app.post('/api/production/work-orders', async (req, res) => {
   try {
     const { 
       title, customerId, customer, customerCompany, customerPoNo, priority, plannedStartDate, deadline, 
-      operations, bom, sourceQuoteId, notes, attachments, jobQty, overheadPct, estimatedCost 
+      operations, bom, sourceQuoteId, notes, attachments, jobQty, overheadPct, estimatedCost, routingType 
     } = req.body;
 
     // Duplicate check for quote
@@ -21320,22 +21386,46 @@ app.post('/api/production/work-orders', async (req, res) => {
       } catch(e) {}
     }
 
-    await db.query(
-      `INSERT INTO work_orders 
-       (id, orderNo, salesOrderNo, title, customerId, customer, customerCompany, customerPoNo, quoteId, priority, status, plannedStartDate, deadline, jobQty, bom, notes, attachments, overheadPct, estimatedCost, createdAt, updatedAt) 
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())`,
-      [
-        woId, finalWoNo, finalSoNo, title, customerId || null, 
-        resolvedCompany || resolvedCustomer || customer || null,
-        resolvedCompany || null,
-        finalCustomerPo || null,
-        sourceQuoteId || null, 
-        priority || 'Normal', plannedStartDate || new Date(), deadline || null, 
-        Math.max(1, Number(jobQty || 1)), bom ? JSON.stringify(bom) : null, 
-        notes || null, attachments ? JSON.stringify(attachments) : null,
-        Number(overheadPct || 15), Number(estimatedCost || 0)
-      ]
-    );
+    const resolvedRoutingType = routingType === 'planning' || String(notes || '').includes('[Route: Design Department]')
+      ? 'planning'
+      : 'direct_workshop';
+
+    try {
+      await db.query(
+        `INSERT INTO work_orders 
+         (id, orderNo, salesOrderNo, title, customerId, customer, customerCompany, customerPoNo, quoteId, priority, status, plannedStartDate, deadline, jobQty, bom, notes, attachments, overheadPct, estimatedCost, routingType, createdAt, updatedAt) 
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())`,
+        [
+          woId, finalWoNo, finalSoNo, title, customerId || null, 
+          resolvedCompany || resolvedCustomer || customer || null,
+          resolvedCompany || null,
+          finalCustomerPo || null,
+          sourceQuoteId || null, 
+          priority || 'Normal', plannedStartDate || new Date(), deadline || null, 
+          Math.max(1, Number(jobQty || 1)), bom ? JSON.stringify(bom) : null, 
+          notes || null, attachments ? JSON.stringify(attachments) : null,
+          Number(overheadPct || 15), Number(estimatedCost || 0), resolvedRoutingType
+        ]
+      );
+    } catch (insErr: any) {
+      try { await db.query("ALTER TABLE work_orders ADD COLUMN routingType VARCHAR(30) DEFAULT 'direct_workshop'"); } catch {}
+      await db.query(
+        `INSERT INTO work_orders 
+         (id, orderNo, salesOrderNo, title, customerId, customer, customerCompany, customerPoNo, quoteId, priority, status, plannedStartDate, deadline, jobQty, bom, notes, attachments, overheadPct, estimatedCost, routingType, createdAt, updatedAt) 
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())`,
+        [
+          woId, finalWoNo, finalSoNo, title, customerId || null, 
+          resolvedCompany || resolvedCustomer || customer || null,
+          resolvedCompany || null,
+          finalCustomerPo || null,
+          sourceQuoteId || null, 
+          priority || 'Normal', plannedStartDate || new Date(), deadline || null, 
+          Math.max(1, Number(jobQty || 1)), bom ? JSON.stringify(bom) : null, 
+          notes || null, attachments ? JSON.stringify(attachments) : null,
+          Number(overheadPct || 15), Number(estimatedCost || 0), resolvedRoutingType
+        ]
+      );
+    }
 
     if (operations && operations.length > 0) {
       const opValues = operations.map((op: any, i: number) => [
@@ -21374,7 +21464,7 @@ app.put('/api/production/work-orders/:id', async (req, res) => {
     const { id } = req.params;
     const { 
       title, customerId, priority, status, jobQty, completedQty, scrapQty, 
-      plannedStartDate, deadline, notes, overheadPct, estimatedCost 
+      plannedStartDate, deadline, notes, overheadPct, estimatedCost, routingType 
     } = req.body;
 
     const fields: string[] = [];
@@ -21392,6 +21482,7 @@ app.put('/api/production/work-orders/:id', async (req, res) => {
     if (notes !== undefined) { fields.push('notes = ?'); values.push(notes); }
     if (overheadPct !== undefined) { fields.push('overheadPct = ?'); values.push(Number(overheadPct)); }
     if (estimatedCost !== undefined) { fields.push('estimatedCost = ?'); values.push(Number(estimatedCost)); }
+    if (routingType !== undefined) { fields.push('routingType = ?'); values.push(routingType === 'planning' ? 'planning' : 'direct_workshop'); }
 
     fields.push('updatedAt = NOW()');
     values.push(id);
@@ -21887,7 +21978,11 @@ app.post('/api/production/work-orders/:id/change-bom-material', async (req, res)
 app.post('/api/production/work-orders/:id/adjust-full-bom', async (req, res) => {
   try {
     const { id } = req.params;
-    const { boms, overheadPct = 15, syncRouting = true, submittedBy, originalBomSnapshot } = req.body;
+    const { boms, overheadPct = 15, syncRouting = true, submittedBy, originalBomSnapshot, planScope = 'all', resyncRouting = false } = req.body;
+    const effectiveScope: 'all' | 'material' | 'workflow' =
+      planScope === 'material' || planScope === 'workflow' ? planScope : 'all';
+    // Material-only saves never touch floor operations, unless material refs were remapped (resyncRouting)
+    const shouldSyncRouting = effectiveScope === 'material' ? Boolean(resyncRouting) : Boolean(syncRouting);
 
     const [wos]: any = await db.query('SELECT * FROM work_orders WHERE id = ?', [id]);
     if (!wos.length) return res.status(404).json({ error: 'Work order not found' });
@@ -22062,15 +22157,35 @@ app.post('/api/production/work-orders/:id/adjust-full-bom', async (req, res) => 
 
     const finalSubmittedBy = submittedBy || 'Production User';
 
-    // Save to database and mark Manual BOM as submitted to release required materials to Stores
+    // Save to database and update scope-specific planning flags (materialPlanned, workflowPlanned, bomSubmitted)
     const bomJson = JSON.stringify(processedBoms);
+    const matSql = effectiveScope === 'material' || effectiveScope === 'all'
+      ? 'materialPlanned = 1, materialPlannedAt = NOW(), materialPlannedBy = ?,'
+      : '';
+    const wfSql = effectiveScope === 'workflow' || effectiveScope === 'all'
+      ? 'workflowPlanned = 1, workflowPlannedAt = NOW(), workflowPlannedBy = ?,'
+      : '';
+    const bomSubSql = effectiveScope === 'all'
+      ? 'bomSubmitted = 1, bomSubmittedAt = NOW(), bomSubmittedBy = ?,'
+      : effectiveScope === 'material'
+      ? 'bomSubmitted = CASE WHEN IFNULL(workflowPlanned, 0) = 1 THEN 1 ELSE IFNULL(bomSubmitted, 0) END, bomSubmittedAt = CASE WHEN IFNULL(workflowPlanned, 0) = 1 THEN NOW() ELSE bomSubmittedAt END, bomSubmittedBy = CASE WHEN IFNULL(workflowPlanned, 0) = 1 THEN ? ELSE bomSubmittedBy END,'
+      : 'bomSubmitted = CASE WHEN IFNULL(materialPlanned, 0) = 1 THEN 1 ELSE IFNULL(bomSubmitted, 0) END, bomSubmittedAt = CASE WHEN IFNULL(materialPlanned, 0) = 1 THEN NOW() ELSE bomSubmittedAt END, bomSubmittedBy = CASE WHEN IFNULL(materialPlanned, 0) = 1 THEN ? ELSE bomSubmittedBy END,';
+
+    const updateParams: any[] = [bomJson, totalEstimatedCost, numOverheadPct];
+    if (effectiveScope === 'material' || effectiveScope === 'all') updateParams.push(finalSubmittedBy);
+    if (effectiveScope === 'workflow' || effectiveScope === 'all') updateParams.push(finalSubmittedBy);
+    updateParams.push(finalSubmittedBy, snapshotToStore, id);
+
     try {
       await db.query(
         `UPDATE work_orders
-         SET bom = ?, estimatedCost = ?, overheadPct = ?, bomSubmitted = 1, bomSubmittedAt = NOW(),
-             bomSubmittedBy = ?, originalBomSnapshot = COALESCE(originalBomSnapshot, ?), updatedAt = NOW()
+         SET bom = ?, estimatedCost = ?, overheadPct = ?,
+             ${matSql}
+             ${wfSql}
+             ${bomSubSql}
+             originalBomSnapshot = COALESCE(originalBomSnapshot, ?), updatedAt = NOW()
          WHERE id = ?`,
-        [bomJson, totalEstimatedCost, numOverheadPct, finalSubmittedBy, snapshotToStore, id]
+        updateParams
       );
     } catch (woUpdErr: any) {
       console.warn('Primary work_orders update failed, running self-heal migrations:', woUpdErr?.sqlMessage || woUpdErr?.message);
@@ -22080,6 +22195,12 @@ app.post('/api/production/work-orders/:id/adjust-full-bom', async (req, res) => 
         "ALTER TABLE work_orders ADD COLUMN bomSubmitted TINYINT(1) DEFAULT 0",
         "ALTER TABLE work_orders ADD COLUMN bomSubmittedAt DATETIME DEFAULT NULL",
         "ALTER TABLE work_orders ADD COLUMN bomSubmittedBy VARCHAR(150) DEFAULT NULL",
+        "ALTER TABLE work_orders ADD COLUMN materialPlanned TINYINT(1) DEFAULT 0",
+        "ALTER TABLE work_orders ADD COLUMN materialPlannedAt DATETIME DEFAULT NULL",
+        "ALTER TABLE work_orders ADD COLUMN materialPlannedBy VARCHAR(150) DEFAULT NULL",
+        "ALTER TABLE work_orders ADD COLUMN workflowPlanned TINYINT(1) DEFAULT 0",
+        "ALTER TABLE work_orders ADD COLUMN workflowPlannedAt DATETIME DEFAULT NULL",
+        "ALTER TABLE work_orders ADD COLUMN workflowPlannedBy VARCHAR(150) DEFAULT NULL",
         "ALTER TABLE work_orders ADD COLUMN originalBomSnapshot LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL",
       ];
       for (const hq of healQueries) {
@@ -22087,15 +22208,18 @@ app.post('/api/production/work-orders/:id/adjust-full-bom', async (req, res) => 
       }
       await db.query(
         `UPDATE work_orders
-         SET bom = ?, estimatedCost = ?, overheadPct = ?, bomSubmitted = 1, bomSubmittedAt = NOW(),
-             bomSubmittedBy = ?, originalBomSnapshot = COALESCE(originalBomSnapshot, ?), updatedAt = NOW()
+         SET bom = ?, estimatedCost = ?, overheadPct = ?,
+             ${matSql}
+             ${wfSql}
+             ${bomSubSql}
+             originalBomSnapshot = COALESCE(originalBomSnapshot, ?), updatedAt = NOW()
          WHERE id = ?`,
-        [bomJson, totalEstimatedCost, numOverheadPct, finalSubmittedBy, snapshotToStore, id]
+        updateParams
       );
     }
 
     // Sync operations to floor table if requested
-    if (syncRouting) {
+    if (shouldSyncRouting) {
       const allOps: any[] = [];
       processedBoms.forEach((b: any) => {
         (b.machiningOps || []).forEach((op: any) => {
@@ -22232,11 +22356,23 @@ app.post('/api/production/work-orders/:id/adjust-full-bom', async (req, res) => 
       }
     }
 
+    const finalMaterialPlanned = effectiveScope === 'material' || effectiveScope === 'all' ? true : Boolean(wo.materialPlanned);
+    const finalWorkflowPlanned = effectiveScope === 'workflow' || effectiveScope === 'all' ? true : Boolean(wo.workflowPlanned);
+    const finalBomSubmitted = effectiveScope === 'all' || (finalMaterialPlanned && finalWorkflowPlanned) || Boolean(wo.bomSubmitted);
+
     res.json({
       success: true,
-      message: 'Work Order Manual BOM submitted and released to Stores successfully',
+      message:
+        effectiveScope === 'material'
+          ? 'Material Plan saved successfully'
+          : effectiveScope === 'workflow'
+          ? 'Workflow Plan saved and synced to floor successfully'
+          : 'Work Order Manual BOM & Workflow submitted successfully',
       boms: processedBoms,
-      bomSubmitted: true,
+      planScope: effectiveScope,
+      materialPlanned: finalMaterialPlanned,
+      workflowPlanned: finalWorkflowPlanned,
+      bomSubmitted: finalBomSubmitted,
       bomSubmittedBy: finalSubmittedBy,
       estimatedCost: totalEstimatedCost,
       costSummary: {
@@ -22253,11 +22389,11 @@ app.post('/api/production/work-orders/:id/adjust-full-bom', async (req, res) => 
   }
 });
 
-// Create MR for Shortage Item
+// Create MR for Shortage Item (supports both saved bomIndex and inline Material Planning items)
 app.post('/api/production/work-orders/:id/create-mr-shortage', async (req, res) => {
   try {
     const { id } = req.params;
-    const { bomIndex, requestedBy, department, priority, notes } = req.body;
+    const { bomIndex, materialName, itemId, qty, unit, unitCost, requestedBy, department, priority, notes } = req.body;
 
     const [wos]: any = await db.query('SELECT * FROM work_orders WHERE id = ?', [id]);
     if (!wos.length) return res.status(404).json({ error: 'Work order not found' });
@@ -22268,9 +22404,22 @@ app.post('/api/production/work-orders/:id/create-mr-shortage', async (req, res) 
       bomItems = typeof wo.bom === 'string' ? JSON.parse(wo.bom || '[]') : (wo.bom || []);
     } catch (e) { bomItems = []; }
 
-    const reqIdx = Number(bomIndex);
-    const item = bomItems[reqIdx];
-    if (!item) return res.status(400).json({ error: 'BOM item not found.' });
+    let item: any = null;
+    if (materialName && String(materialName).trim()) {
+      item = {
+        material: String(materialName).trim(),
+        inventoryId: itemId || null,
+        qty: Math.max(0.01, Number(qty || 1)),
+        unit: unit || 'pcs',
+        unitCost: Number(unitCost || 0)
+      };
+    } else {
+      const reqIdx = Number(bomIndex);
+      if (Array.isArray(bomItems) && bomItems[reqIdx] && !bomItems[reqIdx].autoMats && !bomItems[reqIdx].manualMats) {
+        item = bomItems[reqIdx];
+      }
+    }
+    if (!item) return res.status(400).json({ error: 'Material details or valid BOM item index required.' });
 
     const shortageQty = item.substituteRequest ? item.substituteRequest.shortageQty : Number(item.qty || 1);
     const mrId = 'MR-' + Date.now().toString().slice(-6);
@@ -22430,11 +22579,89 @@ app.delete('/api/production/work-orders/:id', async (req, res) => {
   }
 });
 
-// Update Work Order Attachments
+// Get Material Reservations across active/non-dispatched Work Orders
+app.get('/api/production/material-reservations', async (req, res) => {
+  try {
+    const excludeWoId = String(req.query.excludeWoId || '').trim();
+    const [rows]: any = await db.query(
+      `SELECT id, orderNo, title, status, jobQty, IFNULL(dispatchedQty, 0) AS dispatchedQty, bom
+       FROM work_orders
+       WHERE (status IS NULL OR LOWER(status) NOT IN ('completed', 'closed', 'cancelled', 'dispatched', 'fully dispatched'))
+         AND IFNULL(dispatchedQty, 0) < IFNULL(jobQty, 1)`
+    );
+
+    const byItemId: Record<string, { totalReserved: number; workOrders: Array<{ woId: string; orderNo: string; title: string; qty: number; unit: string }> }> = {};
+    const byMaterialName: Record<string, { totalReserved: number; workOrders: Array<{ woId: string; orderNo: string; title: string; qty: number; unit: string }> }> = {};
+
+    const addReservation = (map: Record<string, any>, key: string, wo: any, qty: number, unit: string) => {
+      if (!key || qty <= 0) return;
+      if (!map[key]) map[key] = { totalReserved: 0, workOrders: [] };
+      map[key].totalReserved += qty;
+      const existing = map[key].workOrders.find((w: any) => w.woId === wo.id);
+      if (existing) {
+        existing.qty += qty;
+      } else {
+        map[key].workOrders.push({
+          woId: wo.id,
+          orderNo: wo.orderNo || wo.id,
+          title: wo.title || '',
+          qty,
+          unit: unit || 'pcs'
+        });
+      }
+    };
+
+    for (const wo of (rows || [])) {
+      if (excludeWoId && String(wo.id) === excludeWoId) continue;
+      let bomData: any[] = [];
+      try {
+        bomData = typeof wo.bom === 'string' ? JSON.parse(wo.bom || '[]') : (wo.bom || []);
+      } catch { bomData = []; }
+      if (!Array.isArray(bomData)) continue;
+
+      const flatMats: any[] = [];
+      bomData.forEach((b: any) => {
+        if (b && (b.autoMats || b.manualMats || b.materials)) {
+          flatMats.push(...(b.autoMats || []), ...(b.manualMats || []), ...(b.materials || []));
+        } else if (b && (b.material || b.inventoryId || b.itemId)) {
+          flatMats.push(b);
+        }
+      });
+
+      for (const m of flatMats) {
+        const qty = Number(m.qty || 0);
+        if (qty <= 0) continue;
+        const unit = m.unit || 'pcs';
+        const invId = String(m.inventoryId || m.itemId || '').trim();
+        const matName = String(m.material || m.name || '').trim().toLowerCase();
+        if (invId) addReservation(byItemId, invId, wo, qty, unit);
+        if (matName) addReservation(byMaterialName, matName, wo, qty, unit);
+      }
+    }
+
+    res.json({ byItemId, byMaterialName });
+  } catch (error: any) {
+    console.error('Error computing material reservations:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Update Work Order Attachments (and optionally mark drawings as uploaded by Planner)
 app.patch('/api/production/work-orders/:id/attachments', async (req, res) => {
   try {
-    const { attachments } = req.body;
-    await db.query('UPDATE work_orders SET attachments = ?, updatedAt = NOW() WHERE id = ?', [JSON.stringify(attachments), req.params.id]);
+    const { attachments, markDrawingsUploaded, uploadedBy } = req.body;
+    if (markDrawingsUploaded) {
+      try {
+        await db.query(
+          'UPDATE work_orders SET attachments = ?, drawingsUploaded = 1, drawingsUploadedAt = NOW(), drawingsUploadedBy = ?, updatedAt = NOW() WHERE id = ?',
+          [JSON.stringify(attachments || []), uploadedBy || 'Planner', req.params.id]
+        );
+      } catch {
+        await db.query('UPDATE work_orders SET attachments = ?, updatedAt = NOW() WHERE id = ?', [JSON.stringify(attachments || []), req.params.id]);
+      }
+    } else {
+      await db.query('UPDATE work_orders SET attachments = ?, updatedAt = NOW() WHERE id = ?', [JSON.stringify(attachments || []), req.params.id]);
+    }
     res.json({ success: true });
   } catch (error: any) {
     res.status(500).json({ error: error.message });

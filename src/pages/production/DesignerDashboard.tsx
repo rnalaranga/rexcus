@@ -30,6 +30,8 @@ import {
   Plus,
   ArrowRight,
   Send,
+  Upload,
+  Trash2,
 } from 'lucide-react';
 import { GlassCard } from '@/components/ui/GlassCard';
 import { Modal } from '@/components/ui/Modal';
@@ -54,6 +56,7 @@ import {
   fetchWorkOrders,
   fetchAllCustomerGRNs,
   createWorkOrder,
+  updateWorkOrderAttachments,
 } from '@/lib/api';
 import { findMatchingSamplePhotos } from '@/lib/samplePhotos';
 import { CustomerAutocomplete } from '@/components/ui/CustomerAutocomplete';
@@ -263,9 +266,12 @@ export const DesignerDashboard: React.FC = () => {
   const [search, setSearch] = useState(
     () => searchParams.get('search') || searchParams.get('id') || ''
   );
-  const [workspaceTab, setWorkspaceTab] = useState<'planner' | 'submitted'>(
-    () => (searchParams.get('tab') === 'submitted' ? 'submitted' : 'planner')
+  const [workspaceTab, setWorkspaceTab] = useState<'planning_queue' | 'planner' | 'submitted'>(
+    () => (searchParams.get('tab') === 'submitted' ? 'submitted' : 'planning_queue')
   );
+  const [drawingModalWo, setDrawingModalWo] = useState<any | null>(null);
+  const [drawingFiles, setDrawingFiles] = useState<any[]>([]);
+  const [savingDrawings, setSavingDrawings] = useState(false);
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
   const [categoryFilter, setCategoryFilter] = useState<'all' | 'custom' | 'product'>('all');
   const [bomStatusFilter, setBomStatusFilter] = useState<
@@ -1265,6 +1271,103 @@ export const DesignerDashboard: React.FC = () => {
       });
   }, [workOrdersList, enrichWorkOrder, search]);
 
+  // Planning-routed Work Orders (Only WOs sent to Planning, excluding Dispatched)
+  const planningQueueWorkOrders = useMemo(() => {
+    return workOrdersList
+      .filter((wo: any) => {
+        const isPlanningRoute =
+          wo.routingType === 'planning' ||
+          String(wo.notes || '').includes('[Route: Design Department]');
+        if (!isPlanningRoute) return false;
+
+        const st = String(wo.status || '').toLowerCase();
+        const isDispatched =
+          Boolean(wo.isFullyDispatched) ||
+          Number(wo.dispatchedQty || 0) >= Math.max(1, Number(wo.jobQty || 1)) ||
+          ['dispatched', 'fully dispatched', 'closed', 'cancelled'].includes(st);
+        if (isDispatched) return false;
+
+        if (!search.trim()) return true;
+        const q = search.trim().toLowerCase();
+        return (
+          String(wo.orderNo || wo.id || '').toLowerCase().includes(q) ||
+          String(wo.title || wo.productName || '').toLowerCase().includes(q) ||
+          String(wo.customerName || wo.customerCompany || '').toLowerCase().includes(q) ||
+          String(wo.quotationNo || '').toLowerCase().includes(q)
+        );
+      })
+      .map((wo: any) => {
+        const enriched = enrichWorkOrder(wo);
+        let atts: any[] = [];
+        try {
+          atts = typeof wo.attachments === 'string' ? JSON.parse(wo.attachments || '[]') : (Array.isArray(wo.attachments) ? wo.attachments : []);
+        } catch { atts = []; }
+        return {
+          ...enriched,
+          woAttachments: atts,
+          hasDrawings: Boolean(wo.drawingsUploaded) || atts.length > 0,
+          hasMaterialPlan: Boolean(wo.materialPlanned || wo.bomSubmitted),
+          hasWorkflowPlan: Boolean(wo.workflowPlanned || wo.bomSubmitted),
+        };
+      });
+  }, [workOrdersList, enrichWorkOrder, search]);
+
+  const openDrawingModal = (wo: any) => {
+    let atts: any[] = [];
+    try {
+      atts = typeof wo.attachments === 'string' ? JSON.parse(wo.attachments || '[]') : (Array.isArray(wo.attachments) ? wo.attachments : []);
+    } catch { atts = []; }
+    setDrawingFiles(atts);
+    setDrawingModalWo(wo);
+  };
+
+  const handleDrawingFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    files.forEach((file) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        setDrawingFiles((prev) => [
+          ...prev,
+          {
+            id: `drw-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            name: file.name,
+            type: file.type,
+            size: file.size,
+            dataUrl: String(reader.result || ''),
+            uploadedAt: new Date().toISOString(),
+            uploadedBy: user?.name || 'Planner',
+          },
+        ]);
+      };
+      reader.readAsDataURL(file);
+    });
+    e.target.value = '';
+  };
+
+  const handleSaveDrawings = async (goToMaterialPlan = false) => {
+    if (!drawingModalWo?.id) return;
+    setSavingDrawings(true);
+    try {
+      await updateWorkOrderAttachments(
+        drawingModalWo.id,
+        drawingFiles,
+        true,
+        user?.name || 'Planner'
+      );
+      toast(`Drawings saved for ${drawingModalWo.orderNo || drawingModalWo.id}`, 'success');
+      const targetId = drawingModalWo.id;
+      setDrawingModalWo(null);
+      await loadWorkOrdersAndGrns();
+      if (goToMaterialPlan) {
+        navigate(`/production/work-orders/${targetId}/material-plan`);
+      }
+    } catch (err: any) {
+      toast(err?.message || 'Failed to save drawings', 'error');
+    } finally {
+      setSavingDrawings(false);
+    }
+  };
+
   return (
     <div className="space-y-4 animate-fade-in pb-10">
       {/* ── TOP HEADER (Exact Quotations.tsx style) ───────────────────────────── */}
@@ -1314,9 +1417,25 @@ export const DesignerDashboard: React.FC = () => {
         </div>
       </div>
 
-      {/* ── WORKSPACE MODE SWITCHER: BOM PLANNER vs SUBMITTED LIST ─────────────── */}
+      {/* ── WORKSPACE MODE SWITCHER: PLANNING QUEUE vs QUOTATIONS vs SUBMITTED ─── */}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-surface border border-theme-subtle p-2 rounded-xl">
         <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => setWorkspaceTab('planning_queue')}
+            className={`px-4 py-2 rounded-lg text-xs font-bold flex items-center gap-2 transition-all ${
+              workspaceTab === 'planning_queue'
+                ? 'bg-blue-600 text-white shadow-sm'
+                : 'bg-surface2/60 text-secondary hover:text-primary'
+            }`}
+          >
+            <FileText size={14} />
+            <span>Planning Queue (Drawings &amp; Materials)</span>
+            <span className={`px-1.5 py-0.5 rounded-md font-mono text-[11px] ${workspaceTab === 'planning_queue' ? 'bg-black/20 text-white' : 'bg-blue-500/15 text-blue-600 dark:text-blue-400'}`}>
+              {planningQueueWorkOrders.length}
+            </span>
+          </button>
+
           <button
             type="button"
             onClick={() => setWorkspaceTab('planner')}
@@ -1327,7 +1446,7 @@ export const DesignerDashboard: React.FC = () => {
             }`}
           >
             <Wrench size={14} />
-            <span>Pending BOM &amp; Plan</span>
+            <span>Sales Order Quotations</span>
             <span className={`px-1.5 py-0.5 rounded-md font-mono text-[11px] ${workspaceTab === 'planner' ? 'bg-black/20 text-white' : 'bg-surface text-muted'}`}>
               {statusCounts.pending_bom}
             </span>
@@ -1350,10 +1469,10 @@ export const DesignerDashboard: React.FC = () => {
           </button>
         </div>
 
-        {workspaceTab === 'submitted' && (
+        {(workspaceTab === 'submitted' || workspaceTab === 'planning_queue') && (
           <div className="w-full sm:w-80">
             <SearchBar
-              placeholder="Search submitted WO #, part, customer..."
+              placeholder="Search WO #, part, customer..."
               value={search}
               onChange={setSearch}
               className="w-full"
@@ -1362,7 +1481,108 @@ export const DesignerDashboard: React.FC = () => {
         )}
       </div>
 
-      {workspaceTab === 'submitted' ? (
+      {workspaceTab === 'planning_queue' ? (
+        <div className="space-y-3">
+          {planningQueueWorkOrders.length === 0 ? (
+            <GlassCard className="p-12 text-center rounded-xl border border-theme-subtle">
+              <FileText size={32} className="mx-auto mb-2 opacity-30 text-muted" />
+              <p className="text-sm font-semibold text-primary">No Work Orders in Planning Queue</p>
+              <p className="text-xs text-muted mt-1">
+                Work Orders routed to <strong>Planning</strong> when created will appear here for Drawing Upload, Material Planning, and Workflow Planning.
+              </p>
+            </GlassCard>
+          ) : (
+            <div className="grid grid-cols-1 gap-3">
+              {planningQueueWorkOrders.map((wo: any) => (
+                <GlassCard
+                  key={wo.id}
+                  className="p-4 rounded-xl border border-theme-subtle hover:border-blue-500/40 transition-all shadow-xs"
+                >
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                    <div className="space-y-2 flex-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="px-2.5 py-0.5 rounded-md bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/25 font-mono font-bold text-xs">
+                          {wo.orderNo || wo.id}
+                        </span>
+                        {wo.quotationNo && (
+                          <span className="px-2 py-0.5 rounded-md bg-surface2 text-muted font-mono text-[11px] border border-theme-subtle">
+                            Quote: {wo.quotationNo}
+                          </span>
+                        )}
+                        <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                          wo.hasDrawings
+                            ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
+                            : 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30'
+                        }`}>
+                          1. Drawings: {wo.hasDrawings ? `${wo.woAttachments.length} File(s)` : 'Pending Upload'}
+                        </span>
+                        <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                          wo.hasMaterialPlan
+                            ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
+                            : 'bg-surface2 text-muted border-theme-subtle'
+                        }`}>
+                          2. Materials: {wo.hasMaterialPlan ? 'Planned ✓' : 'Pending'}
+                        </span>
+                        <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                          wo.hasWorkflowPlan
+                            ? 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border-indigo-500/30'
+                            : 'bg-surface2 text-muted border-theme-subtle'
+                        }`}>
+                          3. Workflow: {wo.hasWorkflowPlan ? 'Planned ✓' : wo.hasDrawings ? 'Ready to Plan' : 'Awaiting Drawings'}
+                        </span>
+                      </div>
+
+                      <div>
+                        <h3 className="text-sm font-bold text-primary truncate">
+                          {wo.title || wo.productName || 'Planning Work Order'}
+                        </h3>
+                        <p className="text-xs text-secondary mt-0.5">
+                          {wo.customerCompany || wo.customerName || 'Customer'} &middot; Batch Qty:{' '}
+                          <strong className="font-mono text-primary">{wo.jobQty || 1} pcs</strong>
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 flex-wrap shrink-0">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        icon={Upload}
+                        onClick={() => openDrawingModal(wo)}
+                        className="text-xs font-bold border-blue-500/40 text-blue-600 dark:text-blue-400 hover:bg-blue-500/10"
+                      >
+                        {wo.hasDrawings ? `Drawings (${wo.woAttachments.length})` : 'Upload Drawings'}
+                      </Button>
+
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        icon={Layers}
+                        onClick={() => navigate(`/production/work-orders/${wo.id}/material-plan`)}
+                        className="text-xs font-bold border-emerald-500/40 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10"
+                      >
+                        {wo.hasMaterialPlan ? 'Edit Material Plan' : 'Plan Materials'}
+                      </Button>
+
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        icon={GitBranch}
+                        disabled={!wo.hasDrawings && !wo.hasWorkflowPlan}
+                        onClick={() => navigate(`/production/work-orders/${wo.id}/workflow-plan`)}
+                        className="text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-45"
+                        title={!wo.hasDrawings && !wo.hasWorkflowPlan ? 'Upload drawings first before planning workflow' : 'Plan Production Workflow (MS Project Gantt)'}
+                      >
+                        {wo.hasWorkflowPlan ? 'Edit Workflow (Gantt)' : 'Plan Workflow (Gantt)'}
+                      </Button>
+                    </div>
+                  </div>
+                </GlassCard>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : workspaceTab === 'submitted' ? (
         <div className="space-y-3">
           {submittedWorkOrders.length === 0 ? (
             <GlassCard className="p-12 text-center rounded-xl border border-theme-subtle">
@@ -3559,21 +3779,19 @@ export const DesignerDashboard: React.FC = () => {
 
             {/* Modal Footer Actions */}
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-theme-subtle">
-              {!machineHoursModalWo.bomSubmitted && (
-                <Button
-                  variant="primary"
-                  size="sm"
-                  icon={Wrench}
-                  onClick={() => {
-                    const woId = machineHoursModalWo.id;
-                    setMachineHoursModalWo(null);
-                    navigate(`/production/work-orders/${woId}/adjust`);
-                  }}
-                  className="bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold"
-                >
-                  Adjust BOM &amp; Routes
-                </Button>
-              )}
+              <Button
+                variant="primary"
+                size="sm"
+                icon={Wrench}
+                onClick={() => {
+                  const woId = machineHoursModalWo.id;
+                  setMachineHoursModalWo(null);
+                  navigate(`/production/work-orders/${woId}/adjust`);
+                }}
+                className="bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold"
+              >
+                {machineHoursModalWo.bomSubmitted ? 'Edit BOM & Routes' : 'Adjust BOM & Routes'}
+              </Button>
               <Button
                 variant="outline"
                 size="sm"
@@ -3581,6 +3799,87 @@ export const DesignerDashboard: React.FC = () => {
                 className="text-xs"
               >
                 Close
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* ── MODAL 5: PLANNER DRAWING UPLOAD & MATERIAL PLAN LAUNCHER ─────────── */}
+      <Modal
+        isOpen={Boolean(drawingModalWo)}
+        onClose={() => setDrawingModalWo(null)}
+        title={drawingModalWo ? `Upload Drawings & Plan — ${drawingModalWo.orderNo || drawingModalWo.id}` : 'Upload Drawings'}
+        size="lg"
+      >
+        {drawingModalWo && (
+          <div className="space-y-4">
+            <div className="p-3 rounded-lg bg-surface2/60 border border-theme-subtle">
+              <div className="text-xs font-bold text-primary">{drawingModalWo.title || 'Work Order'}</div>
+              <div className="text-[11px] text-muted mt-0.5">
+                {drawingModalWo.customerCompany || drawingModalWo.customerName || 'Customer'} &middot; Batch Qty: {drawingModalWo.jobQty || 1} pcs
+              </div>
+            </div>
+
+            <label className="flex flex-col items-center justify-center p-6 border-2 border-dashed border-blue-500/40 rounded-xl bg-blue-500/5 hover:bg-blue-500/10 cursor-pointer transition-colors">
+              <Upload size={24} className="text-blue-600 dark:text-blue-400 mb-2" />
+              <span className="text-xs font-bold text-primary">Click to Upload Technical Drawings / Documents</span>
+              <span className="text-[11px] text-muted mt-1">Supports PDF, PNG, JPG, DXF, DWG (multiple files allowed)</span>
+              <input
+                type="file"
+                multiple
+                accept=".pdf,.png,.jpg,.jpeg,.webp,.dwg,.dxf"
+                onChange={handleDrawingFileSelect}
+                className="hidden"
+              />
+            </label>
+
+            {drawingFiles.length > 0 && (
+              <div className="space-y-2 max-h-60 overflow-y-auto">
+                {drawingFiles.map((f: any, idx: number) => (
+                  <div
+                    key={f.id || idx}
+                    className="flex items-center justify-between gap-3 p-2.5 rounded-lg bg-surface border border-theme-subtle text-xs"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <FileText size={14} className="text-blue-500 shrink-0" />
+                      <span className="font-semibold text-primary truncate">{f.name || `Drawing ${idx + 1}`}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setDrawingFiles((prev) => prev.filter((_, i) => i !== idx))}
+                      className="p-1 text-muted hover:text-rose-500 rounded"
+                      title="Remove file"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-theme-subtle">
+              <Button variant="outline" size="sm" onClick={() => setDrawingModalWo(null)}>
+                Cancel
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                loading={savingDrawings}
+                onClick={() => handleSaveDrawings(false)}
+                className="border-blue-500/40 text-blue-600 dark:text-blue-400 font-bold"
+              >
+                Save Drawings Only
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                icon={Layers}
+                loading={savingDrawings}
+                onClick={() => handleSaveDrawings(true)}
+                className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+              >
+                Save Drawings &amp; Plan Materials
               </Button>
             </div>
           </div>

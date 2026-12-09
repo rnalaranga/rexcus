@@ -2196,7 +2196,8 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
         sourceQuoteId: order.quoteId || null,
         priority: createWoPriority || 'Normal',
         jobQty,
-        notes: `[Route: ${createWoRouting}]${createWoNotes ? `\n${createWoNotes}` : ''}`,
+        routingType: createWoRouting === 'Design Department' ? 'planning' : 'direct_workshop',
+        notes: createWoNotes || '',
         operations: [
           {
             operationName: 'Precision Fabrication & Machining',
@@ -6973,8 +6974,8 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
                         : 'border-theme-subtle bg-surface text-secondary hover:bg-surface2'
                     }`}
                   >
-                    <div className="text-xs">To Design Department</div>
-                    <div className="text-[10px] text-muted font-normal mt-0.5">CAD / Drawing &amp; Engineering review first</div>
+                    <div className="text-xs">Planning (Planner Queue)</div>
+                    <div className="text-[10px] text-muted font-normal mt-0.5">Planner uploads drawings &amp; plans materials first</div>
                   </button>
                   <button
                     type="button"
@@ -6985,8 +6986,8 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
                         : 'border-theme-subtle bg-surface text-secondary hover:bg-surface2'
                     }`}
                   >
-                    <div className="text-xs">Direct Production</div>
-                    <div className="text-[10px] text-muted font-normal mt-0.5">Release straight to workshop floor</div>
+                    <div className="text-xs">Direct Workshop</div>
+                    <div className="text-[10px] text-muted font-normal mt-0.5">Plan directly in BOM Planning (Material &amp; Workflow)</div>
                   </button>
                 </div>
               </div>

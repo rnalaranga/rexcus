@@ -38,7 +38,10 @@ import {
   fetchInventory,
   createInventoryItem,
   adjustWorkOrderFullBom,
+  fetchWorkOrderMaterialReservations,
+  createMRForShortage,
 } from '@/lib/api';
+import { useAuth } from '@/contexts/AuthContext';
 import { Flow3DVisualizer } from '@/components/production/Flow3DVisualizer';
 import { useMachiningOperations } from '@/hooks/useData';
 
@@ -541,6 +544,7 @@ const MachineAutocompleteInput: React.FC<MachineAutocompleteInputProps> = ({
 export const WorkOrderAdjustPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [searchParams] = useSearchParams();
   const tabParam = searchParams.get('tab');
 
@@ -551,12 +555,12 @@ export const WorkOrderAdjustPage: React.FC = () => {
   );
 
   useEffect(() => {
-    if (tabParam === 'workflow' || tabParam === 'routes') {
-      setActiveStepTab('routes');
-    } else if (tabParam === 'material' || tabParam === 'bom') {
+    if ((tabParam === 'workflow' || tabParam === 'routes') && id) {
+      navigate(`/production/work-orders/${id}/workflow-plan`, { replace: true });
+    } else {
       setActiveStepTab('bom');
     }
-  }, [tabParam]);
+  }, [tabParam, id, navigate]);
   const [flowViewMode, setFlowViewMode] = useState<'3d' | '2d'>('2d');
   const [selectedFlowStepId, setSelectedFlowStepId] = useState<string | null>(null);
   const [draggedRouteIdx, setDraggedRouteIdx] = useState<number | null>(null);
@@ -566,6 +570,12 @@ export const WorkOrderAdjustPage: React.FC = () => {
   const [quotations, setQuotations] = useState<any[]>([]);
   const [inventory, setInventory] = useState<any[]>([]);
   const [machineries, setMachineries] = useState<any[]>([]);
+  const [reservations, setReservations] = useState<{
+    byItemId: Record<string, { totalReserved: number; workOrders: any[] }>;
+    byMaterialName: Record<string, { totalReserved: number; workOrders: any[] }>;
+  }>({ byItemId: {}, byMaterialName: {} });
+  const [raisingMrKey, setRaisingMrKey] = useState<string | null>(null);
+  const [raisedMrMap, setRaisedMrMap] = useState<Record<string, string>>({});
 
   const [parts, setParts] = useState<WoBomPart[]>([]);
   const [quotedParts, setQuotedParts] = useState<WoBomPart[]>([]);
@@ -647,12 +657,14 @@ export const WorkOrderAdjustPage: React.FC = () => {
       fetch(`${API_URL}/production/machineries`)
         .then((r) => r.json())
         .catch(() => []),
+      fetchWorkOrderMaterialReservations(id).catch(() => ({ byItemId: {}, byMaterialName: {} })),
     ])
-      .then(([woRes, quotesRes, invRes, machsRes]) => {
+      .then(([woRes, quotesRes, invRes, machsRes, resvRes]) => {
         setWorkOrder(woRes);
         setQuotations(Array.isArray(quotesRes) ? quotesRes : []);
         setInventory(Array.isArray(invRes) ? invRes : []);
         setMachineries(Array.isArray(machsRes) ? machsRes : []);
+        setReservations(resvRes && resvRes.byItemId ? resvRes : { byItemId: {}, byMaterialName: {} });
       })
       .finally(() => setLoading(false));
   }, [id]);
@@ -1310,11 +1322,67 @@ export const WorkOrderAdjustPage: React.FC = () => {
     );
   };
 
-  // Submit & Sync
+  const getMaterialStockInfo = (m: WoBomMaterial) => {
+    const cleanName = String(m.material || '').trim().toLowerCase();
+    const invItem =
+      (m.itemId && inventory.find((it) => String(it.id) === String(m.itemId))) ||
+      (cleanName ? inventory.find((it) => String(it.name || '').trim().toLowerCase() === cleanName) : undefined);
+
+    const onHand = invItem ? Number(invItem.quantity ?? invItem.stock ?? 0) : 0;
+    const resvEntry =
+      (invItem?.id && reservations.byItemId[String(invItem.id)]) ||
+      (cleanName && reservations.byMaterialName[cleanName]) ||
+      null;
+    const reserved = resvEntry ? Number(resvEntry.totalReserved || 0) : 0;
+    const reservedWos = resvEntry?.workOrders || [];
+    const free = Math.max(0, onHand - reserved);
+    const reqQty = Number(m.qty || 0);
+    const shortage = Math.max(0, reqQty - free);
+    return {
+      found: Boolean(invItem),
+      invItem,
+      onHand,
+      reserved,
+      reservedWos,
+      free,
+      shortage,
+    };
+  };
+
+  const handleRaiseInlineMr = async (pIdx: number, mIdx: number, m: WoBomMaterial, shortageQty: number) => {
+    if (!workOrder?.id || !m.material?.trim()) return;
+    const key = `${pIdx}-${mIdx}`;
+    setRaisingMrKey(key);
+    try {
+      const qtyToOrder = shortageQty > 0 ? shortageQty : Math.max(1, Number(m.qty || 1));
+      const res = await createMRForShortage(workOrder.id, {
+        materialName: m.material.trim(),
+        itemId: m.itemId || undefined,
+        qty: qtyToOrder,
+        unit: m.unit || 'pcs',
+        unitCost: Number(m.unitCost || 0),
+        requestedBy: user?.name || 'Material Planner',
+        department: 'Production Planning',
+        priority: 'High',
+        notes: `Inline MR raised during Material Planning for ${workOrder.orderNo || workOrder.id} (Required: ${m.qty} ${m.unit}, Shortage: ${qtyToOrder} ${m.unit})`,
+      });
+      const mrNo = res?.mr?.mrNo || res?.mrNo || 'MR Created';
+      setRaisedMrMap((prev) => ({ ...prev, [key]: mrNo }));
+      notify('success', `Material Requisition ${mrNo} created for ${m.material} (${qtyToOrder} ${m.unit})`);
+    } catch (err: any) {
+      notify('error', err?.message || 'Failed to raise Material Requisition');
+    } finally {
+      setRaisingMrKey(null);
+    }
+  };
+
+  // Submit & Sync (Dedicated Material Planning Screen)
   const handleSaveAll = async () => {
     if (!workOrder?.id) return;
     setSaving(true);
     try {
+      const planScope = 'material' as const;
+      const syncRouting = false;
       let runningMatNum = 1;
 
       const formattedBoms = parts.map((p, pIdx) => {
@@ -1397,12 +1465,25 @@ export const WorkOrderAdjustPage: React.FC = () => {
 
       await adjustWorkOrderFullBom(workOrder.id, {
         boms: formattedBoms,
-        syncRouting: true,
+        syncRouting,
+        planScope,
+        submittedBy: user?.name || 'Planner',
       });
 
-      notify('success', 'Work Order BOM & Workflow Planned & Submitted to QC!');
+      notify(
+        'success',
+        planScope === 'material'
+          ? 'Material Plan saved! Workflow can now be planned independently.'
+          : planScope === 'workflow'
+          ? 'Workflow Plan saved & synced to Workshop!'
+          : 'Work Order BOM & Workflow Planned & Submitted!'
+      );
       setTimeout(() => {
-        navigate('/production/planner?tab=submitted');
+        if (user?.role === 'planner' || user?.role === 'bom_planner') {
+          navigate('/production/planner?tab=submitted');
+        } else {
+          navigate('/production/work-orders');
+        }
       }, 600);
     } catch (err: any) {
       console.error('adjust-full-bom error:', err);
@@ -1467,7 +1548,7 @@ export const WorkOrderAdjustPage: React.FC = () => {
               {workOrder.orderNo || workOrder.id}
             </button>
             <ChevronRight size={12} />
-            <span className="font-bold text-rex-600 dark:text-rex-400">Adjust Work Order & Routes</span>
+            <span className="font-bold text-emerald-600 dark:text-emerald-400">Material Planning (BOM &amp; Stock)</span>
           </div>
 
           <div className="flex items-center gap-2.5 flex-wrap">
@@ -1498,10 +1579,19 @@ export const WorkOrderAdjustPage: React.FC = () => {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => navigate('/production/designer')}
+            icon={GitBranch}
+            onClick={() => navigate(`/production/work-orders/${workOrder.id}/workflow-plan`)}
+            className="text-xs font-bold border-indigo-500/40 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-500/10"
+          >
+            Open Workflow Gantt Screen
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => navigate(-1)}
             className="text-xs font-semibold"
           >
-            Cancel
+            Back
           </Button>
           <Button
             variant="primary"
@@ -1509,94 +1599,36 @@ export const WorkOrderAdjustPage: React.FC = () => {
             icon={CheckCircle2}
             onClick={handleSaveAll}
             disabled={saving}
-            className="bg-rex-600 hover:bg-rex-700 text-white font-bold text-xs px-4 shadow-sm"
+            className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-4 shadow-sm"
           >
-            {saving ? 'Submitting...' : 'Submit BOM & Workflow'}
+            {saving ? 'Saving Material Plan...' : 'Save Material Plan'}
           </Button>
         </div>
       </div>
 
-      {/* ── 2-STEP WIZARD NAVIGATION RIBBON ─────────────────────────────────────── */}
-      <div className={`grid grid-cols-1 ${!tabParam ? 'md:grid-cols-2' : ''} gap-3`}>
-        {tabParam !== 'workflow' && tabParam !== 'routes' && (
-        <button
-          type="button"
-          onClick={() => setActiveStepTab('bom')}
-          className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between ${
-            activeStepTab === 'bom'
-              ? 'bg-gradient-to-r from-rex-500/10 via-surface to-surface border-rex-500/60 shadow-sm ring-1 ring-rex-500/20'
-              : 'bg-surface border-theme-subtle hover:bg-surface2/40'
-          }`}
-        >
-          <div className="flex items-center gap-3">
-            <div
-              className={`w-9 h-9 rounded-lg flex items-center justify-center font-mono font-bold text-xs transition-all ${
-                activeStepTab === 'bom'
-                  ? 'bg-rex-600 text-white shadow-sm ring-4 ring-rex-500/15'
-                  : 'bg-surface2 text-muted border border-theme-subtle'
-              }`}
-            >
-              1
-            </div>
-            <div>
-              <div className="text-xs sm:text-sm font-extrabold text-primary">
-                {tabParam === 'material' ? 'Material Planning (Work Order BOM)' : 'Step 1: Adjust Work Order BOM (Materials)'}
-              </div>
-              <p className="text-[11px] text-muted mt-0.5">
-                Compare with Quoted BOM & assign numbered materials (Mat #1, Mat #2...)
-              </p>
-            </div>
+      {/* ── DEDICATED MATERIAL PLANNING HEADER BANNER ───────────────────────────── */}
+      <div className="p-3.5 rounded-xl border bg-gradient-to-r from-emerald-500/10 via-surface to-surface border-emerald-500/40 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="w-9 h-9 rounded-lg flex items-center justify-center bg-emerald-600 text-white shadow-sm">
+            <Layers size={18} />
           </div>
-          <div className="text-right font-mono shrink-0 pl-2">
-            <span className="px-2 py-0.5 rounded bg-rex-500/10 text-rex-600 dark:text-rex-400 border border-rex-500/20 text-xs font-bold inline-block">
-              {numberedMaterials.length} Materials
-            </span>
-            <span className="text-[10.5px] text-muted block mt-0.5">
-              Quoted: {totalQuotedMaterialCount} items
-            </span>
-          </div>
-        </button>
-        )}
-
-        {tabParam !== 'material' && tabParam !== 'bom' && (
-        <button
-          type="button"
-          onClick={() => setActiveStepTab('routes')}
-          className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between ${
-            activeStepTab === 'routes'
-              ? 'bg-gradient-to-r from-rex-500/10 via-surface to-surface border-rex-500/60 shadow-sm ring-1 ring-rex-500/20'
-              : 'bg-surface border-theme-subtle hover:bg-surface2/40'
-          }`}
-        >
-          <div className="flex items-center gap-3">
-            <div
-              className={`w-9 h-9 rounded-lg flex items-center justify-center font-mono font-bold text-xs transition-all ${
-                activeStepTab === 'routes'
-                  ? 'bg-rex-600 text-white shadow-sm ring-4 ring-rex-500/15'
-                  : 'bg-surface2 text-muted border border-theme-subtle'
-              }`}
-            >
-              {tabParam === 'workflow' ? '2' : '2'}
+          <div>
+            <div className="text-xs sm:text-sm font-extrabold text-primary">
+              Material Planning (BOM, Stock, Reserved &amp; Inline MR)
             </div>
-            <div>
-              <div className="text-xs sm:text-sm font-extrabold text-primary">
-                {tabParam === 'workflow' ? 'Workflow Planning (Production Routes)' : 'Step 2: Production Routes Flowchart'}
-              </div>
-              <p className="text-[11px] text-muted mt-0.5">
-                Step-by-step routing flowchart with Quoted Machine Hours vs Planned Route Hours
-              </p>
-            </div>
+            <p className="text-[11px] text-muted mt-0.5">
+              Assign numbered materials (Mat #1, Mat #2...), check live Stock vs Reserved (Other WOs), and raise MRs for shortages.
+            </p>
           </div>
-          <div className="text-right font-mono shrink-0 pl-2">
-            <span className="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 text-xs font-bold inline-block">
-              {routes.length} Steps ({totalRouteHours.toFixed(2)}h)
-            </span>
-            <span className="text-[10.5px] text-amber-600 dark:text-amber-400 font-semibold block mt-0.5">
-              Quoted: {totalQuotedHours.toFixed(2)} hrs ({totalQuotedMins}m)
-            </span>
-          </div>
-        </button>
-        )}
+        </div>
+        <div className="text-right font-mono shrink-0 pl-2">
+          <span className="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 text-xs font-bold inline-block">
+            {numberedMaterials.length} Materials
+          </span>
+          <span className="text-[10.5px] text-muted block mt-0.5">
+            Quoted: {totalQuotedMaterialCount} items
+          </span>
+        </div>
       </div>
 
       {/* ============================================================================
@@ -1798,21 +1830,26 @@ export const WorkOrderAdjustPage: React.FC = () => {
 
                     {/* Materials Table */}
                     <div className="overflow-x-auto">
-                      <table className="w-full text-left min-w-[660px]">
+                      <table className="w-full text-left min-w-[820px]">
                         <thead>
                           <tr className="bg-surface2/25 border-b border-theme-subtle text-[10px] uppercase tracking-wider text-muted font-bold">
-                            <th className="px-3 py-2.5 w-24">Mat #</th>
-                            <th className="px-3 py-2.5 min-w-[260px]">Material (Inventory Autocomplete)</th>
-                            <th className="px-2 py-2.5 w-36">Profile / Type</th>
-                            <th className="px-2 py-2.5 w-52">Dimensions / Spec</th>
-                            <th className="px-2 py-2.5 w-24 text-right">Required Qty</th>
-                            <th className="px-2 py-2.5 w-24 text-center">Unit</th>
-                            <th className="px-2 py-2.5 w-12 text-center"></th>
+                            <th className="px-3 py-2.5 w-20">Mat #</th>
+                            <th className="px-3 py-2.5 min-w-[240px]">Material (Inventory Autocomplete)</th>
+                            <th className="px-2 py-2.5 w-32">Profile / Type</th>
+                            <th className="px-2 py-2.5 w-44">Dimensions / Spec</th>
+                            <th className="px-2 py-2.5 w-20 text-right">Req. Qty</th>
+                            <th className="px-2 py-2.5 w-16 text-center">Unit</th>
+                            <th className="px-2 py-2.5 min-w-[210px]">Stock &amp; Reserved (Other WOs)</th>
+                            <th className="px-2 py-2.5 w-10 text-center"></th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-theme-subtle/40">
                           {part.materials.map((m, mIdx) => {
                             const liveMatNum = getMatNumber(pIdx, mIdx);
+                            const stockInfo = getMaterialStockInfo(m);
+                            const rowKey = `${pIdx}-${mIdx}`;
+                            const raisedMrNo = raisedMrMap[rowKey];
+                            const isRaising = raisingMrKey === rowKey;
                             return (
                               <tr
                                 key={m.id || mIdx}
@@ -1905,6 +1942,61 @@ export const WorkOrderAdjustPage: React.FC = () => {
                                   />
                                 </td>
 
+                                <td className="px-2 py-2">
+                                  {!m.material?.trim() ? (
+                                    <span className="text-[11px] text-muted italic">Select material</span>
+                                  ) : (
+                                    <div className="space-y-1">
+                                      <div className="flex items-center gap-1.5 flex-wrap text-[10.5px] font-mono">
+                                        <span className="px-1.5 py-0.5 rounded bg-surface2 border border-theme-subtle text-primary font-bold">
+                                          Stock: {stockInfo.onHand}
+                                        </span>
+                                        {stockInfo.reserved > 0 && (
+                                          <span
+                                            className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-600 dark:text-amber-400 font-bold cursor-help"
+                                            title={`Reserved for: ${stockInfo.reservedWos.map((w: any) => `${w.orderNo} (${w.qty} ${w.unit})`).join(', ')}`}
+                                          >
+                                            Resv: {stockInfo.reserved} ({stockInfo.reservedWos.length} WO)
+                                          </span>
+                                        )}
+                                        <span
+                                          className={`px-1.5 py-0.5 rounded border font-bold ${
+                                            stockInfo.shortage > 0 || !stockInfo.found
+                                              ? 'bg-rose-500/15 border-rose-500/30 text-rose-600 dark:text-rose-400'
+                                              : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-600 dark:text-emerald-400'
+                                          }`}
+                                        >
+                                          Free: {stockInfo.free}
+                                        </span>
+                                      </div>
+                                      {stockInfo.reservedWos.length > 0 && (
+                                        <div className="text-[10px] text-amber-600 dark:text-amber-400 truncate max-w-[205px]" title={stockInfo.reservedWos.map((w: any) => `${w.orderNo}: ${w.qty} ${w.unit}`).join(', ')}>
+                                          Reserved: {stockInfo.reservedWos.map((w: any) => `${w.orderNo} (${w.qty})`).join(', ')}
+                                        </div>
+                                      )}
+                                      {raisedMrNo ? (
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 text-[10.5px] font-bold font-mono">
+                                          <CheckCircle2 size={11} /> MR: {raisedMrNo}
+                                        </span>
+                                      ) : (stockInfo.shortage > 0 || !stockInfo.found) && (
+                                        <button
+                                          type="button"
+                                          disabled={isRaising}
+                                          onClick={() => handleRaiseInlineMr(pIdx, mIdx, m, stockInfo.shortage)}
+                                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[10.5px] font-bold transition-colors cursor-pointer disabled:opacity-50"
+                                        >
+                                          <AlertTriangle size={11} />
+                                          {isRaising
+                                            ? 'Raising MR...'
+                                            : stockInfo.found
+                                            ? `Raise MR (${stockInfo.shortage} ${m.unit || 'pcs'})`
+                                            : `Raise MR (${m.qty} ${m.unit || 'pcs'})`}
+                                        </button>
+                                      )}
+                                    </div>
+                                  )}
+                                </td>
+
                                 <td className="px-2 py-2 text-center">
                                   <button
                                     type="button"
@@ -1931,16 +2023,15 @@ export const WorkOrderAdjustPage: React.FC = () => {
                     <strong className="font-mono text-rex-600 dark:text-rex-400">{numberedMaterials.length} Items</strong>
                   </div>
 
-                  {!tabParam && (
-                    <Button
-                      variant="primary"
-                      onClick={() => setActiveStepTab('routes')}
-                      className="bg-rex-600 hover:bg-rex-700 text-white font-bold text-xs px-5 py-2 flex items-center gap-2 shadow-sm"
-                    >
-                      <span>Next: Production Routes Flowchart (Step 2)</span>
-                      <ArrowRight size={15} />
-                    </Button>
-                  )}
+                  <Button
+                    variant="primary"
+                    icon={CheckCircle2}
+                    onClick={handleSaveAll}
+                    disabled={saving}
+                    className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-6 py-2 flex items-center gap-2 shadow-sm"
+                  >
+                    {saving ? 'Saving Material Plan...' : 'Save Material Plan'}
+                  </Button>
                 </div>
               </div>
             </GlassCard>
@@ -2487,14 +2578,16 @@ export const WorkOrderAdjustPage: React.FC = () => {
               </div>
 
               <div className="flex items-center gap-2.5">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setActiveStepTab('bom')}
-                  className="text-xs font-semibold flex items-center gap-1.5"
-                >
-                  <ArrowLeft size={14} /> Back to Step 1 (BOM)
-                </Button>
+                {!tabParam && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setActiveStepTab('bom')}
+                    className="text-xs font-semibold flex items-center gap-1.5"
+                  >
+                    <ArrowLeft size={14} /> Back to Step 1 (BOM)
+                  </Button>
+                )}
                 <Button
                   variant="primary"
                   icon={CheckCircle2}
@@ -2502,7 +2595,11 @@ export const WorkOrderAdjustPage: React.FC = () => {
                   disabled={saving}
                   className="bg-rex-600 hover:bg-rex-700 text-white font-bold text-xs px-6 py-2 shadow-sm"
                 >
-                  {saving ? 'Saving & Syncing...' : 'Save Work Order BOM & Routes'}
+                  {saving
+                    ? 'Saving & Syncing...'
+                    : tabParam === 'workflow' || tabParam === 'routes'
+                    ? 'Save Workflow Plan'
+                    : 'Save Work Order BOM & Routes'}
                 </Button>
               </div>
             </div>

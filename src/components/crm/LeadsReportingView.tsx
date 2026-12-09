@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react'
 import {
   BarChart3, Calendar, CheckCircle2, Clock, Download, Filter,
   Flame, Printer, Trophy, Users, XCircle, Eye, RefreshCw,
-  TrendingUp, AlertTriangle, Layers, Target, Search
+  TrendingUp, AlertTriangle, Layers, Target, Search, FileText
 } from 'lucide-react'
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid,
@@ -12,6 +12,7 @@ import { GlassCard } from '@/components/ui/GlassCard'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { formatCurrency, formatDate } from '@/lib/utils'
+import { useQuotations } from '@/hooks/useData'
 import * as XLSX from 'xlsx'
 
 interface LeadsReportingViewProps {
@@ -76,6 +77,23 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
   onOpenLead,
 }) => {
   const now = useMemo(() => new Date(), [])
+  const { data: allQuotations = [] } = useQuotations()
+
+  const leadQuotesMap = useMemo(() => {
+    const map = new Map<string, any[]>()
+    const nonDraftQuotes = (allQuotations || []).filter(
+      (q: any) => q.type !== 'draft' && q.type !== 'product_draft'
+    )
+    leads.forEach((l: any) => {
+      const matched = nonDraftQuotes.filter(
+        (q: any) =>
+          (q.leadId && q.leadId === l.id) ||
+          (l.customerId && q.leadId && q.leadId === l.customerId)
+      )
+      map.set(l.id, matched)
+    })
+    return map
+  }, [allQuotations, leads])
   const [datePreset, setDatePreset] = useState<DatePreset>('this_month')
   const [startDate, setStartDate] = useState<string>(() => {
     const d = new Date()
@@ -393,19 +411,26 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
   }, [baseFilteredLeads, statusFilter, agingFilter, now])
 
   const handleExport = () => {
-    const rows = detailLeads.map((l) => ({
-      'Lead Name': l.name || '-',
-      Company: l.company || '-',
-      Phone: l.phone || '-',
-      Email: l.email || '-',
-      Owner: l.assignedTo || l.ownerName || 'Unassigned',
-      Stage: STAGE_LABELS[(l.stage || 'new').toLowerCase()] || l.stage,
-      Source: l.source || '-',
-      Priority: l.priority || '-',
-      Value: Number(l.value) || 0,
-      'Created Date': getLeadDate(l) ? formatDate(getLeadDate(l)!.toISOString()) : '-',
-      'Age (Days)': getLeadAgeDays(l, now),
-    }))
+    const rows = detailLeads.map((l) => {
+      const lQuotes = leadQuotesMap.get(l.id) || []
+      const quoteStr = lQuotes
+        .map((q: any) => `${q.quotationNo || q.docNo || q.id} (${q.status || 'Draft'} - ${Number(q.totalAmount || 0).toLocaleString()})`)
+        .join('; ')
+      return {
+        'Lead Name': l.name || '-',
+        Company: l.company || '-',
+        Phone: l.phone || '-',
+        Email: l.email || '-',
+        Owner: l.assignedTo || l.ownerName || 'Unassigned',
+        Stage: STAGE_LABELS[(l.stage || 'new').toLowerCase()] || l.stage,
+        Quotations: quoteStr || '-',
+        Source: l.source || '-',
+        Priority: l.priority || '-',
+        Value: Number(l.value) || 0,
+        'Created Date': getLeadDate(l) ? formatDate(getLeadDate(l)!.toISOString()) : '-',
+        'Age (Days)': getLeadAgeDays(l, now),
+      }
+    })
     const ws = XLSX.utils.json_to_sheet(rows)
     const wb = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(wb, ws, 'Leads Report')
@@ -896,6 +921,7 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
                 <th className="py-2 px-2 font-semibold">Source</th>
                 <th className="py-2 px-2 font-semibold">Priority</th>
                 <th className="py-2 px-2 font-semibold">Stage</th>
+                <th className="py-2 px-2 font-semibold">Quotations</th>
                 <th className="py-2 px-2 text-right font-semibold">Value</th>
                 <th className="py-2 px-2 font-semibold">Created</th>
                 <th className="py-2 px-2 text-right font-semibold">Age</th>
@@ -905,7 +931,7 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
             <tbody className="divide-y divide-theme-subtle/50">
               {detailLeads.length === 0 ? (
                 <tr>
-                  <td colSpan={onOpenLead ? 9 : 8} className="py-8 text-center text-muted">
+                  <td colSpan={onOpenLead ? 10 : 9} className="py-8 text-center text-muted">
                     No leads match the current filters.
                   </td>
                 </tr>
@@ -914,6 +940,7 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
                   const age = getLeadAgeDays(l, now)
                   const stage = (l.stage || 'new').toLowerCase()
                   const d = getLeadDate(l)
+                  const lQuotes = leadQuotesMap.get(l.id) || []
                   return (
                     <tr key={l.id} className="hover:bg-surface2/50">
                       <td className="py-2 pr-3">
@@ -935,6 +962,36 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
                         >
                           {STAGE_LABELS[stage] || stage}
                         </Badge>
+                      </td>
+                      <td className="py-2 px-2">
+                        {stage !== 'won' ? (
+                          lQuotes.length > 0 ? (
+                            <div className="flex flex-col gap-1">
+                              {lQuotes.map((q: any) => (
+                                <div key={q.id} className="inline-flex items-center gap-1.5 text-[11px] bg-surface2/80 border border-theme-subtle px-1.5 py-0.5 rounded w-fit">
+                                  <FileText size={10} className="text-amber-500 shrink-0" />
+                                  <span className="font-mono font-semibold text-primary">
+                                    {q.quotationNo || q.docNo || q.id}
+                                  </span>
+                                  <span className="text-[10px] text-muted">
+                                    ({q.status || 'Draft'})
+                                  </span>
+                                  <span className="font-mono text-[10px] text-secondary">
+                                    {formatCurrency(Number(q.totalAmount) || 0, false, q.currency || currency)}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-muted italic">No quotation</span>
+                          )
+                        ) : lQuotes.length > 0 ? (
+                          <span className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400">
+                            {lQuotes.length} Quote{lQuotes.length > 1 ? 's' : ''}
+                          </span>
+                        ) : (
+                          <span className="text-[11px] text-muted">-</span>
+                        )}
                       </td>
                       <td className="py-2 px-2 text-right font-mono font-semibold text-primary">
                         {formatCurrency(Number(l.value) || 0, false, currency)}

@@ -638,7 +638,19 @@ export const EXCEL_ROLE_PRESETS: ExcelRolePreset[] = [
     }
   },
 
-  // ── DESIGN PRESETS ───────────────────────────────────────────────────────
+  // ── PLANNING & DESIGN PRESETS ────────────────────────────────────────────
+  {
+    id: 'planner',
+    name: 'Planner',
+    department: 'design',
+    description: 'View Planning-routed Work Orders, upload drawings, plan materials & raise MRs before workflow planning.',
+    matrix: {
+      designer_dashboard: { add: true, edit: true, view: true },
+      bom: { add: true, edit: true, view: true },
+      drawing: { add: true, edit: true, view: true },
+      material_requisition: { add: true, edit: true, view: true }
+    }
+  },
   {
     id: 'bom_planner',
     name: 'Designer / BOM Planner',
