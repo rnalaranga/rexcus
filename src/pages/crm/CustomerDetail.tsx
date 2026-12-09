@@ -6,7 +6,8 @@ import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Modal } from '@/components/ui/Modal'
 import { useCustomers, useDeals, useFollowups, useLeads, useQuotations } from '@/hooks/useData'
-import { updateCustomer, fetchCustomer, fetchAllCustomerGRNs, addInvoicePayment, deleteInvoice, extractVatCertificate } from '@/lib/api'
+import { updateCustomer, fetchCustomer, fetchAllCustomerGRNs, addInvoicePayment, deleteInvoice } from '@/lib/api'
+import { scanVatCertificateFile } from '@/lib/vatCertificateHelper'
 import { formatCurrency, formatDate, relativeTime, openDataUriOrUrl } from '@/lib/utils'
 import { UsdLkrHint } from '@/components/ui/UsdLkrHint'
 import { useAccounts } from '@/hooks/useFinance'
@@ -65,56 +66,43 @@ export const CustomerDetail: React.FC = () => {
   } | null>(null)
   const [formData, setFormData] = useState<any>(null)
 
-  const handleVatCertificateUpload = (file: File | null) => {
+  const handleVatCertificateUpload = async (file: File | null) => {
     if (!file) return
-    const reader = new FileReader()
-    reader.onload = async () => {
-      const dataUrl = String(reader.result || '')
-      if (!dataUrl) return
+    setExtractingVat(true)
+    setVatExtractResult(null)
+    try {
+      const { attachment, extracted: res } = await scanVatCertificateFile(file)
+      const detectedCompany = String(res.companyName || '').trim().toUpperCase()
+      const detectedVat = String(res.vatNumber || '').trim()
+      const detectedSvat = String(res.svatNumber || '').trim()
+      const detectedAddress = String(res.address || '').trim()
+
       setFormData((prev: any) => ({
         ...(prev || {}),
-        vatCertificate: { name: file.name, type: file.type, dataUrl }
+        vatCertificate: attachment,
+        company: detectedCompany || prev?.company || '',
+        vat: detectedVat || prev?.vat || '',
+        svat: detectedSvat || prev?.svat || '',
+        address: detectedAddress || prev?.address || ''
       }))
-      setExtractingVat(true)
-      setVatExtractResult(null)
-      try {
-        const res = await extractVatCertificate({
-          fileName: file.name,
-          mimeType: file.type,
-          dataUrl
-        })
-        const detectedCompany = String(res.companyName || '').trim().toUpperCase()
-        const detectedVat = String(res.vatNumber || '').trim()
-        const detectedSvat = String(res.svatNumber || '').trim()
-        const detectedAddress = String(res.address || '').trim()
-
-        setFormData((prev: any) => ({
-          ...(prev || {}),
-          company: detectedCompany || prev?.company || '',
-          vat: detectedVat || prev?.vat || '',
-          svat: detectedSvat || prev?.svat || '',
-          address: detectedAddress || prev?.address || ''
-        }))
-        setVatExtractResult({
-          companyName: detectedCompany,
-          vatNumber: detectedVat,
-          address: detectedAddress
-        })
-        if (detectedVat || detectedCompany) {
-          toast(
-            `Detected ${detectedCompany ? `Company: ${detectedCompany}` : ''}${detectedCompany && detectedVat ? ' • ' : ''}${detectedVat ? `VAT: ${detectedVat}` : ''}`,
-            'success'
-          )
-        } else {
-          toast('Certificate uploaded, but VAT number/company could not be auto-detected.', 'warning')
-        }
-      } catch (err: any) {
-        toast(err?.message || 'Failed to scan VAT certificate', 'error')
-      } finally {
-        setExtractingVat(false)
+      setVatExtractResult({
+        companyName: detectedCompany,
+        vatNumber: detectedVat,
+        address: detectedAddress
+      })
+      if (detectedVat || detectedCompany) {
+        toast(
+          `Detected ${detectedCompany ? `Company: ${detectedCompany}` : ''}${detectedCompany && detectedVat ? ' • ' : ''}${detectedVat ? `VAT: ${detectedVat}` : ''}`,
+          'success'
+        )
+      } else {
+        toast('Certificate uploaded, but VAT number/company could not be auto-detected.', 'warning')
       }
+    } catch (err: any) {
+      toast(err?.message || 'Failed to scan VAT certificate', 'error')
+    } finally {
+      setExtractingVat(false)
     }
-    reader.readAsDataURL(file)
   }
   const [users, setUsers] = useState<any[]>([])
   const [currencies, setCurrencies] = useState<any[]>([])

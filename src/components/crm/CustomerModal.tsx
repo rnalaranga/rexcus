@@ -2,7 +2,8 @@ import React, { useState, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Modal } from '@/components/ui/Modal'
 import { Button } from '@/components/ui/Button'
-import { createCustomer, extractVatCertificate } from '@/lib/api'
+import { createCustomer } from '@/lib/api'
+import { scanVatCertificateFile } from '@/lib/vatCertificateHelper'
 import { toMySQLDate } from '@/lib/utils'
 import { useCustomers } from '@/hooks/useData'
 import { useDialog } from '@/components/ui/DialogProvider'
@@ -34,56 +35,42 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({ isOpen, onClose, o
 
   const handleVatCertificateUpload = async (file: File | null) => {
     if (!file) return
-    const reader = new FileReader()
-    reader.onload = async () => {
-      const dataUrl = String(reader.result || '')
-      if (!dataUrl) return
+    setExtractingVat(true)
+    setVatExtractResult(null)
+    try {
+      const { attachment, extracted: res } = await scanVatCertificateFile(file)
+      const detectedCompany = String(res.companyName || '').trim().toUpperCase()
+      const detectedVat = String(res.vatNumber || '').trim()
+      const detectedSvat = String(res.svatNumber || '').trim()
+      const detectedAddress = String(res.address || '').trim()
 
       setFormData(prev => ({
         ...prev,
-        vatCertificate: { name: file.name, type: file.type, dataUrl }
+        vatCertificate: attachment,
+        company: detectedCompany || prev.company,
+        vat: detectedVat || prev.vat,
+        svat: detectedSvat || prev.svat,
+        address: prev.address?.trim() ? prev.address : (detectedAddress || prev.address)
       }))
-      setExtractingVat(true)
-      setVatExtractResult(null)
-      try {
-        const res = await extractVatCertificate({
-          fileName: file.name,
-          mimeType: file.type,
-          dataUrl
-        })
-        const detectedCompany = String(res.companyName || '').trim().toUpperCase()
-        const detectedVat = String(res.vatNumber || '').trim()
-        const detectedSvat = String(res.svatNumber || '').trim()
-        const detectedAddress = String(res.address || '').trim()
-
-        setFormData(prev => ({
-          ...prev,
-          company: detectedCompany || prev.company,
-          vat: detectedVat || prev.vat,
-          svat: detectedSvat || prev.svat,
-          address: prev.address?.trim() ? prev.address : (detectedAddress || prev.address)
-        }))
-        setVatExtractResult({
-          companyName: detectedCompany,
-          vatNumber: detectedVat,
-          address: detectedAddress,
-          source: res.source
-        })
-        if (detectedVat || detectedCompany) {
-          toast(
-            `Detected ${detectedCompany ? `Company: ${detectedCompany}` : ''}${detectedCompany && detectedVat ? ' • ' : ''}${detectedVat ? `VAT: ${detectedVat}` : ''}`,
-            'success'
-          )
-        } else {
-          toast('Certificate uploaded, but VAT number/company could not be auto-detected. Please enter manually.', 'warning')
-        }
-      } catch (err: any) {
-        toast(err?.message || 'Failed to scan VAT certificate', 'error')
-      } finally {
-        setExtractingVat(false)
+      setVatExtractResult({
+        companyName: detectedCompany,
+        vatNumber: detectedVat,
+        address: detectedAddress,
+        source: res.source
+      })
+      if (detectedVat || detectedCompany) {
+        toast(
+          `Detected ${detectedCompany ? `Company: ${detectedCompany}` : ''}${detectedCompany && detectedVat ? ' • ' : ''}${detectedVat ? `VAT: ${detectedVat}` : ''}`,
+          'success'
+        )
+      } else {
+        toast('Certificate uploaded, but VAT number/company could not be auto-detected. Please enter manually.', 'warning')
       }
+    } catch (err: any) {
+      toast(err?.message || 'Failed to scan VAT certificate', 'error')
+    } finally {
+      setExtractingVat(false)
     }
-    reader.readAsDataURL(file)
   }
 
   const trimmedCompany = (formData.company || '').trim().toUpperCase()
