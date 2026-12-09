@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -24,6 +25,7 @@ import {
   Clock,
   CalendarDays,
   Info,
+  Search,
 } from 'lucide-react';
 import {
   fetchWorkOrderById,
@@ -104,6 +106,155 @@ const parsePredecessors = (raw: string, currentTaskNo: number): number[] => {
 };
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
+
+/** Distinct operation-category colors so Lathe, Milling, Cutting, Grinding, QC etc. stand out visually */
+const getOperationColor = (name: string) => {
+  const n = (name || '').toLowerCase();
+  if (n.includes('lathe') || n.includes('turning') || n.includes('turnmill')) {
+    return { bar: 'bg-red-600', dot: 'bg-red-500', text: 'text-red-700 dark:text-red-300' };
+  }
+  if (n.includes('mill') || n.includes('3 axis') || n.includes('axis')) {
+    return { bar: 'bg-emerald-600', dot: 'bg-emerald-500', text: 'text-emerald-700 dark:text-emerald-300' };
+  }
+  if (n.includes('cut') || n.includes('saw')) {
+    return { bar: 'bg-amber-600', dot: 'bg-amber-500', text: 'text-amber-700 dark:text-amber-300' };
+  }
+  if (n.includes('drill') || n.includes('tap') || n.includes('bor')) {
+    return { bar: 'bg-cyan-600', dot: 'bg-cyan-500', text: 'text-cyan-700 dark:text-cyan-300' };
+  }
+  if (n.includes('grind')) {
+    return { bar: 'bg-purple-600', dot: 'bg-purple-500', text: 'text-purple-700 dark:text-purple-300' };
+  }
+  if (n.includes('edm') || n.includes('wedm') || n.includes('slot') || n.includes('keyway')) {
+    return { bar: 'bg-pink-600', dot: 'bg-pink-500', text: 'text-pink-700 dark:text-pink-300' };
+  }
+  if (n.includes('weld') || n.includes('bend') || n.includes('press')) {
+    return { bar: 'bg-orange-600', dot: 'bg-orange-500', text: 'text-orange-700 dark:text-orange-300' };
+  }
+  if (n.includes('heat') || n.includes('harden')) {
+    return { bar: 'bg-violet-600', dot: 'bg-violet-500', text: 'text-violet-700 dark:text-violet-300' };
+  }
+  if (n.includes('qc') || n.includes('inspect')) {
+    return { bar: 'bg-teal-600', dot: 'bg-teal-500', text: 'text-teal-700 dark:text-teal-300' };
+  }
+  if (n.includes('fit') || n.includes('assemb') || n.includes('finish') || n.includes('paint')) {
+    return { bar: 'bg-indigo-600', dot: 'bg-indigo-500', text: 'text-indigo-700 dark:text-indigo-300' };
+  }
+  return { bar: 'bg-blue-600', dot: 'bg-blue-500', text: 'text-blue-700 dark:text-blue-300' };
+};
+
+const OperationAutocomplete: React.FC<{
+  value: string;
+  options: { name: string; rate: number }[];
+  onChange: (name: string, rate?: number) => void;
+}> = ({ value, options, onChange }) => {
+  const [open, setOpen] = useState(false);
+  const [hi, setHi] = useState(0);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  const filtered = useMemo(() => {
+    const q = (value || '').trim().toLowerCase();
+    if (!q) return options;
+    return options.filter((o) => o.name.toLowerCase().includes(q));
+  }, [value, options]);
+
+  useEffect(() => {
+    const handler = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, []);
+
+  const rect = open ? wrapRef.current?.getBoundingClientRect() : undefined;
+  const openUp = rect ? window.innerHeight - rect.bottom < 240 && rect.top > 240 : false;
+  const color = getOperationColor(value);
+
+  return (
+    <div ref={wrapRef} className="relative w-full flex items-center gap-1.5">
+      <span className={`w-2 h-2 rounded-full shrink-0 ${color.dot}`} />
+      <input
+        type="text"
+        value={value}
+        placeholder="Search or type operation…"
+        onFocus={() => {
+          setHi(0);
+          setOpen(true);
+        }}
+        onChange={(e) => {
+          onChange(e.target.value);
+          setHi(0);
+          setOpen(true);
+        }}
+        onKeyDown={(e) => {
+          if (!open || filtered.length === 0) return;
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            setHi((p) => (p + 1) % filtered.length);
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            setHi((p) => (p - 1 + filtered.length) % filtered.length);
+          } else if (e.key === 'Enter' && filtered[hi]) {
+            e.preventDefault();
+            onChange(filtered[hi].name, filtered[hi].rate);
+            setOpen(false);
+          } else if (e.key === 'Escape') {
+            setOpen(false);
+          }
+        }}
+        className="w-full px-1.5 py-0.5 bg-transparent border border-transparent hover:border-theme-subtle focus:border-blue-500 focus:bg-surface rounded-sm outline-none font-semibold text-primary text-xs"
+      />
+      {open &&
+        rect &&
+        filtered.length > 0 &&
+        createPortal(
+          <div
+            style={{
+              position: 'fixed',
+              top: openUp ? rect.top - 4 : rect.bottom + 4,
+              left: rect.left,
+              width: Math.max(rect.width + 40, 260),
+              transform: openUp ? 'translateY(-100%)' : undefined,
+            }}
+            className="z-[99999] bg-surface border border-theme-subtle rounded-lg shadow-2xl py-1 max-h-60 overflow-y-auto"
+          >
+            <div className="px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider text-muted border-b border-theme-subtle/60 flex items-center justify-between">
+              <span className="flex items-center gap-1"><Search size={10} /> Operations</span>
+              <span>Rate/hr</span>
+            </div>
+            {filtered.map((op, i) => {
+              const c = getOperationColor(op.name);
+              return (
+                <div
+                  key={op.name}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    onChange(op.name, op.rate);
+                    setOpen(false);
+                  }}
+                  onMouseEnter={() => setHi(i)}
+                  className={`px-2.5 py-1.5 text-xs cursor-pointer flex items-center justify-between gap-2 ${
+                    i === hi ? 'bg-blue-500/10' : 'hover:bg-surface2/70'
+                  }`}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span className={`w-2 h-2 rounded-full shrink-0 ${c.dot}`} />
+                    <span className="font-semibold text-primary truncate">{op.name}</span>
+                  </span>
+                  <span className="text-[10px] font-mono text-muted shrink-0">
+                    {op.rate}/h
+                  </span>
+                </div>
+              );
+            })}
+          </div>,
+          document.body
+        )}
+    </div>
+  );
+};
 
 /** Convert a working-day index to a calendar date (Sundays are skipped). */
 const dateForWorkDay = (start: Date, workDay: number): Date => {
@@ -1118,17 +1269,15 @@ export const WorkOrderWorkflowPlanPage: React.FC = () => {
                       </div>
 
                       <div style={{ width: COL.name }} className="px-1 border-r border-theme-subtle/40 h-full flex items-center">
-                        <input
-                          list="wf-ops-catalog"
+                        <OperationAutocomplete
                           value={t.processName}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            const hit = processCatalog.find((p) => p.name === val);
-                            updateTask(idx, { processName: val, ...(hit ? { hourlyRate: hit.rate } : {}) });
-                          }}
-                          className={`w-full px-1.5 py-0.5 bg-transparent border border-transparent focus:border-blue-500 focus:bg-surface rounded-sm outline-none font-semibold ${
-                            crit ? 'text-rose-700 dark:text-rose-300' : 'text-primary'
-                          }`}
+                          options={processCatalog}
+                          onChange={(val, rate) =>
+                            updateTask(idx, {
+                              processName: val,
+                              ...(rate !== undefined ? { hourlyRate: rate } : {}),
+                            })
+                          }
                         />
                       </div>
 
@@ -1407,6 +1556,7 @@ export const WorkOrderWorkflowPlanPage: React.FC = () => {
                     const width = Math.max(10, t.durationHrs * px);
                     const crit = showCritical && t.isCritical;
                     const sel = t.id === selectedTaskId;
+                    const opColor = getOperationColor(t.processName);
                     const machine = t.machineName || machineries.find((m) => String(m.id) === t.machineId)?.name || '';
                     return (
                       <React.Fragment key={r.key}>
@@ -1419,10 +1569,14 @@ export const WorkOrderWorkflowPlanPage: React.FC = () => {
                         )}
                         <div
                           onClick={() => setSelectedTaskId(t.id)}
-                          title={`${t.taskNo}. ${t.processName}\n${durationLabel(t)}\n${stampLabel(t.startHrs, false)} → ${stampLabel(t.endHrs, true)}${machine ? `\n${machine}` : ''}`}
-                          className={`absolute rounded-[3px] cursor-pointer shadow-sm ${
-                            crit ? 'bg-red-600' : 'bg-blue-600'
-                          } ${sel ? 'ring-2 ring-offset-1 ring-amber-400' : ''}`}
+                          title={`${t.taskNo}. ${t.processName}${crit ? ' (Critical Path)' : ''}\n${durationLabel(t)}\n${stampLabel(t.startHrs, false)} → ${stampLabel(t.endHrs, true)}${machine ? `\n${machine}` : ''}`}
+                          className={`absolute rounded-[3px] cursor-pointer shadow-sm ${opColor.bar} ${
+                            sel
+                              ? 'ring-2 ring-offset-1 ring-amber-400'
+                              : crit
+                              ? 'ring-2 ring-rose-500/80'
+                              : ''
+                          }`}
                           style={{ left, top, width, height: BAR_H }}
                         >
                           <div className="h-full overflow-hidden px-1.5 flex items-center text-[10px] font-semibold text-white whitespace-nowrap">
@@ -1457,12 +1611,6 @@ export const WorkOrderWorkflowPlanPage: React.FC = () => {
             </div>
           </div>
         </div>
-
-        <datalist id="wf-ops-catalog">
-          {processCatalog.map((op) => (
-            <option key={op.name} value={op.name} />
-          ))}
-        </datalist>
 
         {/* ── TASK INFORMATION PANEL ────────────────────────────────────────── */}
         <div className="border-t border-theme-subtle bg-surface2/40">
