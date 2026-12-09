@@ -3356,15 +3356,24 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
                 try {
                   parsedItems = typeof order.items === 'string' ? JSON.parse(order.items) : (Array.isArray(order.items) ? order.items : [])
                 } catch {}
+                if (!parsedItems || parsedItems.length === 0) {
+                  parsedItems = [{
+                    productId: order.productId || null,
+                    productName: order.productName || order.notes || order.orderNo || 'Order Item',
+                    qty: Number(order.qty || 1),
+                    unitPrice: Number(order.unitPrice || (Number(order.totalPrice || 0) / Math.max(1, Number(order.qty || 1))) || 0)
+                  }]
+                }
                 setReturnItems(parsedItems.map((it: any) => {
-                  const ordQ = Number(it.qty || it.quantity || 0)
+                  const ordQ = Number(it.qty || it.quantity || (parsedItems.length === 1 ? (order.qty || 1) : 1))
                   const dispQ = Number(it.dispatchedQty ?? (order.isDispatched ? ordQ : (Number(order.dispatchedQty || 0) > 0 ? Math.min(ordQ, Number(order.dispatchedQty)) : ordQ)))
                   return {
                     ...it,
+                    name: it.productName || it.name || it.desc || it.description || order.productName || 'Item',
                     orderedQty: ordQ,
                     dispatchedQty: dispQ,
                     returnQty: dispQ,
-                    unitPrice: Number(it.unitPrice || it.price || 0)
+                    unitPrice: Number(it.unitPrice || it.price || (parsedItems.length === 1 ? (Number(order.totalPrice || 0) / Math.max(1, ordQ)) : 0))
                   }
                 }))
                 setReturnReason('')
