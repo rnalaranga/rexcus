@@ -23,6 +23,7 @@
     "mysql2": "^3.24.3",
     "nodemailer": "^10.1.1",
     "puppeteer-core": "^25.16.0",
+    "tesseract.js": "^7.0.0",
     "yauzl": "^3.4.0"
   },
   "devDependencies": {

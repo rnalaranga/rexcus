@@ -2002,6 +2002,7 @@ async function runDatabaseSync() {
     "ALTER TABLE quotations ADD COLUMN soChanged TINYINT(1) DEFAULT 0",
     "UPDATE customers SET company = UPPER(TRIM(company)) WHERE company IS NOT NULL AND company != ''",
     "ALTER TABLE invoices MODIFY COLUMN deliveryDate VARCHAR(100) DEFAULT NULL",
+    "ALTER TABLE customers ADD COLUMN vatCertificate LONGTEXT DEFAULT NULL",
     "UPDATE journal_lines SET partyId = NULL, partyType = NULL WHERE accountId IN (SELECT id FROM chart_of_accounts WHERE type IN ('Revenue', 'Equity', 'Liability')) AND partyId IS NOT NULL",
     "ALTER TABLE cashbook_entries ADD COLUMN status VARCHAR(20) NOT NULL DEFAULT 'approved'",
     "ALTER TABLE cashbook_entries ADD COLUMN source VARCHAR(20) NOT NULL DEFAULT 'desktop'",
@@ -4379,9 +4380,22 @@ app.post('/api/customers', async (req, res) => {
       }
     }
 
+    if (data.vatCertificate !== undefined && typeof data.vatCertificate === 'object' && data.vatCertificate !== null) {
+      data.vatCertificate = JSON.stringify(data.vatCertificate);
+    }
+
     data.creditLimitStatus = isPending ? 'pending' : 'approved';
 
-    const [result] = await db.query('INSERT INTO customers SET ?', data);
+    try {
+      await db.query('INSERT INTO customers SET ?', data);
+    } catch (insErr: any) {
+      if (String(insErr?.sqlMessage || '').includes('vatCertificate')) {
+        try { await db.query('ALTER TABLE customers ADD COLUMN vatCertificate LONGTEXT DEFAULT NULL'); } catch {}
+        await db.query('INSERT INTO customers SET ?', data);
+      } else {
+        throw insErr;
+      }
+    }
     res.json({ success: true, id: data.id });
   } catch (error) {
     console.error(error);
@@ -4395,6 +4409,231 @@ app.delete('/api/customers/:id', async (req, res) => {
     res.json({ success: true });
   } catch (error) {
     res.status(500).json({ error: error.message });
+  }
+});
+
+// Extract VAT Number, Company Name & Address from VAT / Tax Certificate (PDF or Image)
+app.post('/api/crm/extract-vat-certificate', async (req, res) => {
+  try {
+    const { dataUrl, mimeType, fileName } = req.body || {};
+    if (!dataUrl || typeof dataUrl !== 'string') {
+      return res.status(400).json({ error: 'File dataUrl is required' });
+    }
+
+    const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+    const resolvedMime = (match ? match[1] : mimeType || 'image/png').toLowerCase();
+    const base64Data = match ? match[2] : dataUrl;
+    const isPdf = resolvedMime.includes('pdf') || String(fileName || '').toLowerCase().endsWith('.pdf');
+
+    // Helper: parse Sri Lanka IRD VAT Certificate text
+    const parseVatText = (rawText: string) => {
+      const text = String(rawText || '').replace(/\r/g, '\n');
+      const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
+
+      // 1. VAT Registration Number (e.g. "114106470 - 7000" or "114106470-7000")
+      let vatNumber = '';
+      const vatMatch =
+        text.match(/VAT\s+Registration\s+Number\s*[:\-]?\s*([0-9]{6,12}\s*-\s*[0-9]{2,5})/i) ||
+        text.match(/\b([0-9]{9}\s*-\s*7000)\b/) ||
+        text.match(/VAT\s+(?:No\.?|Number|Reg\.?\s*No\.?)\s*[:\-]?\s*([A-Z0-9\-\s]{6,20})/i);
+      if (vatMatch && vatMatch[1]) {
+        vatNumber = vatMatch[1].replace(/\s+/g, '');
+      }
+
+      // 2. Taxpayer Identification No. (TIN)
+      let tinNumber = '';
+      const tinMatch = text.match(/Taxpayer\s+Identification\s+No\.?\s*[:\-]?\s*([0-9]{6,12})/i);
+      if (tinMatch && tinMatch[1]) {
+        tinNumber = tinMatch[1].trim();
+      }
+      if (!vatNumber && tinNumber) {
+        vatNumber = tinNumber;
+      }
+
+      // 3. SVAT Number (if present)
+      let svatNumber = '';
+      const svatMatch = text.match(/SVAT\s*(?:No\.?|Number|Reg\.?\s*No\.?)\s*[:\-]?\s*([A-Z0-9\-\/]{4,20})/i);
+      if (svatMatch && svatMatch[1]) {
+        svatNumber = svatMatch[1].trim();
+      }
+
+      // 4. Company Name & Address
+      let companyName = '';
+      let address = '';
+
+      // Strategy A: Block right before "Dear Sir/Madam" (standard IRD certificate layout)
+      const dearIdx = lines.findIndex(l => /dear\s+sir/i.test(l));
+      if (dearIdx > 0) {
+        // Look backwards up to 6 lines before "Dear Sir/Madam"
+        const candidateSlice = lines.slice(Math.max(0, dearIdx - 6), dearIdx);
+        const companyIdx = candidateSlice.findIndex(l =>
+          /\b(PVT|PRIVATE|LTD|LIMITED|PLC|INC|CORP|CORPORATION|HOLDINGS|INDUSTRIES|ENTERPRISES|ENGINEERS|ENGINEERING|TRADERS|GROUP|SERVICES|SOLUTIONS|CO\.)\b/i.test(l)
+        );
+        if (companyIdx >= 0) {
+          companyName = candidateSlice[companyIdx].toUpperCase();
+          const addrLines = candidateSlice.slice(companyIdx + 1).filter(l =>
+            !/^(tel|fax|colombo\s*0?2|sir\s*chith|no:\s*81|for\s+enquiries|http)/i.test(l)
+          );
+          if (addrLines.length > 0) address = addrLines.join(', ');
+        }
+      }
+
+      // Strategy B: Fallback search anywhere in document for company suffix line
+      if (!companyName) {
+        const compLineIdx = lines.findIndex(l =>
+          /\b(PVT\s*LTD|PRIVATE\s+LIMITED|\(PVT\)\s*LTD|PLC|LIMITED)\b/i.test(l) &&
+          !/inland\s+revenue|commissioner|certificate|value\s+added/i.test(l)
+        );
+        if (compLineIdx >= 0) {
+          companyName = lines[compLineIdx].toUpperCase();
+          if (!address && lines[compLineIdx + 1] && !/dear\s+sir/i.test(lines[compLineIdx + 1])) {
+            address = lines[compLineIdx + 1];
+          }
+        }
+      }
+
+      return { companyName, vatNumber, tinNumber, svatNumber, address };
+    };
+
+    // Step 1: Try AI Vision (Gemini or OpenAI) if configured in settings
+    try {
+      const [settingsRows]: any = await db.query(
+        "SELECT id, val FROM settings WHERE id IN ('gemini_api_key', 'gemini_model', 'openai_api_key', 'openai_model')"
+      );
+      const sMap: Record<string, string> = {};
+      for (const r of (settingsRows || [])) sMap[r.id] = r.val;
+
+      const geminiKey = (sMap.gemini_api_key || process.env.GEMINI_API_KEY || '').trim();
+      const openAiKey = (sMap.openai_api_key || process.env.OPENAI_API_KEY || '').trim();
+
+      const promptText =
+        'Extract details from this Sri Lanka / business VAT or Tax Registration Certificate. ' +
+        'Return ONLY raw JSON (no markdown fences) with keys: ' +
+        '{"companyName":"UPPERCASE COMPANY NAME","vatNumber":"exact VAT registration number e.g. 114106470-7000","tinNumber":"TIN if shown","svatNumber":"SVAT if shown","address":"full business address"}. ' +
+        'Use empty string "" for any field not found.';
+
+      if (geminiKey) {
+        const model = (sMap.gemini_model || 'gemini-2.0-flash').trim();
+        const gRes = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [
+                {
+                  parts: [
+                    { text: promptText },
+                    { inline_data: { mime_type: isPdf ? 'application/pdf' : resolvedMime, data: base64Data } }
+                  ]
+                }
+              ],
+              generationConfig: { temperature: 0.1 }
+            })
+          }
+        );
+        if (gRes.ok) {
+          const gJson: any = await gRes.json();
+          const rawOut = gJson?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+          const jsonMatch = rawOut.match(/\{[\s\S]*\}/);
+          if (jsonMatch) {
+            const parsed = JSON.parse(jsonMatch[0]);
+            if (parsed.vatNumber || parsed.companyName) {
+              return res.json({
+                success: true,
+                source: 'gemini',
+                companyName: String(parsed.companyName || '').trim().toUpperCase(),
+                vatNumber: String(parsed.vatNumber || '').replace(/\s+/g, ''),
+                tinNumber: String(parsed.tinNumber || '').trim(),
+                svatNumber: String(parsed.svatNumber || '').trim(),
+                address: String(parsed.address || '').trim(),
+              });
+            }
+          }
+        }
+      }
+
+      if (openAiKey && !isPdf) {
+        const oModel = (sMap.openai_model || 'gpt-4o-mini').trim();
+        const oRes = await fetch('https://api.openai.com/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${openAiKey}`
+          },
+          body: JSON.stringify({
+            model: oModel,
+            temperature: 0.1,
+            messages: [
+              {
+                role: 'user',
+                content: [
+                  { type: 'text', text: promptText },
+                  { type: 'image_url', image_url: { url: dataUrl } }
+                ]
+              }
+            ]
+          })
+        });
+        if (oRes.ok) {
+          const oJson: any = await oRes.json();
+          const rawOut = oJson?.choices?.[0]?.message?.content || '';
+          const jsonMatch = rawOut.match(/\{[\s\S]*\}/);
+          if (jsonMatch) {
+            const parsed = JSON.parse(jsonMatch[0]);
+            if (parsed.vatNumber || parsed.companyName) {
+              return res.json({
+                success: true,
+                source: 'openai',
+                companyName: String(parsed.companyName || '').trim().toUpperCase(),
+                vatNumber: String(parsed.vatNumber || '').replace(/\s+/g, ''),
+                tinNumber: String(parsed.tinNumber || '').trim(),
+                svatNumber: String(parsed.svatNumber || '').trim(),
+                address: String(parsed.address || '').trim(),
+              });
+            }
+          }
+        }
+      }
+    } catch (aiErr) {
+      console.warn('[VAT Extract] AI vision fallback to local OCR:', aiErr);
+    }
+
+    // Step 2: Local OCR Fallback (Tesseract.js + Puppeteer Chrome PDF->PNG rendering)
+    let imageBuffer: Buffer = Buffer.from(base64Data, 'base64');
+
+    if (isPdf) {
+      // Render Page 1 of the PDF to a high-res PNG using our warm Puppeteer Chrome browser
+      const browser = await getWarmBrowser();
+      const page = await browser.newPage();
+      try {
+        await page.setViewport({ width: 1240, height: 1754, deviceScaleFactor: 2 });
+        const html = `<!DOCTYPE html><html><body style="margin:0;padding:0;overflow:hidden;background:#fff;">
+          <embed src="data:application/pdf;base64,${base64Data}#toolbar=0&navpanes=0&scrollbar=0" type="application/pdf" width="1240" height="1754" />
+        </body></html>`;
+        await page.setContent(html, { waitUntil: 'networkidle0', timeout: 15000 }).catch(() => {});
+        await new Promise((r) => setTimeout(r, 900));
+        const shot = await page.screenshot({ type: 'png' });
+        imageBuffer = Buffer.from(shot);
+      } finally {
+        await page.close().catch(() => {});
+      }
+    }
+
+    const Tesseract = require('tesseract.js');
+    const ocrResult = await Tesseract.recognize(imageBuffer, 'eng');
+    const ocrText = ocrResult?.data?.text || '';
+    const parsed = parseVatText(ocrText);
+
+    return res.json({
+      success: true,
+      source: 'ocr',
+      ...parsed,
+      rawTextPreview: ocrText.slice(0, 500)
+    });
+  } catch (error: any) {
+    console.error('[VAT Extract] Error:', error);
+    res.status(500).json({ error: error.message || 'Failed to extract VAT certificate details' });
   }
 });
 
@@ -4474,6 +4713,10 @@ app.put('/api/customers/:id', async (req, res) => {
        if (isPending) {
          data.creditLimitStatus = 'pending';
        }
+    }
+
+    if (data.vatCertificate !== undefined && typeof data.vatCertificate === 'object' && data.vatCertificate !== null) {
+      data.vatCertificate = JSON.stringify(data.vatCertificate);
     }
 
     const [custCols]: any = await db.query('SHOW COLUMNS FROM customers');

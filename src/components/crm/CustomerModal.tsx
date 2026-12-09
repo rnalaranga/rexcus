@@ -2,11 +2,11 @@ import React, { useState, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Modal } from '@/components/ui/Modal'
 import { Button } from '@/components/ui/Button'
-import { createCustomer } from '@/lib/api'
+import { createCustomer, extractVatCertificate } from '@/lib/api'
 import { toMySQLDate } from '@/lib/utils'
 import { useCustomers } from '@/hooks/useData'
 import { useDialog } from '@/components/ui/DialogProvider'
-import { Building2, Briefcase, User, Users, Plus, Trash2, MapPin, Search, Tags, CheckCircle2, CreditCard } from 'lucide-react'
+import { Building2, Briefcase, User, Users, Plus, Trash2, MapPin, Search, Tags, CheckCircle2, CreditCard, Upload, FileText, Sparkles, Loader2 } from 'lucide-react'
 
 interface CustomerModalProps {
   isOpen: boolean
@@ -18,12 +18,73 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({ isOpen, onClose, o
   const navigate = useNavigate()
   const { toast } = useDialog()
   const [submitting, setSubmitting] = useState(false)
+  const [extractingVat, setExtractingVat] = useState(false)
+  const [vatExtractResult, setVatExtractResult] = useState<{
+    companyName?: string
+    vatNumber?: string
+    address?: string
+    source?: string
+  } | null>(null)
   const [showCompanySuggestions, setShowCompanySuggestions] = useState(false)
   const [showNameSuggestions, setShowNameSuggestions] = useState(false)
   const { data: customers } = useCustomers()
   const [formData, setFormData] = useState({
-    prefix: '', name: '', company: '', email: '', phone: '', phone2: '', industry: '', segment: 'sme', address: '', vat: '', svat: '', brNumber: '', rating: 0, isCreditCustomer: null as boolean | null, creditLimit: 0, creditDays: 30, defaultPaymentMode: 'Cash', paymentTerms: '', deliveryTerms: '', financeContactName: '', financeContactEmail: '', financeContactPhone: '', bankName: '', bankBranch: '', bankAccountNo: '', requiresAdvance: false, accountManager: 'System Admin', currency: 'LKR', isForeign: false, contacts: [] as any[]
+    prefix: '', name: '', company: '', email: '', phone: '', phone2: '', industry: '', segment: 'sme', address: '', vat: '', svat: '', brNumber: '', rating: 0, isCreditCustomer: null as boolean | null, creditLimit: 0, creditDays: 30, defaultPaymentMode: 'Cash', paymentTerms: '', deliveryTerms: '', financeContactName: '', financeContactEmail: '', financeContactPhone: '', bankName: '', bankBranch: '', bankAccountNo: '', requiresAdvance: false, accountManager: 'System Admin', currency: 'LKR', isForeign: false, contacts: [] as any[], vatCertificate: null as { name: string; type: string; dataUrl: string } | null
   })
+
+  const handleVatCertificateUpload = async (file: File | null) => {
+    if (!file) return
+    const reader = new FileReader()
+    reader.onload = async () => {
+      const dataUrl = String(reader.result || '')
+      if (!dataUrl) return
+
+      setFormData(prev => ({
+        ...prev,
+        vatCertificate: { name: file.name, type: file.type, dataUrl }
+      }))
+      setExtractingVat(true)
+      setVatExtractResult(null)
+      try {
+        const res = await extractVatCertificate({
+          fileName: file.name,
+          mimeType: file.type,
+          dataUrl
+        })
+        const detectedCompany = String(res.companyName || '').trim().toUpperCase()
+        const detectedVat = String(res.vatNumber || '').trim()
+        const detectedSvat = String(res.svatNumber || '').trim()
+        const detectedAddress = String(res.address || '').trim()
+
+        setFormData(prev => ({
+          ...prev,
+          company: detectedCompany || prev.company,
+          vat: detectedVat || prev.vat,
+          svat: detectedSvat || prev.svat,
+          address: prev.address?.trim() ? prev.address : (detectedAddress || prev.address)
+        }))
+        setVatExtractResult({
+          companyName: detectedCompany,
+          vatNumber: detectedVat,
+          address: detectedAddress,
+          source: res.source
+        })
+        if (detectedVat || detectedCompany) {
+          toast(
+            `Detected ${detectedCompany ? `Company: ${detectedCompany}` : ''}${detectedCompany && detectedVat ? ' • ' : ''}${detectedVat ? `VAT: ${detectedVat}` : ''}`,
+            'success'
+          )
+        } else {
+          toast('Certificate uploaded, but VAT number/company could not be auto-detected. Please enter manually.', 'warning')
+        }
+      } catch (err: any) {
+        toast(err?.message || 'Failed to scan VAT certificate', 'error')
+      } finally {
+        setExtractingVat(false)
+      }
+    }
+    reader.readAsDataURL(file)
+  }
 
   const trimmedCompany = (formData.company || '').trim().toUpperCase()
   const duplicateCompany = Boolean(
@@ -149,7 +210,8 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({ isOpen, onClose, o
       toast(`Customer "${trimmedCompany}" created successfully!`, 'success')
       if (onSuccess) onSuccess(newCustomer)
       onClose()
-      setFormData({ prefix: '', name: '', company: '', email: '', phone: '', phone2: '', industry: '', segment: 'sme', address: '', vat: '', svat: '', brNumber: '', rating: 0, isCreditCustomer: null, creditLimit: 0, creditDays: 30, defaultPaymentMode: 'Cash', paymentTerms: '', deliveryTerms: '', financeContactName: '', financeContactEmail: '', financeContactPhone: '', bankName: '', bankBranch: '', bankAccountNo: '', requiresAdvance: false, accountManager: 'System Admin', currency: 'LKR', isForeign: false, contacts: [] as any[] })
+      setVatExtractResult(null)
+      setFormData({ prefix: '', name: '', company: '', email: '', phone: '', phone2: '', industry: '', segment: 'sme', address: '', vat: '', svat: '', brNumber: '', rating: 0, isCreditCustomer: null, creditLimit: 0, creditDays: 30, defaultPaymentMode: 'Cash', paymentTerms: '', deliveryTerms: '', financeContactName: '', financeContactEmail: '', financeContactPhone: '', bankName: '', bankBranch: '', bankAccountNo: '', requiresAdvance: false, accountManager: 'System Admin', currency: 'LKR', isForeign: false, contacts: [] as any[], vatCertificate: null })
     } catch (err: any) {
       toast('Failed to create customer: ' + err.message, 'error')
     } finally {
@@ -160,6 +222,66 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({ isOpen, onClose, o
   return (
     <Modal isOpen={isOpen} onClose={onClose} title="Create New Customer Account" size="lg">
       <form onSubmit={handleCreateCustomer} className="space-y-6">
+          {/* Section: VAT Certificate Auto-Detect */}
+          <div className="p-3.5 rounded-xl border border-dashed border-emerald-500/40 bg-emerald-500/5 space-y-2.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                  {extractingVat ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
+                </div>
+                <div>
+                  <div className="text-xs font-bold text-primary">
+                    VAT / Tax Certificate Upload (Auto-Detect)
+                  </div>
+                  <div className="text-[11px] text-muted">
+                    Upload PDF or Image — auto-fills <strong>Company Name</strong>, <strong>VAT Number</strong> &amp; <strong>Address</strong>
+                  </div>
+                </div>
+              </div>
+
+              <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer transition-colors shrink-0">
+                <Upload size={13} />
+                <span>{extractingVat ? 'Scanning…' : formData.vatCertificate ? 'Replace File' : 'Upload PDF / Image'}</span>
+                <input
+                  type="file"
+                  accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/*"
+                  disabled={extractingVat}
+                  onChange={e => {
+                    const f = e.target.files?.[0] || null
+                    e.target.value = ''
+                    handleVatCertificateUpload(f)
+                  }}
+                  className="hidden"
+                />
+              </label>
+            </div>
+
+            {formData.vatCertificate && (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-surface border border-theme-subtle text-xs">
+                <div className="flex items-center gap-2 min-w-0">
+                  <FileText size={14} className="text-emerald-600 shrink-0" />
+                  <span className="font-semibold text-primary truncate">{formData.vatCertificate.name}</span>
+                  {vatExtractResult && (vatExtractResult.vatNumber || vatExtractResult.companyName) && (
+                    <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 font-mono text-[10.5px] font-bold">
+                      Detected{vatExtractResult.vatNumber ? `: ${vatExtractResult.vatNumber}` : ''}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFormData(prev => ({ ...prev, vatCertificate: null }))
+                    setVatExtractResult(null)
+                  }}
+                  className="text-muted hover:text-rose-500 p-1"
+                  title="Remove certificate"
+                >
+                  <Trash2 size={13} />
+                </button>
+              </div>
+            )}
+          </div>
+
           {/* Section: Company Details */}
           <div>
             <h3 className="text-xs font-bold text-primary uppercase tracking-widest mb-3 pb-2 border-b border-theme-subtle flex items-center gap-2">

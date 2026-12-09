@@ -1747,6 +1747,21 @@ export const adjustWorkOrderFullBom = async (
   return data;
 };
 
+export const extractVatCertificate = async (data: {
+  fileName: string;
+  mimeType: string;
+  dataUrl: string;
+}) => {
+  const res = await fetch(`${API_URL}/crm/extract-vat-certificate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data)
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(json.error || 'Failed to scan VAT certificate');
+  return json;
+};
+
 export const fetchWorkOrderMaterialReservations = async (excludeWoId?: string) => {
   const url = excludeWoId
     ? `${API_URL}/production/material-reservations?excludeWoId=${encodeURIComponent(excludeWoId)}`

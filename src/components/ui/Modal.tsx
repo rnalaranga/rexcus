@@ -82,10 +82,9 @@ export const Modal: React.FC<ModalProps> = ({
 
   return createPortal(
     <div className={cn('fixed inset-0 z-[100] flex items-center justify-center p-3 md:p-5', containerClassName)}>
-      {/* Backdrop */}
+      {/* Backdrop (does not close modal on accidental background click) */}
       <div 
         className="absolute inset-0 bg-ice-blur bg-white/50 dark:bg-white/12 backdrop-blur-md transition-opacity" 
-        onClick={onClose}
       />
       
       {/* Modal content */}
