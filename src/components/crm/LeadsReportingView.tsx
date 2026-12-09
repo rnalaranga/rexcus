@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react'
 import {
   BarChart3, Calendar, CheckCircle2, Clock, Download, Filter,
   Flame, Printer, Trophy, Users, XCircle, Eye, RefreshCw,
-  TrendingUp, AlertTriangle, Layers, Target, Search, FileText
+  TrendingUp, AlertTriangle, Layers, Target, Search, FileText, BellPlus
 } from 'lucide-react'
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid,
@@ -11,7 +11,11 @@ import {
 import { GlassCard } from '@/components/ui/GlassCard'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
+import { Modal } from '@/components/ui/Modal'
+import { UsdLkrHint } from '@/components/ui/UsdLkrHint'
 import { formatCurrency, formatDate } from '@/lib/utils'
+import { createFollowup } from '@/lib/api'
+import { useDialog } from '@/components/ui/DialogProvider'
 import { useQuotations } from '@/hooks/useData'
 import * as XLSX from 'xlsx'
 
@@ -77,7 +81,58 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
   onOpenLead,
 }) => {
   const now = useMemo(() => new Date(), [])
+  const { toast } = useDialog()
   const { data: allQuotations = [] } = useQuotations()
+  const [quoteAgingFilter, setQuoteAgingFilter] = useState<AgingBucket>('all')
+  const [followupQuote, setFollowupQuote] = useState<any>(null)
+  const [followupForm, setFollowupForm] = useState({
+    title: '',
+    type: 'Call',
+    dueDate: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
+    priority: 'medium',
+    notes: ''
+  })
+  const [savingFollowup, setSavingFollowup] = useState(false)
+
+  const pendingQuotations = useMemo(() => {
+    const doneStatuses = new Set(['po received', 'without po', 'rejected', 'cancelled', 'won', 'converted', 'in production'])
+    return (allQuotations || [])
+      .filter((q: any) => {
+        if (q.deletedAt) return false
+        if (q.type === 'draft' || q.type === 'product_draft') return false
+        const st = String(q.status || 'Draft').trim().toLowerCase()
+        if (doneStatuses.has(st)) return false
+        if (q.customerPoNo && q.customerPoNo !== 'PO PENDING') return false
+        return true
+      })
+      .map((q: any) => {
+        let parsed: any = {}
+        try { parsed = typeof q.data === 'string' ? JSON.parse(q.data || '{}') : (q.data || {}) } catch {}
+        const dRaw = q.date || q.createdAt
+        const dObj = dRaw ? new Date(dRaw) : null
+        const ageDays = dObj && !isNaN(dObj.getTime()) ? Math.max(0, Math.floor((now.getTime() - dObj.getTime()) / 86400000)) : 0
+        const matchedLead = leads.find((l: any) => l.id === q.leadId)
+        const quoNo = q.quotationNo || parsed?.quotationNo || q.docNo || q.id
+        return {
+          ...q,
+          quoNo,
+          ageDays,
+          customerDisplay: q.leadCompany || matchedLead?.company || parsed?.customerCompany || q.leadName || matchedLead?.name || parsed?.customerName || 'Customer',
+          contactDisplay: q.leadName || matchedLead?.name || parsed?.customerName || '',
+          quoteCurrency: q.currency || parsed?.currency || currency || 'LKR'
+        }
+      })
+      .filter((q: any) => {
+        if (quoteAgingFilter === 'all') return true
+        if (quoteAgingFilter === '0-7') return q.ageDays <= 7
+        if (quoteAgingFilter === '8-14') return q.ageDays >= 8 && q.ageDays <= 14
+        if (quoteAgingFilter === '15-30') return q.ageDays >= 15 && q.ageDays <= 30
+        if (quoteAgingFilter === '31-60') return q.ageDays >= 31 && q.ageDays <= 60
+        if (quoteAgingFilter === '60+') return q.ageDays > 60
+        return true
+      })
+      .sort((a: any, b: any) => b.ageDays - a.ageDays)
+  }, [allQuotations, leads, now, quoteAgingFilter, currency])
 
   const leadQuotesMap = useMemo(() => {
     const map = new Map<string, any[]>()
@@ -1028,6 +1083,227 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
           </table>
         </div>
       </GlassCard>
+
+      {/* Pending Quotations & Aging with Quick Follow-up */}
+      <GlassCard className="p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+          <div>
+            <h3 className="text-sm font-bold text-primary flex items-center gap-2">
+              <FileText size={15} className="text-amber-500" />
+              Pending Quotations &amp; Aging ({pendingQuotations.length})
+            </h3>
+            <p className="text-[11px] text-muted mt-0.5">
+              All open quotations awaiting PO/confirmation — schedule a follow-up directly.
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {(['all', '0-7', '8-14', '15-30', '31-60', '60+'] as AgingBucket[]).map((b) => (
+              <button
+                key={b}
+                type="button"
+                onClick={() => setQuoteAgingFilter(b)}
+                className={`px-2 py-1 text-[10.5px] font-mono font-semibold border transition-colors cursor-pointer ${
+                  quoteAgingFilter === b
+                    ? 'bg-amber-500/20 text-amber-600 dark:text-amber-400 border-amber-500/40'
+                    : 'bg-surface2 text-muted hover:text-primary border-theme-subtle'
+                }`}
+              >
+                {b === 'all' ? 'All' : `${b}d`}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="overflow-x-auto max-h-[420px]">
+          <table className="w-full text-xs text-left">
+            <thead className="text-[10px] uppercase tracking-wider text-muted border-b border-theme-subtle sticky top-0 bg-surface">
+              <tr>
+                <th className="py-2 pr-3">Quotation #</th>
+                <th className="py-2 px-2">Customer / Lead</th>
+                <th className="py-2 px-2">Status</th>
+                <th className="py-2 px-2 text-right">Amount</th>
+                <th className="py-2 px-2">Date</th>
+                <th className="py-2 px-2 text-right">Aging</th>
+                <th className="py-2 pl-2 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-theme-subtle/50">
+              {pendingQuotations.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-8 text-center text-muted">
+                    No pending quotations in this aging bucket.
+                  </td>
+                </tr>
+              ) : (
+                pendingQuotations.map((q: any) => (
+                  <tr key={q.id} className="hover:bg-surface2/50">
+                    <td className="py-2 pr-3 font-mono font-bold text-primary whitespace-nowrap">
+                      {q.quoNo}
+                      <span className="ml-1.5 text-[9.5px] font-normal px-1 py-0.2 bg-surface2 border border-theme-subtle text-muted">
+                        {q.type === 'product' ? 'Product' : 'Custom'}
+                      </span>
+                    </td>
+                    <td className="py-2 px-2">
+                      <div className="font-semibold text-primary">{q.customerDisplay}</div>
+                      {q.contactDisplay && q.contactDisplay !== q.customerDisplay && (
+                        <div className="text-[10.5px] text-muted">{q.contactDisplay}</div>
+                      )}
+                    </td>
+                    <td className="py-2 px-2">
+                      <Badge className="rounded-none text-[10px] uppercase bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30">
+                        {q.status || 'Draft'}
+                      </Badge>
+                    </td>
+                    <td className="py-2 px-2 text-right font-mono font-semibold text-primary">
+                      <div>{formatCurrency(Number(q.totalAmount) || 0, false, q.quoteCurrency)}</div>
+                      <UsdLkrHint amount={Number(q.totalAmount) || 0} currency={q.quoteCurrency} />
+                    </td>
+                    <td className="py-2 px-2 text-muted font-mono whitespace-nowrap">
+                      {q.date ? formatDate(q.date) : '-'}
+                    </td>
+                    <td className="py-2 px-2 text-right font-mono whitespace-nowrap">
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[11px] font-bold ${
+                          q.ageDays > 30
+                            ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                            : q.ageDays > 14
+                            ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                            : 'bg-surface2 text-muted'
+                        }`}
+                      >
+                        {q.ageDays}d
+                      </span>
+                    </td>
+                    <td className="py-2 pl-2 text-right whitespace-nowrap">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        icon={BellPlus}
+                        onClick={() => {
+                          setFollowupQuote(q)
+                          setFollowupForm({
+                            title: `Follow up: ${q.quoNo} (${q.customerDisplay})`,
+                            type: 'Call',
+                            dueDate: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
+                            priority: q.ageDays > 30 ? 'high' : 'medium',
+                            notes: `Pending quotation ${q.quoNo} (${q.ageDays} days old) - ${formatCurrency(Number(q.totalAmount) || 0, false, q.quoteCurrency)}`
+                          })
+                        }}
+                        className="h-7 text-[11px] px-2 text-amber-600 border-amber-500/30 hover:bg-amber-500/10"
+                      >
+                        + Follow-up
+                      </Button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </GlassCard>
+
+      {/* Quick Follow-up Modal */}
+      {followupQuote && (
+        <Modal
+          isOpen={Boolean(followupQuote)}
+          onClose={() => setFollowupQuote(null)}
+          title={`Schedule Follow-up — ${followupQuote.quoNo}`}
+          size="md"
+        >
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault()
+              setSavingFollowup(true)
+              try {
+                await createFollowup({
+                  id: `FU-${Date.now().toString().slice(-6)}`,
+                  title: followupForm.title,
+                  type: followupForm.type,
+                  dueDate: followupForm.dueDate,
+                  priority: followupForm.priority,
+                  notes: followupForm.notes,
+                  status: 'Pending',
+                  relatedType: followupQuote.leadId ? 'Lead' : 'Quotation',
+                  relatedId: followupQuote.leadId || followupQuote.id,
+                  customerId: followupQuote.customerId || undefined,
+                  leadId: followupQuote.leadId || undefined
+                })
+                toast(`Follow-up scheduled for ${followupQuote.quoNo}!`, 'success')
+                setFollowupQuote(null)
+              } catch (err: any) {
+                toast(err?.message || 'Failed to create follow-up', 'error')
+              } finally {
+                setSavingFollowup(false)
+              }
+            }}
+            className="space-y-3 text-xs"
+          >
+            <div>
+              <label className="block font-semibold text-secondary mb-1">Title *</label>
+              <input
+                required
+                value={followupForm.title}
+                onChange={e => setFollowupForm({ ...followupForm, title: e.target.value })}
+                className="w-full input-base"
+              />
+            </div>
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label className="block font-semibold text-secondary mb-1">Type</label>
+                <select
+                  value={followupForm.type}
+                  onChange={e => setFollowupForm({ ...followupForm, type: e.target.value })}
+                  className="w-full input-base"
+                >
+                  <option value="Call">Call</option>
+                  <option value="WhatsApp">WhatsApp</option>
+                  <option value="Email">Email</option>
+                  <option value="Meeting">Meeting</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-secondary mb-1">Due Date *</label>
+                <input
+                  type="date"
+                  required
+                  value={followupForm.dueDate}
+                  onChange={e => setFollowupForm({ ...followupForm, dueDate: e.target.value })}
+                  className="w-full input-base"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-secondary mb-1">Priority</label>
+                <select
+                  value={followupForm.priority}
+                  onChange={e => setFollowupForm({ ...followupForm, priority: e.target.value })}
+                  className="w-full input-base"
+                >
+                  <option value="low">Low</option>
+                  <option value="medium">Medium</option>
+                  <option value="high">High</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label className="block font-semibold text-secondary mb-1">Notes</label>
+              <textarea
+                rows={3}
+                value={followupForm.notes}
+                onChange={e => setFollowupForm({ ...followupForm, notes: e.target.value })}
+                className="w-full input-base"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-theme-subtle">
+              <Button variant="ghost" type="button" onClick={() => setFollowupQuote(null)} disabled={savingFollowup}>
+                Cancel
+              </Button>
+              <Button variant="primary" type="submit" disabled={savingFollowup}>
+                {savingFollowup ? 'Saving...' : 'Save Follow-up'}
+              </Button>
+            </div>
+          </form>
+        </Modal>
+      )}
     </div>
   )
 }
