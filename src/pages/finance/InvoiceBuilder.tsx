@@ -4,7 +4,7 @@ import {
   ArrowLeft, Save, Plus, Trash2, Building2, Calendar, FileText,
   Calculator, AlertCircle, Printer, Eye, Palette, ChevronDown,
   CheckCircle2, Phone, Mail, Hash, X, Landmark, Receipt, FileDown,
-  RefreshCw, Truck, Info
+  RefreshCw, Truck, Info, Search
 } from 'lucide-react';
 import { printElement } from '@/lib/printElement';
 import { exportToPdf } from '@/lib/exportToPdf';
@@ -12,10 +12,11 @@ import { exportInvoiceToExcel } from '@/lib/exportInvoiceToExcel';
 import { FileSpreadsheet } from 'lucide-react';
 import { GlassCard } from '@/components/ui/GlassCard';
 import { Button } from '@/components/ui/Button';
+import { Modal } from '@/components/ui/Modal';
 import { SearchableSelect } from '@/components/ui/SearchableSelect';
 import { CustomerAutocomplete } from '@/components/ui/CustomerAutocomplete';
 import { ProductAutocomplete } from '@/components/ui/ProductAutocomplete';
-import { useCustomers, useLeads, useInventory } from '@/hooks/useData';
+import { useCustomers, useLeads, useInventory, useFinishedGoodsOrders, useInvoices } from '@/hooks/useData';
 import { useTaxes, useTaxProfiles } from '@/hooks/useFinance';
 import { useAuth } from '@/contexts/AuthContext';
 import { createInvoice, updateInvoice, fetchPaymentReceipts } from '@/lib/api';
@@ -46,6 +47,8 @@ export const InvoiceBuilder: React.FC = () => {
   const { data: taxRates } = useTaxes();
   const { data: taxProfiles } = useTaxProfiles();
   const { data: inventory } = useInventory();
+  const { data: allSalesOrders = [] } = useFinishedGoodsOrders();
+  const { data: allInvoices = [] } = useInvoices();
   const { toast, showError } = useDialog();
 
   const [docNo, setDocNo] = useState('');
@@ -111,16 +114,23 @@ export const InvoiceBuilder: React.FC = () => {
   const [loadedSourceOrder, setLoadedSourceOrder] = useState<any | null>(null);
   const [loadedSourceQuote, setLoadedSourceQuote] = useState<any | null>(null);
   const [orderDispatchesList, setOrderDispatchesList] = useState<any[]>([]);
-  const [selectedDispatchId, setSelectedDispatchId] = useState<string>('');
+  const [selectedDispatchIds, setSelectedDispatchIds] = useState<string[]>([]);
+  const [gatePassPickerOpen, setGatePassPickerOpen] = useState(false);
+  const [allGatePasses, setAllGatePasses] = useState<any[]>([]);
+  const [loadingGatePasses, setLoadingGatePasses] = useState(false);
+  const [gatePassSearch, setGatePassSearch] = useState('');
+  const [pickedGatePassIds, setPickedGatePassIds] = useState<string[]>([]);
+  const [showAllGatePassCustomers, setShowAllGatePassCustomers] = useState(false);
 
   const [searchParams] = useSearchParams();
   const paramOrderId = searchParams.get('orderId');
   const paramQuoteId = searchParams.get('quoteId');
   const paramEditInvoiceId = searchParams.get('editInvoiceId') || searchParams.get('invoiceId') || searchParams.get('edit');
   const paramDispatchNo = searchParams.get('dispatchNo') || searchParams.get('gatePassId') || searchParams.get('dn');
+  const paramDispatchNos = searchParams.get('dispatchNos') || '';
 
   useEffect(() => {
-    if (!paramOrderId && !paramQuoteId && !paramEditInvoiceId) return;
+    if (!paramOrderId && !paramQuoteId && !paramEditInvoiceId && !paramDispatchNos && !paramDispatchNo) return;
 
     let isMounted = true;
 
@@ -273,22 +283,31 @@ export const InvoiceBuilder: React.FC = () => {
             }
             if (isMounted) setOrderDispatchesList(parsedDispatches);
 
-            // Match specific dispatch if requested via URL param
-            const activeDp = (paramDispatchNo && parsedDispatches.length > 0)
-              ? parsedDispatches.find((d: any) => 
-                  d.gatePassId === paramDispatchNo || 
-                  d.dispatchNo === paramDispatchNo || 
-                  d.id === paramDispatchNo
-                )
-              : null;
+            // Match specific dispatch(es) if requested via URL param
+            const requestedDpList = (paramDispatchNos || paramDispatchNo || '')
+              .split(',')
+              .map(s => s.trim())
+              .filter(Boolean);
 
-            const dpNo = activeDp
-              ? (activeDp.gatePassId || activeDp.dispatchNo || activeDp.id)
-              : (paramDispatchNo || ord.gatePassNo || ord.gatePassId || ord.dispatchNo || '');
+            const matchedDpsFromUrl = (requestedDpList.length > 0 && parsedDispatches.length > 0)
+              ? parsedDispatches.filter((d: any) =>
+                  requestedDpList.includes(d.gatePassId) ||
+                  requestedDpList.includes(d.dispatchNo) ||
+                  requestedDpList.includes(d.id)
+                )
+              : [];
+
+            const activeDp = matchedDpsFromUrl.length === 1 ? matchedDpsFromUrl[0] : null;
+
+            const dpNo = matchedDpsFromUrl.length > 0
+              ? matchedDpsFromUrl.map((d: any) => d.gatePassId || d.dispatchNo || d.id).filter(Boolean).join(', ')
+              : (paramDispatchNos || paramDispatchNo || ord.gatePassNo || ord.gatePassId || ord.dispatchNo || '');
 
             if (dpNo) {
               setDispatchNo(dpNo);
-              if (activeDp) setSelectedDispatchId(activeDp.gatePassId || activeDp.dispatchNo || activeDp.id);
+              if (matchedDpsFromUrl.length > 0) {
+                setSelectedDispatchIds(matchedDpsFromUrl.map((d: any) => d.gatePassId || d.dispatchNo || d.id).filter(Boolean));
+              }
             } else {
               try {
                 const gpRes = await fetch(`${import.meta.env.VITE_API_URL || '/api'}/gate-passes`);
@@ -400,10 +419,10 @@ export const InvoiceBuilder: React.FC = () => {
               resolvedDiscount = ordSubtotal > 0 ? Number(((expectedDiscountAmount / ordSubtotal) * 100).toFixed(2)) : 0;
             }
 
-            // In case of a partial dispatch note, proportion the discount amount accordingly
-            if (activeDp && Number(ord.qty || 1) > 0 && resolvedDiscountType === 'amount' && Number(resolvedDiscountAmount) > 0) {
+            // In case of partial dispatch note(s), proportion the discount amount accordingly
+            if (matchedDpsFromUrl.length > 0 && Number(ord.qty || 1) > 0 && resolvedDiscountType === 'amount' && Number(resolvedDiscountAmount) > 0) {
               const ordQ = Math.max(1, Number(ord.qty || 1));
-              const dpQ = Number(activeDp.dispatchedQty || 1);
+              const dpQ = matchedDpsFromUrl.reduce((s: number, d: any) => s + Number(d.dispatchedQty || 1), 0);
               const ratio = Math.min(1, dpQ / ordQ);
               resolvedDiscountAmount = Number((Number(resolvedDiscountAmount) * ratio).toFixed(2));
             }
@@ -412,34 +431,59 @@ export const InvoiceBuilder: React.FC = () => {
             setDiscount(resolvedDiscount);
             setDiscountAmount(resolvedDiscountAmount);
 
-            // Parse items — If specific partial dispatch is chosen, load its exact items/quantities!
-            let parsedItems: any[] = [];
-            if (activeDp && Array.isArray(activeDp.items) && activeDp.items.length > 0) {
-              parsedItems = activeDp.items;
-            } else if (ord.items) {
+            // Parse items — If specific partial dispatch(es) are chosen, load their exact items/quantities!
+            const lineItems: any[] = [];
+            let fullOrdItems: any[] = [];
+            if (ord.items) {
               try {
-                parsedItems = typeof ord.items === 'string' ? JSON.parse(ord.items) : ord.items;
+                fullOrdItems = typeof ord.items === 'string' ? JSON.parse(ord.items) : ord.items;
               } catch (e) {}
             }
 
-            const lineItems: any[] = [];
-            if (Array.isArray(parsedItems) && parsedItems.length > 0) {
-              for (const it of parsedItems) {
-                const desc = it.description || it.productName || it.desc || it.name || '';
-                // Resolve unit price from order items if missing in dispatch note
-                let resolvedPrice = Number(it.unitPrice ?? it.price ?? 0);
-                if (!resolvedPrice && ord.items) {
-                  try {
-                    const fullOrdItems = typeof ord.items === 'string' ? JSON.parse(ord.items) : ord.items;
-                    const matchedOrdItem = (fullOrdItems || []).find((oi: any) =>
-                      (oi.productId && it.productId && oi.productId === it.productId) ||
-                      (oi.description && it.description && oi.description === it.description)
-                    );
-                    if (matchedOrdItem) resolvedPrice = Number(matchedOrdItem.unitPrice ?? matchedOrdItem.price ?? 0);
-                  } catch (e) {}
+            if (matchedDpsFromUrl.length > 0) {
+              for (const targetDp of matchedDpsFromUrl) {
+                const dpLabel = targetDp.gatePassId || targetDp.dispatchNo || targetDp.id;
+                let dpItems = targetDp.items;
+                if (typeof dpItems === 'string') {
+                  try { dpItems = JSON.parse(dpItems); } catch (e) { dpItems = []; }
                 }
-                if (!resolvedPrice && ord.unitPrice) resolvedPrice = Number(ord.unitPrice);
+                if (Array.isArray(dpItems) && dpItems.length > 0) {
+                  for (const it of dpItems) {
+                    const desc = it.description || it.productName || it.desc || it.name || '';
+                    let resolvedPrice = Number(it.unitPrice ?? it.price ?? 0);
+                    if (!resolvedPrice && Array.isArray(fullOrdItems) && fullOrdItems.length > 0) {
+                      const matchedOrdItem = fullOrdItems.find((oi: any) =>
+                        (oi.productId && it.productId && oi.productId === it.productId) ||
+                        (oi.description && it.description && oi.description === it.description)
+                      );
+                      if (matchedOrdItem) resolvedPrice = Number(matchedOrdItem.unitPrice ?? matchedOrdItem.price ?? 0);
+                    }
+                    if (!resolvedPrice && ord.unitPrice) resolvedPrice = Number(ord.unitPrice);
 
+                    lineItems.push({
+                      id: crypto.randomUUID(),
+                      inventoryId: it.productId || it.inventoryId || '',
+                      description: `${desc || ord.productName || 'Order Item'}${matchedDpsFromUrl.length > 1 ? ` [${dpLabel}]` : ''}`,
+                      qty: Number(it.qty) || 1,
+                      unitPrice: resolvedPrice,
+                      taxRateId: ''
+                    });
+                  }
+                } else if (ord.productName) {
+                  lineItems.push({
+                    id: crypto.randomUUID(),
+                    inventoryId: ord.productId || '',
+                    description: `${ord.productName}${ord.productSku ? ` (${ord.productSku})` : ''}${matchedDpsFromUrl.length > 1 ? ` [${dpLabel}]` : ''}`,
+                    qty: Number(targetDp.dispatchedQty) || 1,
+                    unitPrice: Number(ord.unitPrice) || 0,
+                    taxRateId: ''
+                  });
+                }
+              }
+            } else if (Array.isArray(fullOrdItems) && fullOrdItems.length > 0) {
+              for (const it of fullOrdItems) {
+                const desc = it.description || it.productName || it.desc || it.name || '';
+                const resolvedPrice = Number(it.unitPrice ?? it.price ?? ord.unitPrice ?? 0);
                 lineItems.push({
                   id: crypto.randomUUID(),
                   inventoryId: it.productId || it.inventoryId || '',
@@ -450,12 +494,11 @@ export const InvoiceBuilder: React.FC = () => {
                 });
               }
             } else if (ord.productName) {
-              const qtyToBill = activeDp ? (Number(activeDp.dispatchedQty) || 1) : (Number(ord.qty) || 1);
               lineItems.push({
                 id: crypto.randomUUID(),
                 inventoryId: ord.productId || '',
                 description: ord.productName + (ord.productSku ? ` (${ord.productSku})` : ''),
-                qty: qtyToBill,
+                qty: Number(ord.qty) || 1,
                 unitPrice: Number(ord.unitPrice) || 0,
                 taxRateId: ''
               });
@@ -501,8 +544,8 @@ export const InvoiceBuilder: React.FC = () => {
             if (lineItems.length > 0) {
               setItems(lineItems);
             }
-            if (activeDp) {
-              toast(`Loaded Dispatch ${activeDp.gatePassId || activeDp.dispatchNo} (${lineItems.length} item(s)) from Sales Order ${ord.orderNo || ord.id}!`, 'success');
+            if (matchedDpsFromUrl.length > 0) {
+              toast(`Loaded ${matchedDpsFromUrl.length} dispatch note(s) (${dpNo}) from Sales Order ${ord.orderNo || ord.id}!`, 'success');
             } else {
               toast(`Loaded details and ${lineItems.length} item(s) from Sales Order ${ord.orderNo || ord.id}!`, 'success');
             }
@@ -804,6 +847,25 @@ export const InvoiceBuilder: React.FC = () => {
 
             toast(`Loaded details and ${lineItems.length} item(s) from Quotation ${qNo || q.id}!`, 'success');
           }
+        } else if (paramDispatchNos || (paramDispatchNo && !paramOrderId && !paramQuoteId)) {
+          const requestedIds = (paramDispatchNos || paramDispatchNo || '')
+            .split(',')
+            .map(s => s.trim())
+            .filter(Boolean);
+          if (requestedIds.length > 0) {
+            const gpRes = await fetch(`${import.meta.env.VITE_API_URL || '/api'}/gate-passes`);
+            if (gpRes.ok) {
+              const allGps = await gpRes.json();
+              const reqSet = new Set(requestedIds.map(s => s.toLowerCase()));
+              const chosen = (allGps || []).filter((g: any) =>
+                reqSet.has(String(g.id || '').toLowerCase()) ||
+                (g.passNo && reqSet.has(String(g.passNo).toLowerCase()))
+              );
+              if (chosen.length > 0 && isMounted) {
+                applyGatePassesToInvoice(chosen, allSalesOrders);
+              }
+            }
+          }
         }
       } catch (e) {
         console.error('Failed to pre-fill invoice:', e);
@@ -812,15 +874,14 @@ export const InvoiceBuilder: React.FC = () => {
 
     loadSourceData();
     return () => { isMounted = false; };
-  }, [paramOrderId, paramQuoteId, customers.length, leads.length]);
+  }, [paramOrderId, paramQuoteId, paramEditInvoiceId, paramDispatchNo, paramDispatchNos, customers.length, leads.length]);
 
-  // Handle switching between Full Order items and a specific Partial Dispatch
-  const handleSelectDispatchForInvoice = (dpId: string) => {
-    setSelectedDispatchId(dpId);
+  // Handle toggling one or multiple dispatches into one Invoice (or reverting to Full Order)
+  const handleToggleDispatchForInvoice = (dpId: string) => {
     if (!loadedSourceOrder) return;
 
     if (dpId === 'all') {
-      // Revert to full order line items
+      setSelectedDispatchIds([]);
       setDispatchNo(loadedSourceOrder.gatePassNo || loadedSourceOrder.gatePassId || loadedSourceOrder.dispatchNo || '');
       let fullItems: any[] = [];
       try {
@@ -851,18 +912,28 @@ export const InvoiceBuilder: React.FC = () => {
       return;
     }
 
-    const targetDp = orderDispatchesList.find((d: any) =>
-      d.gatePassId === dpId || d.dispatchNo === dpId || d.id === dpId
-    );
-    if (!targetDp) return;
+    const nextIds = selectedDispatchIds.includes(dpId)
+      ? selectedDispatchIds.filter(id => id !== dpId)
+      : [...selectedDispatchIds, dpId];
 
-    setDispatchNo(targetDp.gatePassId || targetDp.dispatchNo || targetDp.id || '');
-    if (targetDp.date) setDeliveryDate(targetDp.date.slice(0, 10));
-
-    let dpItems = targetDp.items;
-    if (typeof dpItems === 'string') {
-      try { dpItems = JSON.parse(dpItems); } catch (e) { dpItems = []; }
+    if (nextIds.length === 0) {
+      handleToggleDispatchForInvoice('all');
+      return;
     }
+
+    setSelectedDispatchIds(nextIds);
+
+    const selectedDps = orderDispatchesList.filter((d: any) => {
+      const key = d.gatePassId || d.dispatchNo || d.id;
+      return nextIds.includes(key);
+    });
+    if (selectedDps.length === 0) return;
+
+    const combinedDpNos = selectedDps.map((d: any) => d.gatePassId || d.dispatchNo || d.id).filter(Boolean);
+    setDispatchNo(combinedDpNos.join(', '));
+
+    const latestDate = selectedDps.map((d: any) => d.date).filter(Boolean).sort().pop();
+    if (latestDate) setDeliveryDate(String(latestDate).slice(0, 10));
 
     let fullOrdItems: any[] = [];
     try {
@@ -870,37 +941,51 @@ export const InvoiceBuilder: React.FC = () => {
     } catch (e) {}
 
     const newLines: any[] = [];
-    if (Array.isArray(dpItems) && dpItems.length > 0) {
-      for (const it of dpItems) {
-        const desc = it.description || it.productName || it.name || '';
-        let resolvedPrice = Number(it.unitPrice ?? it.price ?? 0);
-        if (!resolvedPrice) {
-          const matchedOrdItem = (fullOrdItems || []).find((oi: any) =>
-            (oi.productId && it.productId && oi.productId === it.productId) ||
-            (oi.description && it.description && oi.description === it.description)
-          );
-          if (matchedOrdItem) resolvedPrice = Number(matchedOrdItem.unitPrice ?? matchedOrdItem.price ?? 0);
-        }
-        if (!resolvedPrice && loadedSourceOrder.unitPrice) resolvedPrice = Number(loadedSourceOrder.unitPrice);
+    let totalSelectedQty = 0;
 
+    for (const targetDp of selectedDps) {
+      const dpLabel = targetDp.gatePassId || targetDp.dispatchNo || targetDp.id;
+      let dpItems = targetDp.items;
+      if (typeof dpItems === 'string') {
+        try { dpItems = JSON.parse(dpItems); } catch (e) { dpItems = []; }
+      }
+
+      if (Array.isArray(dpItems) && dpItems.length > 0) {
+        for (const it of dpItems) {
+          const desc = it.description || it.productName || it.name || '';
+          let resolvedPrice = Number(it.unitPrice ?? it.price ?? 0);
+          if (!resolvedPrice) {
+            const matchedOrdItem = (fullOrdItems || []).find((oi: any) =>
+              (oi.productId && it.productId && oi.productId === it.productId) ||
+              (oi.description && it.description && oi.description === it.description)
+            );
+            if (matchedOrdItem) resolvedPrice = Number(matchedOrdItem.unitPrice ?? matchedOrdItem.price ?? 0);
+          }
+          if (!resolvedPrice && loadedSourceOrder.unitPrice) resolvedPrice = Number(loadedSourceOrder.unitPrice);
+
+          const lineQty = Number(it.qty) || 1;
+          totalSelectedQty += lineQty;
+          newLines.push({
+            id: crypto.randomUUID(),
+            inventoryId: it.productId || it.inventoryId || '',
+            description: `${desc || loadedSourceOrder.productName || 'Order Item'}${selectedDps.length > 1 ? ` [${dpLabel}]` : ''}`,
+            qty: lineQty,
+            unitPrice: resolvedPrice,
+            taxRateId: ''
+          });
+        }
+      } else {
+        const lineQty = Number(targetDp.dispatchedQty) || 1;
+        totalSelectedQty += lineQty;
         newLines.push({
           id: crypto.randomUUID(),
-          inventoryId: it.productId || it.inventoryId || '',
-          description: desc || loadedSourceOrder.productName || 'Order Item',
-          qty: Number(it.qty) || 1,
-          unitPrice: resolvedPrice,
+          inventoryId: loadedSourceOrder.productId || '',
+          description: `${loadedSourceOrder.productName}${loadedSourceOrder.productSku ? ` (${loadedSourceOrder.productSku})` : ''}${selectedDps.length > 1 ? ` [${dpLabel}]` : ''}`,
+          qty: lineQty,
+          unitPrice: Number(loadedSourceOrder.unitPrice) || 0,
           taxRateId: ''
         });
       }
-    } else {
-      newLines.push({
-        id: crypto.randomUUID(),
-        inventoryId: loadedSourceOrder.productId || '',
-        description: loadedSourceOrder.productName + (loadedSourceOrder.productSku ? ` (${loadedSourceOrder.productSku})` : ''),
-        qty: Number(targetDp.dispatchedQty) || 1,
-        unitPrice: Number(loadedSourceOrder.unitPrice) || 0,
-        taxRateId: ''
-      });
     }
 
     if (newLines.length > 0) {
@@ -910,13 +995,140 @@ export const InvoiceBuilder: React.FC = () => {
           setDiscount(loadedSourceOrder.discount);
         } else {
           const totalOrdQty = Math.max(1, Number(loadedSourceOrder.qty || 1));
-          const dpQty = Number(targetDp.dispatchedQty || 1);
-          const ratio = Math.min(1, dpQty / totalOrdQty);
+          const ratio = Math.min(1, totalSelectedQty / totalOrdQty);
           setDiscountAmount(Number(((Number(loadedSourceOrder.discountAmount || loadedSourceOrder.discount) * ratio)).toFixed(2)));
         }
       }
-      toast(`Switched line items to Dispatch ${targetDp.gatePassId || targetDp.dispatchNo}!`, 'success');
+      toast(`Loaded ${selectedDps.length} dispatch note${selectedDps.length > 1 ? 's' : ''}: ${combinedDpNos.join(', ')}`, 'success');
     }
+  };
+
+  const openGatePassPicker = async () => {
+    setGatePassPickerOpen(true);
+    setLoadingGatePasses(true);
+    setGatePassSearch('');
+    const existingIds = dispatchNo
+      ? dispatchNo.split(',').map(s => s.trim()).filter(Boolean)
+      : [];
+    setPickedGatePassIds(existingIds);
+    try {
+      const res = await fetch(`${import.meta.env.VITE_API_URL || '/api'}/gate-passes`);
+      if (res.ok) {
+        const rows = await res.json();
+        setAllGatePasses(Array.isArray(rows) ? rows : []);
+      }
+    } catch (e) {
+      toast('Failed to load gate passes', 'error');
+    } finally {
+      setLoadingGatePasses(false);
+    }
+  };
+
+  const applyGatePassesToInvoice = (chosen: any[], ordersSource: any[]) => {
+    if (!chosen || chosen.length === 0) return;
+
+    const custIds = new Set(chosen.map((g: any) => String(g.customerId || '').trim()).filter(Boolean));
+    if (custIds.size > 1) {
+      toast('Selected dispatch notes belong to different customers!', 'error');
+      return;
+    }
+
+    const newLines: any[] = [];
+    const dpNos: string[] = [];
+    const soNos = new Set<string>(orderNo ? orderNo.split(',').map(s => s.trim()).filter(Boolean) : []);
+    const quoNos = new Set<string>(quotationNo ? quotationNo.split(',').map(s => s.trim()).filter(Boolean) : []);
+    const poNos = new Set<string>(poNo ? poNo.split(',').map(s => s.trim()).filter(Boolean) : []);
+
+    for (const gp of chosen) {
+      const gpRef = gp.passNo || gp.id;
+      dpNos.push(gpRef);
+      if (gp.orderNo) soNos.add(String(gp.orderNo).trim());
+      if (gp.displayQuoNo || gp.quoNo) quoNos.add(String(gp.displayQuoNo || gp.quoNo).trim());
+
+      const matchedOrder = (ordersSource || []).find((o: any) =>
+        (gp.orderId && String(o.id) === String(gp.orderId)) ||
+        (gp.orderNo && o.orderNo && String(o.orderNo).trim().toLowerCase() === String(gp.orderNo).trim().toLowerCase())
+      );
+
+      if (matchedOrder?.quotationNo) quoNos.add(String(matchedOrder.quotationNo).trim());
+      const ordPo = matchedOrder?.customerPoNo || matchedOrder?.poNo || matchedOrder?.customerPo || matchedOrder?.clientPo;
+      if (ordPo) poNos.add(String(ordPo).trim());
+
+      let ordItems: any[] = [];
+      if (matchedOrder?.items) {
+        try {
+          ordItems = typeof matchedOrder.items === 'string' ? JSON.parse(matchedOrder.items) : matchedOrder.items;
+        } catch {}
+      }
+
+      let gpItems: any[] = [];
+      if (gp.items) {
+        try {
+          gpItems = typeof gp.items === 'string' ? JSON.parse(gp.items) : gp.items;
+        } catch {}
+      }
+
+      if (Array.isArray(gpItems) && gpItems.length > 0) {
+        for (const it of gpItems) {
+          const desc = it.description || it.items || it.desc || it.productName || 'Dispatched Item';
+          let resolvedPrice = Number(it.unitPrice ?? it.price ?? 0);
+          if (!resolvedPrice && ordItems.length > 0) {
+            const m = ordItems.find((oi: any) =>
+              (oi.productId && it.productId && oi.productId === it.productId) ||
+              (oi.description && desc && oi.description.toLowerCase() === desc.toLowerCase())
+            );
+            if (m) resolvedPrice = Number(m.unitPrice ?? m.price ?? 0);
+          }
+          if (!resolvedPrice && matchedOrder?.unitPrice) resolvedPrice = Number(matchedOrder.unitPrice);
+
+          newLines.push({
+            id: crypto.randomUUID(),
+            inventoryId: it.productId || it.inventoryId || '',
+            description: chosen.length > 1 ? `${desc} [${gpRef}]` : desc,
+            hsCode: '8473-30-90',
+            countryOfOrigin: 'Sri Lanka',
+            qty: Number(it.qty) || 1,
+            unitPrice: resolvedPrice,
+            taxRateId: ''
+          });
+        }
+      } else if (matchedOrder?.productName) {
+        newLines.push({
+          id: crypto.randomUUID(),
+          inventoryId: matchedOrder.productId || '',
+          description: chosen.length > 1 ? `${matchedOrder.productName} [${gpRef}]` : matchedOrder.productName,
+          hsCode: '8473-30-90',
+          countryOfOrigin: 'Sri Lanka',
+          qty: Number(matchedOrder.qty) || 1,
+          unitPrice: Number(matchedOrder.unitPrice) || 0,
+          taxRateId: ''
+        });
+      }
+    }
+
+    setDispatchNo(dpNos.join(', '));
+    if (soNos.size > 0) setOrderNo(Array.from(soNos).join(', '));
+    if (quoNos.size > 0) setQuotationNo(Array.from(quoNos).join(', '));
+    if (poNos.size > 0) setPoNo(Array.from(poNos).join(', '));
+    if (!customerId && chosen[0]?.customerId) setCustomerId(chosen[0].customerId);
+
+    const latestDate = chosen.map((g: any) => g.issuedDate || g.createdAt || g.date).filter(Boolean).sort().pop();
+    if (latestDate) setDeliveryDate(String(latestDate).slice(0, 10));
+
+    if (newLines.length > 0) setItems(newLines);
+    toast(`Combined ${chosen.length} dispatch note${chosen.length > 1 ? 's' : ''} (${dpNos.join(', ')}) into invoice!`, 'success');
+  };
+
+  const handleLoadPickedGatePasses = () => {
+    if (pickedGatePassIds.length === 0) {
+      toast('Select at least one Dispatch Note / Gate Pass', 'error');
+      return;
+    }
+    const chosen = allGatePasses.filter((gp: any) => pickedGatePassIds.includes(gp.id));
+    if (chosen.length === 0) return;
+
+    applyGatePassesToInvoice(chosen, allSalesOrders);
+    setGatePassPickerOpen(false);
   };
 
   // Auto-fill dispatch / gate pass number if quotationNo or orderNo is entered and dispatchNo is empty
@@ -2133,8 +2345,18 @@ export const InvoiceBuilder: React.FC = () => {
                     <input type="text" value={quotationNo} onChange={e => setQuotationNo(e.target.value)} placeholder="AHSQ-..." className={docInputClass} />
                   </div>
                   <div>
-                    <label className="block text-[10px] font-bold text-muted uppercase mb-1">Dispatch No</label>
-                    <input type="text" value={dispatchNo} onChange={e => setDispatchNo(e.target.value)} placeholder="DN-..." className={docInputClass} />
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-[10px] font-bold text-muted uppercase">Dispatch No</label>
+                      <button
+                        type="button"
+                        onClick={openGatePassPicker}
+                        className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline flex items-center gap-0.5 cursor-pointer"
+                        title="Pick 1 or more Dispatch Notes / Gate Passes to combine into this invoice"
+                      >
+                        <Truck size={10} /> Pick Multi
+                      </button>
+                    </div>
+                    <input type="text" value={dispatchNo} onChange={e => setDispatchNo(e.target.value)} placeholder="DN-1001, DN-1002..." className={docInputClass} />
                   </div>
                   <div>
                     <label className="block text-[10px] font-bold text-muted uppercase mb-1">Order No (SO)</label>
@@ -2275,26 +2497,58 @@ export const InvoiceBuilder: React.FC = () => {
                 <span className="text-[10px] font-mono text-muted">{items.length} line{items.length !== 1 ? 's' : ''}</span>
               </div>
 
-              {/* Partial Dispatch Billing Quick-Selector */}
-              {orderDispatchesList.length > 0 && (
-                <div className="flex items-center gap-2 bg-surface2/60 border border-theme-subtle/80 px-2.5 py-1 text-xs">
-                  <span className="text-[10.5px] font-bold text-muted uppercase tracking-wider flex items-center gap-1">
-                    <Truck size={12} className="text-emerald-500" /> Dispatch Scope:
-                  </span>
-                  <select
-                    value={selectedDispatchId || 'all'}
-                    onChange={e => handleSelectDispatchForInvoice(e.target.value)}
-                    className="bg-surface text-primary border border-theme-subtle px-2 py-0.5 text-xs font-semibold outline-none focus:border-blue-500"
-                  >
-                    <option value="all">Full Sales Order (All Items)</option>
-                    {orderDispatchesList.map((dp: any, idx: number) => (
-                      <option key={dp.id || idx} value={dp.gatePassId || dp.dispatchNo || dp.id}>
-                        {dp.gatePassId || dp.dispatchNo || `Dispatch #${idx + 1}`} ({dp.dispatchedQty} pcs{dp.date ? ` - ${String(dp.date).slice(0, 10)}` : ''})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
+              {/* Partial / Multi-Dispatch Billing Quick-Selector + Gate Pass Picker */}
+              <div className="flex flex-wrap items-center gap-2">
+                {orderDispatchesList.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 bg-surface2/60 border border-theme-subtle/80 px-2.5 py-1 text-xs">
+                    <span className="text-[10.5px] font-bold text-muted uppercase tracking-wider flex items-center gap-1 mr-1">
+                      <Truck size={12} className="text-emerald-500" /> Dispatches:
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleDispatchForInvoice('all')}
+                      className={`px-2 py-0.5 text-[11px] font-semibold border transition-colors cursor-pointer ${
+                        selectedDispatchIds.length === 0
+                          ? 'bg-blue-600 text-white border-blue-600'
+                          : 'bg-surface text-muted border-theme-subtle hover:text-primary'
+                      }`}
+                    >
+                      Full SO
+                    </button>
+                    {orderDispatchesList.map((dp: any, idx: number) => {
+                      const dpKey = dp.gatePassId || dp.dispatchNo || dp.id;
+                      const isSel = selectedDispatchIds.includes(dpKey);
+                      return (
+                        <button
+                          key={dp.id || idx}
+                          type="button"
+                          onClick={() => handleToggleDispatchForInvoice(dpKey)}
+                          className={`px-2 py-0.5 text-[11px] font-mono font-semibold border transition-colors cursor-pointer flex items-center gap-1 ${
+                            isSel
+                              ? 'bg-emerald-600 text-white border-emerald-600'
+                              : 'bg-surface text-secondary border-theme-subtle hover:border-emerald-500/50 hover:text-primary'
+                          }`}
+                          title="Click to toggle dispatch note (select 2+ to combine into one invoice)"
+                        >
+                          <span>{isSel ? '✓' : '+'}</span>
+                          <span>{dpKey}</span>
+                          <span className="opacity-80">({dp.dispatchedQty} pcs)</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  icon={Truck}
+                  onClick={openGatePassPicker}
+                  className="h-7 text-[11px] px-2.5 border-emerald-500/30 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10"
+                >
+                  Pick Gate Passes (Multi)
+                </Button>
+              </div>
             </div>
 
             <div className="overflow-x-auto">
@@ -2655,6 +2909,140 @@ export const InvoiceBuilder: React.FC = () => {
           toast(`Official Advance Payment Receipt ${unboxed?.receiptNo || ''} created & credited!`, 'success');
         }}
       />
+
+      {/* Multi Gate Pass / Dispatch Note Picker Modal */}
+      <Modal
+        isOpen={gatePassPickerOpen}
+        onClose={() => setGatePassPickerOpen(false)}
+        title="Combine Multiple Dispatch Notes / Gate Passes into Invoice"
+        size="lg"
+      >
+        <div className="space-y-3 text-xs">
+          <p className="text-muted">
+            Select 1, 2, or more Dispatch Notes / Gate Passes below to combine all their dispatched items into this single invoice.
+          </p>
+
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1">
+              <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
+              <input
+                type="text"
+                value={gatePassSearch}
+                onChange={(e) => setGatePassSearch(e.target.value)}
+                placeholder="Search Gate Pass #, Sales Order #, Customer..."
+                className="w-full bg-surface border border-theme-subtle rounded-lg pl-8 pr-3 py-2 text-xs text-primary outline-none focus:border-blue-500"
+              />
+            </div>
+            {customerId && (
+              <label className="flex items-center gap-1.5 text-[11px] text-muted cursor-pointer shrink-0 select-none">
+                <input
+                  type="checkbox"
+                  checked={showAllGatePassCustomers}
+                  onChange={(e) => setShowAllGatePassCustomers(e.target.checked)}
+                  className="rounded accent-blue-600"
+                />
+                All customers
+              </label>
+            )}
+          </div>
+
+          <div className="max-h-[340px] overflow-y-auto border border-theme-subtle rounded-lg divide-y divide-theme-subtle/50">
+            {loadingGatePasses ? (
+              <div className="p-8 text-center text-muted">Loading dispatch notes...</div>
+            ) : (() => {
+              const q = gatePassSearch.trim().toLowerCase();
+              const filtered = (allGatePasses || []).filter((gp: any) => {
+                const isGoods = gp.type === 'goods_delivery' || gp.type === 'sales_delivery' || gp.orderNo || gp.orderId;
+                if (!isGoods) return false;
+                if (!showAllGatePassCustomers && customerId && gp.customerId && String(gp.customerId) !== String(customerId)) return false;
+                if (!q) return true;
+                const hay = `${gp.id || ''} ${gp.passNo || ''} ${gp.orderNo || ''} ${gp.customerCompany || ''} ${gp.customerName || ''}`.toLowerCase();
+                return hay.includes(q);
+              });
+              if (filtered.length === 0) {
+                return <div className="p-8 text-center text-muted">No matching dispatch notes found.</div>;
+              }
+              return filtered.map((gp: any) => {
+                const isChecked = pickedGatePassIds.includes(gp.id);
+                let gpItems: any[] = [];
+                try { gpItems = typeof gp.items === 'string' ? JSON.parse(gp.items) : (gp.items || []); } catch {}
+                const totalQty = Array.isArray(gpItems) ? gpItems.reduce((s: number, it: any) => s + (Number(it.qty) || 0), 0) : 0;
+                const gpRef = String(gp.passNo || gp.id || '').trim().toLowerCase();
+                const gpIdLower = String(gp.id || '').trim().toLowerCase();
+                const linkedInv = (allInvoices || []).find((inv: any) => {
+                  const st = String(inv?.status || '').toLowerCase();
+                  if (st === 'cancelled' || st === 'canceled') return false;
+                  if (inv.isProforma || inv.invoiceType === 'proforma' || inv.invoiceNo?.startsWith('PI-') || inv.id?.startsWith('PI-')) return false;
+                  const tokens = String(inv.dispatchNo || '').split(',').map((s: string) => s.trim().toLowerCase()).filter(Boolean);
+                  return tokens.includes(gpRef) || tokens.includes(gpIdLower) || inv.gatePassId === gp.id;
+                });
+                return (
+                  <label
+                    key={gp.id}
+                    className={`flex items-center justify-between gap-3 px-3.5 py-2.5 cursor-pointer transition-colors ${
+                      isChecked ? 'bg-emerald-500/10' : 'hover:bg-surface2/60'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        onChange={() =>
+                          setPickedGatePassIds(prev =>
+                            prev.includes(gp.id) ? prev.filter(id => id !== gp.id) : [...prev, gp.id]
+                          )
+                        }
+                        className="rounded accent-emerald-600"
+                      />
+                      <div className="min-w-0">
+                        <div className="font-mono font-bold text-primary flex items-center gap-2 flex-wrap">
+                          <span>{gp.id}</span>
+                          {gp.orderNo && (
+                            <span className="text-[10px] px-1.5 py-0.5 bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20">
+                              SO: {gp.orderNo}
+                            </span>
+                          )}
+                          {linkedInv && (
+                            <span className="text-[10px] px-1.5 py-0.5 bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
+                              Invoiced: {linkedInv.invoiceNo || linkedInv.id}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-muted truncate">
+                          {gp.customerCompany || gp.customerName || 'Customer'}
+                          {gpItems.length > 0 && ` • ${gpItems.length} item(s) (${totalQty} qty)`}
+                        </div>
+                      </div>
+                    </div>
+                    <span className="text-[11px] font-mono text-muted shrink-0">
+                      {gp.issuedDate || gp.createdAt ? String(gp.issuedDate || gp.createdAt).slice(0, 10) : ''}
+                    </span>
+                  </label>
+                );
+              });
+            })()}
+          </div>
+
+          <div className="flex items-center justify-between pt-2 border-t border-theme-subtle">
+            <span className="text-muted font-semibold">
+              Selected: <strong className="text-emerald-600 dark:text-emerald-400">{pickedGatePassIds.length}</strong> dispatch note(s)
+            </span>
+            <div className="flex gap-2">
+              <Button variant="ghost" type="button" onClick={() => setGatePassPickerOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                type="button"
+                onClick={handleLoadPickedGatePasses}
+                disabled={pickedGatePassIds.length === 0}
+              >
+                Combine into Invoice ({pickedGatePassIds.length})
+              </Button>
+            </div>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 };

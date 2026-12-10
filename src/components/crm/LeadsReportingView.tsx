@@ -1,8 +1,9 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
   BarChart3, Calendar, CheckCircle2, Clock, Download, Filter,
   Flame, Printer, Trophy, Users, XCircle, Eye, RefreshCw,
-  TrendingUp, AlertTriangle, Layers, Target, Search, FileText, BellPlus
+  TrendingUp, AlertTriangle, Layers, Target, Search, FileText, BellPlus,
+  Building2, ChevronDown, ChevronRight
 } from 'lucide-react'
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid,
@@ -14,9 +15,11 @@ import { Button } from '@/components/ui/Button'
 import { Modal } from '@/components/ui/Modal'
 import { UsdLkrHint } from '@/components/ui/UsdLkrHint'
 import { formatCurrency, formatDate } from '@/lib/utils'
-import { createFollowup } from '@/lib/api'
+import { createFollowup, getUsers } from '@/lib/api'
 import { useDialog } from '@/components/ui/DialogProvider'
-import { useQuotations } from '@/hooks/useData'
+import { useQuotations, useFinishedGoodsOrders, useFollowups } from '@/hooks/useData'
+import { QuotationPrintView } from '@/components/QuotationPrintView'
+import { useSettings } from '@/contexts/SettingsContext'
 import * as XLSX from 'xlsx'
 
 interface LeadsReportingViewProps {
@@ -82,17 +85,59 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
 }) => {
   const now = useMemo(() => new Date(), [])
   const { toast } = useDialog()
+  const { settings } = useSettings()
   const { data: allQuotations = [] } = useQuotations()
+  const { data: allSalesOrders = [] } = useFinishedGoodsOrders()
+  const { data: allFollowups = [], refetch: refetchFollowups } = useFollowups()
   const [quoteAgingFilter, setQuoteAgingFilter] = useState<AgingBucket>('all')
-  const [followupQuote, setFollowupQuote] = useState<any>(null)
+  const [companyUserFilter, setCompanyUserFilter] = useState<string>('all')
+  const [companySearch, setCompanySearch] = useState<string>('')
+  const [companySortKey, setCompanySortKey] = useState<'aging' | 'value' | 'company' | 'quotes'>('aging')
+  const [companySortDir, setCompanySortDir] = useState<'asc' | 'desc'>('desc')
+  const [expandedCompanies, setExpandedCompanies] = useState<Record<string, boolean>>({})
+  const [previewQuote, setPreviewQuote] = useState<any>(null)
+  const [apiUsers, setApiUsers] = useState<any[]>([])
+
+  useEffect(() => {
+    let mounted = true
+    getUsers()
+      .then((rows) => {
+        if (mounted && Array.isArray(rows)) setApiUsers(rows)
+      })
+      .catch(() => {})
+    return () => { mounted = false }
+  }, [])
+  const [followupTarget, setFollowupTarget] = useState<{
+    label: string
+    relatedType: 'Lead' | 'Quotation' | 'Customer'
+    relatedId: string
+    leadId?: string
+    customerId?: string
+    company?: string
+    assignedTo?: string
+  } | null>(null)
   const [followupForm, setFollowupForm] = useState({
     title: '',
     type: 'Call',
     dueDate: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
     priority: 'medium',
+    assignedTo: '',
     notes: ''
   })
   const [savingFollowup, setSavingFollowup] = useState(false)
+  const [datePreset, setDatePreset] = useState<DatePreset>('this_month')
+  const [startDate, setStartDate] = useState<string>(() => {
+    const d = new Date()
+    return toLocalISO(new Date(d.getFullYear(), d.getMonth(), 1))
+  })
+  const [endDate, setEndDate] = useState<string>(() => toLocalISO(new Date()))
+  const [selectedUser, setSelectedUser] = useState<string>('all')
+  const [selectedStage, setSelectedStage] = useState<string>('all')
+  const [selectedSource, setSelectedSource] = useState<string>('all')
+  const [selectedPriority, setSelectedPriority] = useState<string>('all')
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
+  const [agingFilter, setAgingFilter] = useState<AgingBucket>('all')
+  const [searchQuery, setSearchQuery] = useState<string>('')
 
   const pendingQuotations = useMemo(() => {
     const doneStatuses = new Set(['po received', 'without po', 'rejected', 'cancelled', 'won', 'converted', 'in production'])
@@ -149,19 +194,164 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
     })
     return map
   }, [allQuotations, leads])
-  const [datePreset, setDatePreset] = useState<DatePreset>('this_month')
-  const [startDate, setStartDate] = useState<string>(() => {
-    const d = new Date()
-    return toLocalISO(new Date(d.getFullYear(), d.getMonth(), 1))
-  })
-  const [endDate, setEndDate] = useState<string>(() => toLocalISO(new Date()))
-  const [selectedUser, setSelectedUser] = useState<string>('all')
-  const [selectedStage, setSelectedStage] = useState<string>('all')
-  const [selectedSource, setSelectedSource] = useState<string>('all')
-  const [selectedPriority, setSelectedPriority] = useState<string>('all')
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
-  const [agingFilter, setAgingFilter] = useState<AgingBucket>('all')
-  const [searchQuery, setSearchQuery] = useState<string>('')
+
+  // Sales Orders lookup: identify leads & quotations that already have an active Sales Order
+  const { soQuoteKeys, soLeadIds } = useMemo(() => {
+    const qKeys = new Set<string>()
+    const lIds = new Set<string>()
+    ;(allSalesOrders || []).forEach((so: any) => {
+      const st = String(so.status || '').trim().toLowerCase()
+      if (st === 'cancelled' || st === 'canceled') return
+      if (so.quoteId) qKeys.add(String(so.quoteId).trim().toLowerCase())
+      if (so.quotationId) qKeys.add(String(so.quotationId).trim().toLowerCase())
+      if (so.quotationNo) qKeys.add(String(so.quotationNo).trim().toLowerCase())
+      if (so.leadId) lIds.add(String(so.leadId).trim())
+    })
+    return { soQuoteKeys: qKeys, soLeadIds: lIds }
+  }, [allSalesOrders])
+
+  // Pending follow-ups count lookup by relatedId / leadId
+  const pendingFollowupsMap = useMemo(() => {
+    const map = new Map<string, number>()
+    ;(allFollowups || []).forEach((f: any) => {
+      const st = String(f.status || 'Pending').toLowerCase()
+      if (st === 'completed' || st === 'done' || st === 'cancelled') return
+      ;[f.relatedId, f.leadId, f.customerId].filter(Boolean).forEach((k: any) => {
+        const key = String(k)
+        map.set(key, (map.get(key) || 0) + 1)
+      })
+    })
+    return map
+  }, [allFollowups])
+
+  // Company-wise Leads & Quotations without Sales Orders (Not-Won Leads & Open Quotations)
+  const companyWiseUnconverted = useMemo(() => {
+    const groups = new Map<
+      string,
+      {
+        key: string
+        company: string
+        customerId?: string
+        leads: any[]
+        quotations: any[]
+        owners: Set<string>
+        totalValue: number
+        maxAgeDays: number
+        pendingFollowups: number
+      }
+    >()
+
+    const ensureGroup = (rawCompany: string, customerId?: string) => {
+      const display = (rawCompany || '').trim() || 'Walk-in / No Company'
+      const key = display.toLowerCase()
+      if (!groups.has(key)) {
+        groups.set(key, {
+          key,
+          company: display,
+          customerId,
+          leads: [],
+          quotations: [],
+          owners: new Set<string>(),
+          totalValue: 0,
+          maxAgeDays: 0,
+          pendingFollowups: 0,
+        })
+      }
+      const g = groups.get(key)!
+      if (!g.customerId && customerId) g.customerId = customerId
+      return g
+    }
+
+    const activeUserFilter = companyUserFilter !== 'all' ? companyUserFilter : (selectedUser !== 'all' ? selectedUser : 'all')
+    const qLower = companySearch.trim().toLowerCase()
+
+    // Open Quotations (quoted leads) with NO Sales Order
+    const closedQuoteStatuses = new Set(['cancelled', 'canceled', 'rejected', 'po received', 'in production', 'converted', 'won'])
+    ;(allQuotations || []).forEach((q: any) => {
+      if (q.deletedAt) return
+      if (q.type === 'draft' || q.type === 'product_draft') return
+      const st = String(q.status || 'Draft').trim().toLowerCase()
+      if (closedQuoteStatuses.has(st)) return
+
+      let parsed: any = {}
+      try { parsed = typeof q.data === 'string' ? JSON.parse(q.data || '{}') : (q.data || {}) } catch {}
+      const quoNo = q.quotationNo || parsed?.quotationNo || q.docNo || q.id
+      const qIdKey = String(q.id || '').trim().toLowerCase()
+      const qNoKey = String(quoNo || '').trim().toLowerCase()
+      if ((qIdKey && soQuoteKeys.has(qIdKey)) || (qNoKey && soQuoteKeys.has(qNoKey))) return
+      if (q.customerPoNo && q.customerPoNo !== 'PO PENDING') return
+
+      const matchedLead = leads.find((l: any) => l.id === q.leadId)
+      const owner = (q.createdBy || q.salesPerson || matchedLead?.assignedTo || matchedLead?.ownerName || 'Unassigned').trim()
+      if (activeUserFilter !== 'all' && owner !== activeUserFilter) return
+
+      const companyName = (q.leadCompany || matchedLead?.company || parsed?.customerCompany || q.leadName || matchedLead?.name || parsed?.customerName || 'Walk-in / No Company').trim()
+      if (qLower) {
+        const hay = `${companyName} ${quoNo} ${owner} ${q.leadName || ''} ${matchedLead?.name || ''}`.toLowerCase()
+        if (!hay.includes(qLower)) return
+      }
+
+      const dRaw = q.date || q.createdAt
+      const dObj = dRaw ? new Date(dRaw) : null
+      const ageDays = dObj && !isNaN(dObj.getTime()) ? Math.max(0, Math.floor((now.getTime() - dObj.getTime()) / 86400000)) : 0
+      const amt = Number(q.totalAmount) || 0
+      const quoteCurrency = q.currency || parsed?.currency || currency || 'LKR'
+      const fuCount = pendingFollowupsMap.get(String(q.leadId || q.id)) || 0
+
+      const g = ensureGroup(companyName, q.customerId || matchedLead?.customerId)
+      g.quotations.push({
+        ...q,
+        quoNo,
+        owner,
+        ageDays,
+        amt,
+        quoteCurrency,
+        matchedLead,
+        contactDisplay: q.leadName || matchedLead?.name || parsed?.customerName || '',
+        pendingFollowups: fuCount,
+      })
+      g.owners.add(owner)
+      g.totalValue += amt
+      g.pendingFollowups += fuCount
+      if (ageDays > g.maxAgeDays) g.maxAgeDays = ageDays
+    })
+
+    return Array.from(groups.values())
+      .map((g) => ({
+        ...g,
+        ownersList: Array.from(g.owners),
+        quotations: [...g.quotations].sort((a, b) =>
+          companySortKey === 'aging' && companySortDir === 'asc'
+            ? a.ageDays - b.ageDays
+            : b.ageDays - a.ageDays
+        ),
+      }))
+      .sort((a, b) => {
+        const dir = companySortDir === 'asc' ? 1 : -1
+        if (companySortKey === 'aging') {
+          return (a.maxAgeDays - b.maxAgeDays) * dir || (b.totalValue - a.totalValue)
+        }
+        if (companySortKey === 'value') {
+          return (a.totalValue - b.totalValue) * dir
+        }
+        if (companySortKey === 'quotes') {
+          return (a.quotations.length - b.quotations.length) * dir
+        }
+        return a.company.localeCompare(b.company) * dir
+      })
+  }, [
+    leads,
+    allQuotations,
+    soQuoteKeys,
+    pendingFollowupsMap,
+    companyUserFilter,
+    selectedUser,
+    companySearch,
+    companySortKey,
+    companySortDir,
+    now,
+    currency,
+  ])
 
   const handlePresetChange = (preset: DatePreset) => {
     setDatePreset(preset)
@@ -205,6 +395,41 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
     })
     return Array.from(set).sort((a, b) => a.localeCompare(b))
   }, [leads])
+
+  const crmSalesUsers = useMemo(() => {
+    const map = new Map<string, { name: string; roleLabel: string }>()
+    const isSalesOrCrm = (u: any) => {
+      const r = `${u.role || ''} ${u.roleName || ''}`.toLowerCase()
+      return (
+        r.includes('sales') ||
+        r.includes('crm') ||
+        r.includes('marketing') ||
+        r.includes('business') ||
+        r.includes('bd') ||
+        r.includes('manager') ||
+        r.includes('executive') ||
+        r.includes('admin')
+      )
+    }
+    const matching = apiUsers.filter(isSalesOrCrm)
+    const sourceList = matching.length > 0 ? matching : apiUsers
+    sourceList.forEach((u: any) => {
+      const displayName = String(u.name || u.username || '').trim()
+      if (!displayName) return
+      const key = displayName.toLowerCase()
+      if (!map.has(key)) {
+        map.set(key, { name: displayName, roleLabel: u.roleName || u.role || '' })
+      }
+    })
+    uniqueUsers.forEach((uName) => {
+      if (!uName || uName === 'Unassigned') return
+      const key = uName.toLowerCase()
+      if (!map.has(key)) {
+        map.set(key, { name: uName, roleLabel: 'Sales / CRM' })
+      }
+    })
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name))
+  }, [apiUsers, uniqueUsers])
 
   const uniqueSources = useMemo(() => {
     const set = new Set<string>()
@@ -1084,6 +1309,300 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
         </div>
       </GlassCard>
 
+      {/* Company-wise Quoted Leads & Quotations (No Sales Order) — CRM Manager Follow-up Hub */}
+      <GlassCard className="p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <div>
+            <h3 className="text-sm font-bold text-primary flex items-center gap-2">
+              <Building2 size={16} className="text-blue-500" />
+              Company-wise Quoted Leads &amp; Quotations (No SO) ({companyWiseUnconverted.length} Companies)
+            </h3>
+            <p className="text-[11px] text-muted mt-0.5">
+              Open quotations without a Sales Order, grouped by company with creator/owner, quotation preview &amp; quick follow-up scheduling.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted" />
+              <input
+                type="text"
+                value={companySearch}
+                onChange={(e) => setCompanySearch(e.target.value)}
+                placeholder="Search company, user, quote..."
+                className="bg-surface2 border border-theme-subtle pl-7 pr-2.5 py-1 text-xs text-primary rounded-none outline-none w-48"
+              />
+            </div>
+
+            <select
+              value={companyUserFilter}
+              onChange={(e) => setCompanyUserFilter(e.target.value)}
+              className="bg-surface2 border border-theme-subtle px-2.5 py-1 text-xs text-primary rounded-none outline-none"
+              title="Filter by Salesperson / Lead Creator"
+            >
+              <option value="all">All Users (Creators)</option>
+              {uniqueUsers.map((u) => (
+                <option key={u} value={u}>
+                  {u}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {companyWiseUnconverted.length === 0 ? (
+          <div className="py-10 text-center text-xs text-muted border border-dashed border-theme-subtle rounded-lg">
+            No open quotations without a Sales Order match the current filters.
+          </div>
+        ) : (
+          <div className="space-y-2.5 max-h-[540px] overflow-y-auto pr-1">
+            {/* Sortable Column Header */}
+            <div className="sticky top-0 z-10 flex items-center justify-between gap-2 px-3.5 py-2 bg-surface border border-theme-subtle rounded-md text-[10px] font-bold uppercase tracking-wider text-muted">
+              <div className="flex items-center gap-3 min-w-0 flex-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (companySortKey === 'company') setCompanySortDir(d => d === 'asc' ? 'desc' : 'asc')
+                    else { setCompanySortKey('company'); setCompanySortDir('asc') }
+                  }}
+                  className={`flex items-center gap-1 hover:text-primary cursor-pointer ${companySortKey === 'company' ? 'text-blue-500' : ''}`}
+                >
+                  <span>Company</span>
+                  {companySortKey === 'company' && <span>{companySortDir === 'asc' ? '↑' : '↓'}</span>}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (companySortKey === 'quotes') setCompanySortDir(d => d === 'asc' ? 'desc' : 'asc')
+                    else { setCompanySortKey('quotes'); setCompanySortDir('desc') }
+                  }}
+                  className={`flex items-center gap-1 hover:text-primary cursor-pointer ${companySortKey === 'quotes' ? 'text-blue-500' : ''}`}
+                >
+                  <span>Quotes</span>
+                  {companySortKey === 'quotes' && <span>{companySortDir === 'asc' ? '↑' : '↓'}</span>}
+                </button>
+              </div>
+              <div className="flex items-center gap-4 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (companySortKey === 'value') setCompanySortDir(d => d === 'asc' ? 'desc' : 'asc')
+                    else { setCompanySortKey('value'); setCompanySortDir('desc') }
+                  }}
+                  className={`flex items-center gap-1 hover:text-primary cursor-pointer ${companySortKey === 'value' ? 'text-blue-500' : ''}`}
+                >
+                  <span>Total Value</span>
+                  {companySortKey === 'value' && <span>{companySortDir === 'asc' ? '↑' : '↓'}</span>}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (companySortKey === 'aging') setCompanySortDir(d => d === 'asc' ? 'desc' : 'asc')
+                    else { setCompanySortKey('aging'); setCompanySortDir('desc') }
+                  }}
+                  className={`flex items-center gap-1 hover:text-primary cursor-pointer min-w-[68px] justify-end ${companySortKey === 'aging' ? 'text-amber-500 font-black' : ''}`}
+                  title="Click to sort by Aging"
+                >
+                  <span>Aging</span>
+                  <span>{companySortKey === 'aging' ? (companySortDir === 'asc' ? '↑' : '↓') : '↕'}</span>
+                </button>
+                <span className="min-w-[92px] text-right">Action</span>
+              </div>
+            </div>
+
+            {companyWiseUnconverted.map((group) => {
+              const isExpanded = expandedCompanies[group.key] !== false;
+              const primaryQuote = group.quotations[0];
+
+              return (
+                <div key={group.key} className="border border-theme-subtle bg-surface2/40 rounded-lg overflow-hidden">
+                  {/* Company Header */}
+                  <div
+                    onClick={() =>
+                      setExpandedCompanies((prev) => ({
+                        ...prev,
+                        [group.key]: !isExpanded,
+                      }))
+                    }
+                    className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 bg-surface2/70 hover:bg-surface2 cursor-pointer transition-colors"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      {isExpanded ? (
+                        <ChevronDown size={14} className="text-muted shrink-0" />
+                      ) : (
+                        <ChevronRight size={14} className="text-muted shrink-0" />
+                      )}
+                      <Building2 size={14} className="text-blue-500 shrink-0" />
+                      <span className="font-bold text-xs text-primary truncate">{group.company}</span>
+                      <span className="text-[10px] px-1.5 py-0.5 bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 font-semibold">
+                        {group.quotations.length} Quote{group.quotations.length !== 1 ? 's' : ''}
+                      </span>
+                      {group.pendingFollowups > 0 && (
+                        <span className="text-[10px] px-1.5 py-0.5 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 font-semibold">
+                          {group.pendingFollowups} Scheduled
+                        </span>
+                      )}
+                      <div className="hidden md:flex items-center gap-1 ml-1">
+                        {group.ownersList.map((owner) => (
+                          <span
+                            key={owner}
+                            className="text-[10px] px-1.5 py-0.5 bg-surface border border-theme-subtle text-secondary font-medium"
+                            title={`Added / Owned by ${owner}`}
+                          >
+                            {owner}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-3 shrink-0" onClick={(e) => e.stopPropagation()}>
+                      <div className="text-right">
+                        <span className="text-xs font-mono font-bold text-primary">
+                          {formatCurrency(group.totalValue, false, currency)}
+                        </span>
+                        <span
+                          className={`ml-2 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded ${
+                            group.maxAgeDays > 30
+                              ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                              : group.maxAgeDays > 14
+                              ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                              : 'bg-surface text-muted'
+                          }`}
+                        >
+                          {group.maxAgeDays}d old
+                        </span>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        icon={BellPlus}
+                        className="h-7 text-[11px] px-2.5 text-blue-600 dark:text-blue-400 border-blue-500/30 hover:bg-blue-500/10"
+                        onClick={() => {
+                          const targetLeadId = primaryQuote?.leadId;
+                          const targetCustId = group.customerId || primaryQuote?.customerId;
+                          const defaultOwner = group.ownersList[0] || '';
+                          setFollowupTarget({
+                            label: group.company,
+                            relatedType: targetLeadId ? 'Lead' : 'Quotation',
+                            relatedId: targetLeadId || primaryQuote?.id || targetCustId || group.company,
+                            leadId: targetLeadId,
+                            customerId: targetCustId,
+                            company: group.company,
+                            assignedTo: defaultOwner,
+                          });
+                          setFollowupForm({
+                            title: `Follow up: ${group.company} (${group.quotations.length} quote${group.quotations.length !== 1 ? 's' : ''})`,
+                            type: 'Call',
+                            dueDate: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
+                            priority: group.maxAgeDays > 30 ? 'high' : 'medium',
+                            assignedTo: defaultOwner,
+                            notes: `Company: ${group.company} | Owners: ${group.ownersList.join(', ')} | Quoted, No Sales Order yet`,
+                          });
+                        }}
+                      >
+                        + Follow-up
+                      </Button>
+                    </div>
+                  </div>
+
+                  {/* Expanded Details: Quotations under this Company */}
+                  {isExpanded && (
+                    <div className="divide-y divide-theme-subtle/50 bg-surface/60 text-xs">
+                      {group.quotations.map((q: any) => (
+                        <div key={`quote-${q.id}`} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 hover:bg-surface2/40">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="text-[9.5px] font-bold uppercase px-1.5 py-0.5 bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/25 shrink-0">
+                              Quote
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setPreviewQuote(q)}
+                              className="font-mono font-bold text-primary hover:text-blue-500 underline decoration-dotted underline-offset-2"
+                              title="Click to preview quotation"
+                            >
+                              {q.quoNo}
+                            </button>
+                            {q.contactDisplay && (
+                              <span className="text-secondary truncate">{q.contactDisplay}</span>
+                            )}
+                            <Badge className="rounded-none text-[10px] uppercase bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/25">
+                              {q.status || 'Draft'}
+                            </Badge>
+                            <span className="text-[10.5px] text-muted">
+                              By: <strong className="text-secondary">{q.owner}</strong>
+                            </span>
+                            {q.pendingFollowups > 0 && (
+                              <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold">
+                                ({q.pendingFollowups} follow-up{q.pendingFollowups > 1 ? 's' : ''})
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="font-mono text-primary font-semibold">
+                              {formatCurrency(q.amt, false, q.quoteCurrency)}
+                            </span>
+                            <span
+                              className={`text-[10.5px] font-mono font-bold px-1.5 py-0.5 rounded min-w-[44px] text-center ${
+                                q.ageDays > 30
+                                  ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                                  : q.ageDays > 14
+                                  ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                                  : 'bg-surface2 text-muted'
+                              }`}
+                              title={`Quotation age: ${q.ageDays} days`}
+                            >
+                              {q.ageDays}d
+                            </span>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              icon={Eye}
+                              className="h-6 text-[10.5px] px-2 text-blue-600 dark:text-blue-400 hover:bg-blue-500/10"
+                              onClick={() => setPreviewQuote(q)}
+                              title="Preview Quotation"
+                            >
+                              Preview
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              icon={BellPlus}
+                              className="h-6 text-[10.5px] px-2 text-amber-600 dark:text-amber-400 hover:bg-amber-500/10"
+                              onClick={() => {
+                                setFollowupTarget({
+                                  label: `${q.quoNo} (${group.company})`,
+                                  relatedType: q.leadId ? 'Lead' : 'Quotation',
+                                  relatedId: q.leadId || q.id,
+                                  leadId: q.leadId || undefined,
+                                  customerId: q.customerId || undefined,
+                                  company: group.company,
+                                  assignedTo: q.owner,
+                                });
+                                setFollowupForm({
+                                  title: `Follow up: ${q.quoNo} (${group.company})`,
+                                  type: 'Call',
+                                  dueDate: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
+                                  priority: q.ageDays > 30 ? 'high' : 'medium',
+                                  assignedTo: q.owner,
+                                  notes: `Quotation ${q.quoNo} without SO (${q.ageDays} days old) - ${formatCurrency(q.amt, false, q.quoteCurrency)}`,
+                                });
+                              }}
+                            >
+                              Schedule
+                            </Button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </GlassCard>
+
       {/* Pending Quotations & Aging with Quick Follow-up */}
       <GlassCard className="p-5">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
@@ -1175,17 +1694,36 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
                       </span>
                     </td>
                     <td className="py-2 pl-2 text-right whitespace-nowrap">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        icon={BellPlus}
+                      <div className="inline-flex items-center gap-1.5">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          icon={Eye}
+                          onClick={() => setPreviewQuote(q)}
+                          className="h-7 text-[11px] px-2 text-blue-600 dark:text-blue-400 hover:bg-blue-500/10"
+                        >
+                          Preview
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          icon={BellPlus}
                         onClick={() => {
-                          setFollowupQuote(q)
+                          setFollowupTarget({
+                            label: `${q.quoNo} (${q.customerDisplay})`,
+                            relatedType: q.leadId ? 'Lead' : 'Quotation',
+                            relatedId: q.leadId || q.id,
+                            leadId: q.leadId || undefined,
+                            customerId: q.customerId || undefined,
+                            company: q.customerDisplay,
+                            assignedTo: q.createdBy || q.salesPerson || '',
+                          })
                           setFollowupForm({
                             title: `Follow up: ${q.quoNo} (${q.customerDisplay})`,
                             type: 'Call',
                             dueDate: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
                             priority: q.ageDays > 30 ? 'high' : 'medium',
+                            assignedTo: q.createdBy || q.salesPerson || '',
                             notes: `Pending quotation ${q.quoNo} (${q.ageDays} days old) - ${formatCurrency(Number(q.totalAmount) || 0, false, q.quoteCurrency)}`
                           })
                         }}
@@ -1193,6 +1731,7 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
                       >
                         + Follow-up
                       </Button>
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -1202,12 +1741,83 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
         </div>
       </GlassCard>
 
+      {/* Quotation Quick Preview Modal */}
+      {previewQuote && (() => {
+        let parsed: any = {}
+        try {
+          parsed = typeof previewQuote.data === 'string' ? JSON.parse(previewQuote.data || '{}') : (previewQuote.data || previewQuote)
+        } catch {
+          parsed = previewQuote
+        }
+        parsed = { ...parsed }
+        parsed.quotationNo = parsed.quotationNo || previewQuote.quotationNo || previewQuote.quoNo || previewQuote.id
+        parsed.status = previewQuote.status || parsed.status
+        const matchedLead = previewQuote.matchedLead || leads.find((l: any) => l.id === previewQuote.leadId) || null
+        const qNo = parsed.quotationNo
+
+        return (
+          <Modal
+            isOpen={Boolean(previewQuote)}
+            onClose={() => setPreviewQuote(null)}
+            title={`Quotation Preview — ${qNo}`}
+            size="2xl"
+          >
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-theme-subtle">
+                <div className="text-xs text-muted">
+                  Company: <strong className="text-primary">{previewQuote.customerDisplay || matchedLead?.company || parsed.customerCompany || '-'}</strong>
+                  {previewQuote.owner && (
+                    <span className="ml-3">By: <strong className="text-secondary">{previewQuote.owner}</strong></span>
+                  )}
+                </div>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  icon={BellPlus}
+                  onClick={() => {
+                    const companyName = previewQuote.customerDisplay || matchedLead?.company || parsed.customerCompany || 'Customer'
+                    const owner = previewQuote.owner || matchedLead?.assignedTo || ''
+                    setFollowupTarget({
+                      label: `${qNo} (${companyName})`,
+                      relatedType: previewQuote.leadId ? 'Lead' : 'Quotation',
+                      relatedId: previewQuote.leadId || previewQuote.id,
+                      leadId: previewQuote.leadId || undefined,
+                      customerId: previewQuote.customerId || undefined,
+                      company: companyName,
+                      assignedTo: owner,
+                    })
+                    setFollowupForm({
+                      title: `Follow up: ${qNo} (${companyName})`,
+                      type: 'Call',
+                      dueDate: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
+                      priority: (previewQuote.ageDays || 0) > 30 ? 'high' : 'medium',
+                      assignedTo: owner,
+                      notes: `Quotation ${qNo} (${previewQuote.ageDays || 0} days old)`,
+                    })
+                  }}
+                >
+                  Schedule Follow-up
+                </Button>
+              </div>
+              <div className="max-h-[75vh] overflow-y-auto bg-white text-black p-4 rounded border border-theme-subtle">
+                <QuotationPrintView
+                  data={parsed}
+                  type={previewQuote.type || 'main'}
+                  lead={matchedLead}
+                  settings={settings}
+                />
+              </div>
+            </div>
+          </Modal>
+        )
+      })()}
+
       {/* Quick Follow-up Modal */}
-      {followupQuote && (
+      {followupTarget && (
         <Modal
-          isOpen={Boolean(followupQuote)}
-          onClose={() => setFollowupQuote(null)}
-          title={`Schedule Follow-up — ${followupQuote.quoNo}`}
+          isOpen={Boolean(followupTarget)}
+          onClose={() => setFollowupTarget(null)}
+          title={`Schedule Follow-up — ${followupTarget.label}`}
           size="md"
         >
           <form
@@ -1221,15 +1831,17 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
                   type: followupForm.type,
                   dueDate: followupForm.dueDate,
                   priority: followupForm.priority,
+                  assignedTo: followupForm.assignedTo || followupTarget.assignedTo || undefined,
                   notes: followupForm.notes,
                   status: 'Pending',
-                  relatedType: followupQuote.leadId ? 'Lead' : 'Quotation',
-                  relatedId: followupQuote.leadId || followupQuote.id,
-                  customerId: followupQuote.customerId || undefined,
-                  leadId: followupQuote.leadId || undefined
+                  relatedType: followupTarget.relatedType,
+                  relatedId: followupTarget.relatedId,
+                  customerId: followupTarget.customerId || undefined,
+                  leadId: followupTarget.leadId || undefined
                 })
-                toast(`Follow-up scheduled for ${followupQuote.quoNo}!`, 'success')
-                setFollowupQuote(null)
+                refetchFollowups?.()
+                toast(`Follow-up scheduled for ${followupTarget.label}!`, 'success')
+                setFollowupTarget(null)
               } catch (err: any) {
                 toast(err?.message || 'Failed to create follow-up', 'error')
               } finally {
@@ -1247,7 +1859,7 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
                 className="w-full input-base"
               />
             </div>
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div>
                 <label className="block font-semibold text-secondary mb-1">Type</label>
                 <select
@@ -1283,6 +1895,25 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
                   <option value="high">High</option>
                 </select>
               </div>
+              <div>
+                <label className="block font-semibold text-secondary mb-1">Assigned To</label>
+                <select
+                  value={followupForm.assignedTo}
+                  onChange={e => setFollowupForm({ ...followupForm, assignedTo: e.target.value })}
+                  className="w-full input-base"
+                >
+                  <option value="">— Select Sales / CRM User —</option>
+                  {followupForm.assignedTo &&
+                    !crmSalesUsers.some((u) => u.name.toLowerCase() === followupForm.assignedTo.trim().toLowerCase()) && (
+                      <option value={followupForm.assignedTo}>{followupForm.assignedTo}</option>
+                    )}
+                  {crmSalesUsers.map((u) => (
+                    <option key={u.name} value={u.name}>
+                      {u.name}{u.roleLabel ? ` (${u.roleLabel})` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
             <div>
               <label className="block font-semibold text-secondary mb-1">Notes</label>
@@ -1294,7 +1925,7 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
               />
             </div>
             <div className="flex justify-end gap-2 pt-2 border-t border-theme-subtle">
-              <Button variant="ghost" type="button" onClick={() => setFollowupQuote(null)} disabled={savingFollowup}>
+              <Button variant="ghost" type="button" onClick={() => setFollowupTarget(null)} disabled={savingFollowup}>
                 Cancel
               </Button>
               <Button variant="primary" type="submit" disabled={savingFollowup}>

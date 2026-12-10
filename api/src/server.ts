@@ -628,6 +628,36 @@ function checkCanRecordInvoicePayment(req: any): boolean {
   }
 }
 
+function checkIsFinanceUser(req: any): boolean {
+  const isFinanceRole = (role?: string, roleName?: string) => {
+    const r = String(role || '').toLowerCase();
+    const rn = String(roleName || '').toLowerCase();
+    return (
+      r === 'finance' ||
+      r === 'finance_manager' ||
+      r === 'accountant' ||
+      r.includes('finance') ||
+      rn.includes('finance') ||
+      rn.includes('account')
+    );
+  };
+  try {
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      const token = authHeader.split(' ')[1];
+      const decoded: any = jwt.verify(token, JWT_SECRET);
+      if (isFinanceRole(decoded.role, decoded.roleName)) {
+        return true;
+      }
+    }
+    const roleHeader = String(req.headers['x-user-role'] || '');
+    return isFinanceRole(roleHeader, '');
+  } catch (e) {
+    const roleHeader = String(req.headers['x-user-role'] || '');
+    return isFinanceRole(roleHeader, '');
+  }
+}
+
 // -- AUTH --
 app.post('/api/auth/register', async (req, res) => {
   try {
@@ -2367,6 +2397,8 @@ async function runDatabaseSync() {
     await db.query("ALTER TABLE gate_passes MODIFY customerName TEXT");
     await db.query("ALTER TABLE gate_passes MODIFY customerCompany TEXT");
     await db.query("ALTER TABLE gate_passes MODIFY reason TEXT");
+    await db.query("ALTER TABLE invoices MODIFY COLUMN dispatchNo TEXT DEFAULT NULL").catch(() => {});
+    await db.query("ALTER TABLE invoices MODIFY COLUMN orderNo TEXT DEFAULT NULL").catch(() => {});
   } catch (err) {}
 
   // High-performance database indexing for Sales Orders, Invoices, Work Orders, and Gate Passes
@@ -12989,7 +13021,7 @@ app.put('/api/invoices/:id', async (req, res) => {
       if (updatedRows && updatedRows.length > 0) {
         const inv = updatedRows[0];
         const isProf = Boolean(inv.isProforma || inv.invoiceType === 'proforma' || inv.status === 'proforma' || String(inv.invoiceNo || '').startsWith('PI-'));
-        const isDraft = String(inv.status || '').toLowerCase() === 'draft';
+        const isDraftOrCancelled = ['draft', 'cancelled', 'canceled'].includes(String(inv.status || '').toLowerCase());
         const financialChanged =
           data.total !== undefined ||
           data.subtotal !== undefined ||
@@ -13018,7 +13050,7 @@ app.put('/api/invoices/:id', async (req, res) => {
             await db.query('DELETE FROM journal_entries WHERE id = ?', [je.id]);
           }
 
-          if (!isDraft && Number(inv.total || inv.amount || 0) > 0) {
+          if (!isDraftOrCancelled && Number(inv.total || inv.amount || 0) > 0) {
             const invTotal = Number(inv.total || inv.amount || 0);
             const taxAmt = Number(inv.taxAmount || 0);
             let invSub = Number(inv.subtotal || 0);
@@ -13117,6 +13149,203 @@ app.put('/api/invoices/:id', async (req, res) => {
   }
 });
 
+const findInvoiceByIdOrNo = async (rawId: any) => {
+  const id = decodeURIComponent(String(rawId || '')).trim();
+  if (!id) return null;
+  const cleanId = id.trim();
+  const compactId = cleanId.replace(/\s+/g, '');
+  const [rows]: any = await db.query(
+    'SELECT * FROM invoices WHERE id = ? OR invoiceNo = ? OR REPLACE(id, " ", "") = ? OR REPLACE(invoiceNo, " ", "") = ? LIMIT 1',
+    [cleanId, cleanId, compactId, compactId]
+  );
+  if (rows && rows.length > 0) return rows[0];
+  const [altRows]: any = await db.query(
+    'SELECT * FROM invoices WHERE id LIKE ? OR invoiceNo LIKE ? LIMIT 1',
+    [`%${cleanId}%`, `%${cleanId}%`]
+  );
+  return altRows && altRows.length > 0 ? altRows[0] : null;
+};
+
+const reverseInvoiceGL = async (invoice: any) => {
+  let existingPayments: any[] = [];
+  if (invoice.payments) {
+    if (Array.isArray(invoice.payments)) {
+      existingPayments = invoice.payments;
+    } else if (typeof invoice.payments === 'string' && invoice.payments.trim()) {
+      try {
+        const parsed = JSON.parse(invoice.payments);
+        if (Array.isArray(parsed)) existingPayments = parsed;
+      } catch (e) {}
+    }
+  }
+
+  const references = [invoice.id];
+  if (invoice.invoiceNo && invoice.invoiceNo !== invoice.id) {
+    references.push(invoice.invoiceNo);
+  }
+  existingPayments.forEach((p: any) => { if (p && p.id) references.push(p.id); });
+
+  if (references.length === 0) return;
+  const [jes]: any = await db.query('SELECT id FROM journal_entries WHERE reference IN (?)', [references]);
+  if (!jes || jes.length === 0) return;
+
+  const jeIds = jes.map((je: any) => je.id);
+  const [lines]: any = await db.query('SELECT accountId, debit, credit FROM journal_lines WHERE entryId IN (?)', [jeIds]);
+
+  for (const line of lines) {
+    const [accounts]: any = await db.query('SELECT type FROM chart_of_accounts WHERE id = ?', [line.accountId]);
+    if (!accounts.length) continue;
+
+    const accType = accounts[0].type;
+    const isDebitNormal = accType === 'Asset' || accType === 'Expense';
+    const balanceChange = Number(line.debit) - Number(line.credit);
+
+    if (isDebitNormal) {
+      await db.query('UPDATE chart_of_accounts SET balance = balance - ? WHERE id = ?', [balanceChange, line.accountId]);
+    } else {
+      await db.query('UPDATE chart_of_accounts SET balance = balance + ? WHERE id = ?', [balanceChange, line.accountId]);
+    }
+  }
+
+  await db.query('DELETE FROM journal_lines WHERE entryId IN (?)', [jeIds]);
+  await db.query('DELETE FROM journal_entries WHERE id IN (?)', [jeIds]);
+};
+
+const handleInvoiceCancel = async (req: any, res: any) => {
+  try {
+    if (!checkIsAdminUser(req)) {
+      return res.status(403).json({ error: 'Access denied: Only administrators can request invoice cancellation.' });
+    }
+    const rawId = req.params.id || req.body?.id || req.query.id;
+    if (!rawId) {
+      return res.status(400).json({ error: 'Invoice ID is required' });
+    }
+    const invoice = await findInvoiceByIdOrNo(rawId);
+    if (!invoice) {
+      return res.status(404).json({ error: 'Invoice not found' });
+    }
+    const currentStatus = String(invoice.status || '').toLowerCase();
+    if (currentStatus === 'cancelled' || currentStatus === 'canceled') {
+      return res.status(400).json({ error: 'Invoice is already cancelled' });
+    }
+    if (currentStatus === 'cancel_requested') {
+      return res.status(400).json({ error: 'Cancellation is already requested and awaiting Finance approval' });
+    }
+
+    const reason = String(req.body?.reason || '').trim();
+    const requestedBy = String(req.body?.cancelledBy || (req as any).user?.name || 'Admin').trim();
+    const ts = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const prevStatus = invoice.status || 'sent';
+    const cancelNote = `\n[CANCEL REQUESTED on ${ts} by ${requestedBy} | prevStatus:${prevStatus}]${reason ? `: ${reason}` : ''}`;
+    const updatedNotes = (invoice.notes || '') + cancelNote;
+
+    const invNo = invoice.invoiceNo || invoice.id;
+    await db.query(
+      'UPDATE invoices SET status = ?, notes = ? WHERE id = ? OR invoiceNo = ?',
+      ['cancel_requested', updatedNotes, invoice.id, invNo]
+    );
+
+    res.json({ success: true, id: invoice.id, invoiceNo: invNo, status: 'cancel_requested' });
+  } catch (error: any) {
+    console.error('Invoice cancel request error:', error);
+    res.status(500).json({ error: error.message || 'Internal Server Error', details: error.sqlMessage });
+  }
+};
+
+const handleInvoiceCancelApprove = async (req: any, res: any) => {
+  try {
+    if (!checkIsFinanceUser(req) && !checkIsAdminUser(req)) {
+      return res.status(403).json({ error: 'Access denied: Only Finance or Admin users can approve invoice cancellation requests.' });
+    }
+    const rawId = req.params.id || req.body?.id || req.query.id;
+    if (!rawId) {
+      return res.status(400).json({ error: 'Invoice ID is required' });
+    }
+    const invoice = await findInvoiceByIdOrNo(rawId);
+    if (!invoice) {
+      return res.status(404).json({ error: 'Invoice not found' });
+    }
+    const currentStatus = String(invoice.status || '').toLowerCase();
+    if (currentStatus !== 'cancel_requested') {
+      return res.status(400).json({ error: 'Invoice does not have a pending cancellation request' });
+    }
+
+    try {
+      await reverseInvoiceGL(invoice);
+    } catch (e) {
+      console.error('Error reversing GL on Invoice Cancellation Approval:', e);
+    }
+
+    const approvedBy = String(req.body?.approvedBy || (req as any).user?.name || 'Finance').trim();
+    const ts = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const approveNote = `\n[CANCEL APPROVED on ${ts} by ${approvedBy}]`;
+    const updatedNotes = (invoice.notes || '') + approveNote;
+
+    const invNo = invoice.invoiceNo || invoice.id;
+    await db.query(
+      'UPDATE invoices SET status = ?, notes = ? WHERE id = ? OR invoiceNo = ?',
+      ['cancelled', updatedNotes, invoice.id, invNo]
+    );
+
+    res.json({ success: true, id: invoice.id, invoiceNo: invNo, status: 'cancelled' });
+  } catch (error: any) {
+    console.error('Invoice cancel approve error:', error);
+    res.status(500).json({ error: error.message || 'Internal Server Error', details: error.sqlMessage });
+  }
+};
+
+const handleInvoiceCancelReject = async (req: any, res: any) => {
+  try {
+    if (!checkIsFinanceUser(req) && !checkIsAdminUser(req)) {
+      return res.status(403).json({ error: 'Access denied: Only Finance or Admin users can reject invoice cancellation requests.' });
+    }
+    const rawId = req.params.id || req.body?.id || req.query.id;
+    if (!rawId) {
+      return res.status(400).json({ error: 'Invoice ID is required' });
+    }
+    const invoice = await findInvoiceByIdOrNo(rawId);
+    if (!invoice) {
+      return res.status(404).json({ error: 'Invoice not found' });
+    }
+    const currentStatus = String(invoice.status || '').toLowerCase();
+    if (currentStatus !== 'cancel_requested') {
+      return res.status(400).json({ error: 'Invoice does not have a pending cancellation request' });
+    }
+
+    const notesStr = String(invoice.notes || '');
+    const match = notesStr.match(/prevStatus:([a-zA-Z0-9_-]+)/g);
+    let restoredStatus = Number(invoice.paidAmount || 0) > 0 ? 'partial' : 'sent';
+    if (match && match.length > 0) {
+      const lastMatch = match[match.length - 1];
+      const val = lastMatch.replace('prevStatus:', '').trim();
+      if (val && val.toLowerCase() !== 'cancel_requested' && val.toLowerCase() !== 'cancelled') {
+        restoredStatus = val;
+      }
+    }
+
+    const reason = String(req.body?.reason || '').trim();
+    const rejectedBy = String(req.body?.rejectedBy || (req as any).user?.name || 'Finance').trim();
+    const ts = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const rejectNote = `\n[CANCEL REJECTED on ${ts} by ${rejectedBy}]${reason ? `: ${reason}` : ''}`;
+    const updatedNotes = notesStr + rejectNote;
+
+    const invNo = invoice.invoiceNo || invoice.id;
+    await db.query(
+      'UPDATE invoices SET status = ?, notes = ? WHERE id = ? OR invoiceNo = ?',
+      [restoredStatus, updatedNotes, invoice.id, invNo]
+    );
+
+    res.json({ success: true, id: invoice.id, invoiceNo: invNo, status: restoredStatus });
+  } catch (error: any) {
+    console.error('Invoice cancel reject error:', error);
+    res.status(500).json({ error: error.message || 'Internal Server Error', details: error.sqlMessage });
+  }
+};
+
+app.post('/api/invoices/:id/cancel', handleInvoiceCancel);
+app.post('/api/invoices/:id/cancel-approve', handleInvoiceCancelApprove);
+app.post('/api/invoices/:id/cancel-reject', handleInvoiceCancelReject);
+
 const handleInvoiceDelete = async (req: any, res: any) => {
   try {
     if (!checkIsAdminUser(req)) {
@@ -13127,83 +13356,19 @@ const handleInvoiceDelete = async (req: any, res: any) => {
     if (!id) {
       return res.status(400).json({ error: 'Invoice ID is required' });
     }
-    
-    // Resilient lookup: match by id or invoiceNo with and without whitespace
-    const cleanId = id.trim();
-    const compactId = cleanId.replace(/\s+/g, '');
-    const [rows]: any = await db.query(
-      'SELECT * FROM invoices WHERE id = ? OR invoiceNo = ? OR REPLACE(id, " ", "") = ? OR REPLACE(invoiceNo, " ", "") = ? LIMIT 1', 
-      [cleanId, cleanId, compactId, compactId]
-    );
 
-    if (!rows || !rows.length) {
-      // Check partial match
-      const [altRows]: any = await db.query(
-        'SELECT * FROM invoices WHERE id LIKE ? OR invoiceNo LIKE ? LIMIT 1',
-        [`%${cleanId}%`, `%${cleanId}%`]
-      );
-      if (altRows && altRows.length > 0) {
-        rows.push(altRows[0]);
-      } else {
-        console.warn(`[Invoice Delete] Invoice "${cleanId}" not found or already deleted.`);
-        return res.json({ success: true, message: 'Invoice already deleted or not found' });
-      }
+    const invoice = await findInvoiceByIdOrNo(id);
+    if (!invoice) {
+      console.warn(`[Invoice Delete] Invoice "${id}" not found or already deleted.`);
+      return res.json({ success: true, message: 'Invoice already deleted or not found' });
     }
-    
-    const invoice = rows[0];
-    let existingPayments: any[] = [];
-    if (invoice.payments) {
-      if (Array.isArray(invoice.payments)) {
-        existingPayments = invoice.payments;
-      } else if (typeof invoice.payments === 'string' && invoice.payments.trim()) {
-        try {
-          const parsed = JSON.parse(invoice.payments);
-          if (Array.isArray(parsed)) existingPayments = parsed;
-        } catch (e) {}
-      }
+
+    try {
+      await reverseInvoiceGL(invoice);
+    } catch (e) {
+      console.error('Error reversing GL on Invoice Deletion:', e);
     }
-    
-    // References to reverse from GL
-    const references = [invoice.id];
-    if (invoice.invoiceNo && invoice.invoiceNo !== invoice.id) {
-      references.push(invoice.invoiceNo);
-    }
-    existingPayments.forEach((p: any) => { if (p && p.id) references.push(p.id); });
-    
-    // Find Journal Entries to delete
-    if (references.length > 0) {
-      const [jes]: any = await db.query('SELECT id FROM journal_entries WHERE reference IN (?)', [references]);
-      
-      if (jes.length > 0) {
-        const jeIds = jes.map((je: any) => je.id);
-        
-        // Find Journal Lines to reverse balances
-        const [lines]: any = await db.query('SELECT accountId, debit, credit FROM journal_lines WHERE entryId IN (?)', [jeIds]);
-        
-        // Generic GL Reversal
-        try {
-          for (const line of lines) {
-            const [accounts]: any = await db.query('SELECT type FROM chart_of_accounts WHERE id = ?', [line.accountId]);
-            if (!accounts.length) continue;
-            
-            const accType = accounts[0].type;
-            const isDebitNormal = accType === 'Asset' || accType === 'Expense';
-            const balanceChange = Number(line.debit) - Number(line.credit);
-            
-            if (isDebitNormal) {
-              await db.query('UPDATE chart_of_accounts SET balance = balance - ? WHERE id = ?', [balanceChange, line.accountId]);
-            } else {
-              await db.query('UPDATE chart_of_accounts SET balance = balance + ? WHERE id = ?', [balanceChange, line.accountId]);
-            }
-          }
-        } catch(e) { console.error('Error reversing GL on Invoice Deletion:', e); }
-        
-        // Delete the journal lines and entries
-        await db.query('DELETE FROM journal_lines WHERE entryId IN (?)', [jeIds]);
-        await db.query('DELETE FROM journal_entries WHERE id IN (?)', [jeIds]);
-      }
-    }
-    
+
     // Finally delete the invoice
     const invNo = invoice.invoiceNo || invoice.id;
     await db.query('DELETE FROM invoices WHERE id = ? OR invoiceNo = ? OR id = ? OR invoiceNo = ?', [invoice.id, invoice.id, invNo, invNo]);
@@ -18999,7 +19164,7 @@ app.get('/api/finance/dashboard', async (req, res) => {
     } catch (e) {}
     try {
       const [invoicesSum]: any = await db.query(
-        'SELECT SUM(total - IFNULL(paidAmount, 0)) as pendingAR FROM invoices WHERE (status IS NULL OR (status != "paid" AND status != "draft")) AND (isProforma IS NULL OR isProforma = 0) AND (invoiceNo NOT LIKE "PI-%" OR invoiceNo IS NULL)'
+        'SELECT SUM(total - IFNULL(paidAmount, 0)) as pendingAR FROM invoices WHERE (status IS NULL OR (status != "paid" AND status != "draft" AND status != "cancelled" AND status != "canceled")) AND (isProforma IS NULL OR isProforma = 0) AND (invoiceNo NOT LIKE "PI-%" OR invoiceNo IS NULL)'
       );
       pendingARFromInvoices = Number(invoicesSum?.[0]?.pendingAR || 0);
     } catch (e) {}
@@ -19027,7 +19192,7 @@ app.get('/api/finance/dashboard', async (req, res) => {
         FROM invoices
         WHERE (isProforma IS NULL OR isProforma = 0)
           AND (invoiceNo NOT LIKE 'PI-%' OR invoiceNo IS NULL)
-          AND (status IS NULL OR status != 'draft')
+          AND (status IS NULL OR status NOT IN ('draft', 'cancelled', 'canceled'))
           AND COALESCE(date, createdAt) >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH)
         GROUP BY ym
       `);
@@ -19090,7 +19255,7 @@ app.get('/api/finance/dashboard', async (req, res) => {
         FROM invoices i
         LEFT JOIN customers c ON i.customerId = c.id
         LEFT JOIN leads l ON (i.leadId = l.id OR (i.customerId = l.id AND c.id IS NULL))
-        WHERE (i.status IS NULL OR (i.status != 'paid' AND i.status != 'draft'))
+        WHERE (i.status IS NULL OR (i.status != 'paid' AND i.status != 'draft' AND i.status != 'cancelled' AND i.status != 'canceled'))
           AND (i.isProforma IS NULL OR i.isProforma = 0)
           AND (i.invoiceNo NOT LIKE 'PI-%' OR i.invoiceNo IS NULL)
           AND (i.total - COALESCE(i.paidAmount, 0)) > 0.01
@@ -19497,7 +19662,7 @@ app.get('/api/finance/reports/tax', async (req, res) => {
         FROM invoices
         WHERE (isProforma IS NULL OR isProforma = 0)
           AND (invoiceNo NOT LIKE 'PI-%' OR invoiceNo IS NULL)
-          AND (status IS NULL OR status != 'draft')
+          AND (status IS NULL OR status NOT IN ('draft', 'cancelled', 'canceled'))
       `;
       const invP: any[] = [];
       if (startDate) { invQ += ' AND DATE(date) >= ?'; invP.push(startDate); }
@@ -20095,7 +20260,7 @@ app.get('/api/finance/reports/aging', async (req, res) => {
       FROM invoices i
       LEFT JOIN customers p ON (i.customerId = p.id OR i.leadId = p.id)
       LEFT JOIN leads l ON (i.customerId = l.id OR i.leadId = l.id)
-      WHERE (i.status IS NULL OR (i.status != 'paid' AND i.status != 'draft'))
+      WHERE (i.status IS NULL OR (i.status != 'paid' AND i.status != 'draft' AND i.status != 'cancelled' AND i.status != 'canceled'))
       GROUP BY partyId, partyName 
       HAVING balance > 0
       `;
@@ -26228,7 +26393,7 @@ async function executeAITool(name: string, args: any, userCtx?: { isAdmin: boole
                            i.date, i.dueDate, i.subtotal, i.tax, i.total, i.status
                     FROM invoices i
                     LEFT JOIN customers c ON i.customerId = c.id
-                    WHERE i.status != 'paid' `;
+                    WHERE i.status NOT IN ('paid', 'cancelled', 'canceled') `;
       const invParams: any[] = [];
       if (searchTarget) {
         invSql += `AND (c.name LIKE ? OR c.company LIKE ?) `;
@@ -26250,7 +26415,7 @@ async function executeAITool(name: string, args: any, userCtx?: { isAdmin: boole
                                 i.date, i.dueDate, i.subtotal, i.tax, i.total, i.status
                          FROM invoices i
                          LEFT JOIN customers c ON i.customerId = c.id
-                         WHERE i.status != 'paid' AND (${conditions}) `;
+                         WHERE i.status NOT IN ('paid', 'cancelled', 'canceled') AND (${conditions}) `;
           if (args.overdueOnly) {
             fInvSql += `AND i.dueDate < NOW() `;
           }

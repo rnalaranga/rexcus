@@ -152,6 +152,8 @@ export interface InvoicePreviewProps {
   discountAmount?: number;
   grossAmount?: number;
   priceBasis?: 'FOB' | 'CIF' | string;
+  status?: string;
+  isCancelled?: boolean;
   [key: string]: any;
 }
 
@@ -193,6 +195,8 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
   paymentTerms,
   isProforma: isProformaProp = false,
   invoiceType = '',
+  status = '',
+  isCancelled = false,
   docTitle = '',
   isTaxInclusive = false,
   hideVatSeparately = false,
@@ -770,6 +774,7 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
       <div 
         id="invoice-preview" 
         style={{ 
+          position: 'relative',
           fontFamily: "'Inter', Arial, Helvetica, sans-serif", 
           background: '#ffffff', 
           color: '#000000', 
@@ -783,6 +788,38 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
           boxSizing: 'border-box' 
         }}
       >
+      {(isCancelled || ['cancelled', 'canceled'].includes(String(status || '').toLowerCase())) && (
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            pointerEvents: 'none',
+            zIndex: 50,
+            overflow: 'hidden',
+          }}
+        >
+          <div
+            style={{
+              transform: 'rotate(-32deg)',
+              border: '6px solid rgba(220, 38, 38, 0.35)',
+              color: 'rgba(220, 38, 38, 0.35)',
+              fontSize: '72px',
+              fontWeight: 900,
+              letterSpacing: '0.18em',
+              padding: '10px 36px',
+              borderRadius: '12px',
+              textTransform: 'uppercase',
+              userSelect: 'none',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            CANCELLED
+          </div>
+        </div>
+      )}
       {/* ── 1. HEADER: Logo on the Left, Title on the Right ── */}
       <div style={{ 
         display: 'flex', 
