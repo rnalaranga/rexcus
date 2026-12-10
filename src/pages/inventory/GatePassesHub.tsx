@@ -102,6 +102,64 @@ export const GatePassesHub: React.FC = () => {
   const { data: allInvoices = [] } = useInvoices();
   const [workOrders, setWorkOrders] = useState<any[]>([]);
   const [customerGrns, setCustomerGrns] = useState<any[]>([]);
+  const [selectedGpIds, setSelectedGpIds] = useState<string[]>([]);
+
+  const dispatchMatchesRef = useCallback((invDispatchNo: string | undefined | null, gpNo: string, gpId: string) => {
+    if (!invDispatchNo) return false;
+    const tokens = String(invDispatchNo).split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+    const a = String(gpNo || '').trim().toLowerCase();
+    const b = String(gpId || '').trim().toLowerCase();
+    return (a && tokens.includes(a)) || (b && tokens.includes(b));
+  }, []);
+
+  const isCancelledInv = useCallback((inv: any) => {
+    const st = String(inv?.status || '').toLowerCase();
+    return st === 'cancelled' || st === 'canceled';
+  }, []);
+
+  const isGpInvoiced = useCallback((gp: any) => {
+    const gpNo = gp.passNo || gp.id;
+    return allInvoices.some((inv: any) =>
+      !isCancelledInv(inv) &&
+      (!inv.isProforma && inv.invoiceType !== 'proforma' && !inv.invoiceNo?.startsWith('PI-') && !inv.id?.startsWith('PI-')) &&
+      (
+        dispatchMatchesRef(inv.dispatchNo, gpNo, gp.id) ||
+        (inv.gatePassId && (inv.gatePassId === gp.id || inv.gatePassId === gpNo))
+      )
+    );
+  }, [allInvoices, dispatchMatchesRef, isCancelledInv]);
+
+  const handleToggleGpSelect = (gpId: string) => {
+    setSelectedGpIds(prev => prev.includes(gpId) ? prev.filter(id => id !== gpId) : [...prev, gpId]);
+  };
+
+  const handleCreateCombinedInvoice = () => {
+    if (selectedGpIds.length === 0) return;
+    const selectedGps = gatePasses.filter((gp: any) => selectedGpIds.includes(gp.id));
+    if (selectedGps.length === 0) return;
+
+    const customerIds = new Set(selectedGps.map((g: any) => String(g.customerId || '').trim()).filter(Boolean));
+    if (customerIds.size > 1) {
+      toast('Selected dispatch notes belong to different customers. Please select dispatch notes for the same customer.', 'error');
+      return;
+    }
+
+    const qParam = new URLSearchParams();
+    const orderIds = new Set(selectedGps.map((g: any) => String(g.orderId || '').trim()).filter(Boolean));
+    const orderNos = new Set(selectedGps.map((g: any) => String(g.orderNo || '').trim()).filter(Boolean));
+    const dpRefs = selectedGps.map((g: any) => g.passNo || g.id).filter(Boolean);
+
+    if (orderIds.size === 1) qParam.set('orderId', Array.from(orderIds)[0]);
+    if (orderNos.size > 0) qParam.set('soNo', Array.from(orderNos).join(','));
+    if (dpRefs.length === 1) {
+      qParam.set('dispatchNo', dpRefs[0]);
+      qParam.set('gatePassId', selectedGps[0].id);
+    } else {
+      qParam.set('dispatchNos', selectedGps.map((g: any) => g.id).join(','));
+    }
+
+    navigate(`/finance/invoices/new?${qParam.toString()}`);
+  };
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -346,7 +404,7 @@ export const GatePassesHub: React.FC = () => {
 
     // 5. Linked Commercial Invoices
     const matchedInvoices = allInvoices.filter((inv: any) =>
-      (inv.dispatchNo && (inv.dispatchNo === gpNo || inv.dispatchNo === gp.id)) ||
+      dispatchMatchesRef(inv.dispatchNo, gpNo, gp.id) ||
       (matchedSo && (inv.orderNo === matchedSo.orderNo || inv.orderId === matchedSo.id)) ||
       (gp.orderNo && inv.orderNo && String(inv.orderNo).toLowerCase() === soRef)
     );
@@ -514,6 +572,39 @@ export const GatePassesHub: React.FC = () => {
         </div>
       </div>
 
+      {/* Multi-Dispatch Combined Invoice Selection Bar */}
+      {selectedGpIds.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 bg-indigo-500/10 border border-indigo-500/30 rounded-lg">
+          <div className="flex items-center gap-2 text-xs">
+            <span className="font-bold text-indigo-600 dark:text-indigo-400">
+              {selectedGpIds.length} Dispatch Note{selectedGpIds.length > 1 ? 's' : ''} Selected:
+            </span>
+            <span className="font-mono text-primary font-semibold">
+              {selectedGpIds.join(', ')}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setSelectedGpIds([])}
+              className="text-xs text-muted hover:text-primary"
+            >
+              Clear
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              icon={FileText}
+              onClick={handleCreateCombinedInvoice}
+              className="text-xs bg-indigo-600 hover:bg-indigo-700 text-white font-bold"
+            >
+              Create Combined Invoice ({selectedGpIds.length})
+            </Button>
+          </div>
+        </div>
+      )}
+
       {/* Gate Passes Table */}
       <GlassCard className="overflow-hidden p-0 border border-theme-subtle shadow-sm">
         {loading ? (
@@ -539,6 +630,9 @@ export const GatePassesHub: React.FC = () => {
             <table className="w-full text-left min-w-[1050px] border-collapse">
               <thead className="bg-surface2/60 border-b border-theme-subtle text-[11px] font-semibold text-muted uppercase tracking-wider">
                 <tr>
+                  <th className="w-9 px-3 py-3 text-center" title="Select multiple dispatch notes to combine into one invoice">
+                    ✓
+                  </th>
                   {/* Gate Pass # & Date */}
                   <th 
                     onClick={() => handleSort('id')}
@@ -651,9 +745,22 @@ export const GatePassesHub: React.FC = () => {
                   }
 
                   const custName = gp.customerCompany || gp.companyName || gp.leadCompany || gp.customerName || 'Customer Consignee';
+                  const canSelectForInvoice = gp.type === 'goods_delivery' && !isGpInvoiced(gp);
+                  const isRowSelected = selectedGpIds.includes(gp.id);
 
                   return (
-                    <tr key={gp.id} className="hover:bg-surface2/40 transition-colors">
+                    <tr key={gp.id} className={`hover:bg-surface2/40 transition-colors ${isRowSelected ? 'bg-indigo-500/5' : ''}`}>
+                      <td className="px-3 py-3 text-center">
+                        {canSelectForInvoice ? (
+                          <input
+                            type="checkbox"
+                            checked={isRowSelected}
+                            onChange={() => handleToggleGpSelect(gp.id)}
+                            title="Select to combine with other dispatch notes into one invoice"
+                            className="rounded accent-indigo-600 cursor-pointer"
+                          />
+                        ) : null}
+                      </td>
                       {/* Gate Pass # & Date */}
                       <td className="px-4 py-3">
                         <div className="flex flex-col">
@@ -758,14 +865,7 @@ export const GatePassesHub: React.FC = () => {
                       <td className="px-4 py-3 text-right">
                         <div className="flex items-center justify-end gap-1.5">
                           {(() => {
-                            const gpNo = gp.passNo || gp.id;
-                            const hasInvoice = allInvoices.some((inv: any) =>
-                              (!inv.isProforma && inv.invoiceType !== 'proforma' && !inv.invoiceNo?.startsWith('PI-') && !inv.id?.startsWith('PI-')) &&
-                              (
-                                (inv.dispatchNo && (inv.dispatchNo === gpNo || inv.dispatchNo === gp.id)) ||
-                                (inv.gatePassId && (inv.gatePassId === gp.id || inv.gatePassId === gpNo))
-                              )
-                            );
+                            const hasInvoice = isGpInvoiced(gp);
 
                             if (gp.type !== 'goods_delivery' || hasInvoice) {
                               return null;

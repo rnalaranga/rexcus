@@ -2397,6 +2397,8 @@ async function runDatabaseSync() {
     await db.query("ALTER TABLE gate_passes MODIFY customerName TEXT");
     await db.query("ALTER TABLE gate_passes MODIFY customerCompany TEXT");
     await db.query("ALTER TABLE gate_passes MODIFY reason TEXT");
+    await db.query("ALTER TABLE invoices MODIFY COLUMN dispatchNo TEXT DEFAULT NULL").catch(() => {});
+    await db.query("ALTER TABLE invoices MODIFY COLUMN orderNo TEXT DEFAULT NULL").catch(() => {});
   } catch (err) {}
 
   // High-performance database indexing for Sales Orders, Invoices, Work Orders, and Gate Passes

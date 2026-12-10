@@ -531,13 +531,16 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
       return
     }
 
-    // Find first partial dispatch that hasn't been invoiced yet
+    // Find first partial dispatch that hasn't been invoiced yet (ignore cancelled invoices)
     const unInvoicedDp = orderDispatches.find((dp: any) => {
-      const dpNo = dp.gatePassId || dp.dispatchNo || dp.id
-      return !(allInvoices || []).some((inv: any) => 
-        inv.dispatchNo === dpNo || 
-        (inv.items && typeof inv.items === 'string' && inv.items.includes(dpNo))
-      )
+      const dpNo = String(dp.gatePassId || dp.dispatchNo || dp.id || '').trim().toLowerCase()
+      return !(allInvoices || []).some((inv: any) => {
+        const st = String(inv?.status || '').toLowerCase()
+        if (st === 'cancelled' || st === 'canceled') return false
+        const tokens = String(inv.dispatchNo || '').split(',').map((s: string) => s.trim().toLowerCase()).filter(Boolean)
+        return (dpNo && tokens.includes(dpNo)) ||
+          (inv.items && typeof inv.items === 'string' && dpNo && inv.items.toLowerCase().includes(dpNo))
+      })
     })
 
     if (unInvoicedDp) {
@@ -546,16 +549,18 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
       return
     }
 
-    // If order has existing invoices and all dispatches are already invoiced:
-    const matchedInvs = (allInvoices || []).filter((inv: any) =>
-      (!inv.isProforma && inv.invoiceType !== 'proforma' && !inv.invoiceNo?.startsWith('PI-') && !inv.id?.startsWith('PI-')) &&
-      (
-        (order.invoiceId && (String(inv.id) === String(order.invoiceId) || String(inv.invoiceNo) === String(order.invoiceId))) ||
-        (order.invoiceNo && (String(inv.invoiceNo) === String(order.invoiceNo) || String(inv.id) === String(order.invoiceNo))) ||
-        (inv.orderNo && order.orderNo && String(inv.orderNo) === String(order.orderNo)) ||
-        (inv.orderId && order.id && String(inv.orderId) === String(order.id))
-      )
-    )
+    // If order has existing active (non-cancelled) invoices and all dispatches are already invoiced:
+    const matchedInvs = (allInvoices || []).filter((inv: any) => {
+      const st = String(inv?.status || '').toLowerCase()
+      if (st === 'cancelled' || st === 'canceled') return false
+      return (!inv.isProforma && inv.invoiceType !== 'proforma' && !inv.invoiceNo?.startsWith('PI-') && !inv.id?.startsWith('PI-')) &&
+        (
+          (order.invoiceId && (String(inv.id) === String(order.invoiceId) || String(inv.invoiceNo) === String(order.invoiceId))) ||
+          (order.invoiceNo && (String(inv.invoiceNo) === String(order.invoiceNo) || String(inv.id) === String(order.invoiceNo))) ||
+          (inv.orderNo && order.orderNo && String(inv.orderNo) === String(order.orderNo)) ||
+          (inv.orderId && order.id && String(inv.orderId) === String(order.id))
+        )
+    })
 
     if (matchedInvs.length > 0 && (!orderDispatches.length || orderDispatches.length <= matchedInvs.length)) {
       navigate(`/finance/invoices?search=${encodeURIComponent(order.orderNo || matchedInvs[0]?.invoiceNo)}`)
@@ -3059,15 +3064,17 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
                 orderDispatches = [];
               }
 
-              // All linked commercial invoices (for full order or individual partial dispatches)
-              const matchedInvs = allInvoices.filter((inv: any) =>
-                (!inv.isProforma && inv.invoiceType !== 'proforma' && !inv.invoiceNo?.startsWith('PI-') && !inv.id?.startsWith('PI-')) &&
-                (
-                  (order.invoiceId && (String(inv.id) === String(order.invoiceId) || String(inv.invoiceNo) === String(order.invoiceId))) ||
-                  (order.invoiceNo && (String(inv.invoiceNo) === String(order.invoiceNo) || String(inv.id) === String(order.invoiceNo))) ||
-                  (inv.orderNo && order.orderNo && String(inv.orderNo) === String(order.orderNo))
-                )
-              );
+              // All linked active (non-cancelled) commercial invoices (for full order or individual partial dispatches)
+              const matchedInvs = allInvoices.filter((inv: any) => {
+                const st = String(inv?.status || '').toLowerCase();
+                if (st === 'cancelled' || st === 'canceled') return false;
+                return (!inv.isProforma && inv.invoiceType !== 'proforma' && !inv.invoiceNo?.startsWith('PI-') && !inv.id?.startsWith('PI-')) &&
+                  (
+                    (order.invoiceId && (String(inv.id) === String(order.invoiceId) || String(inv.invoiceNo) === String(order.invoiceId))) ||
+                    (order.invoiceNo && (String(inv.invoiceNo) === String(order.invoiceNo) || String(inv.id) === String(order.invoiceNo))) ||
+                    (inv.orderNo && order.orderNo && String(inv.orderNo) === String(order.orderNo))
+                  );
+              });
 
               return (
                 <div className="space-y-0.5">
@@ -3116,20 +3123,39 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
                     <span className="text-[10px] text-muted font-mono">+Invoice</span>
                   </button>
 
-                  {/* Partial Dispatch Billing List — 1-click invoice links for each specific batch */}
-                  {orderDispatches.length >= 1 && (
+                  {/* Partial Dispatch Billing List — 1-click invoice links for each specific batch or combined */}
+                  {orderDispatches.length >= 1 && (() => {
+                    const isDpMatchedInInv = (inv: any, dp: any) => {
+                      const tokens = String(inv.dispatchNo || '').split(',').map((s: string) => s.trim().toLowerCase()).filter(Boolean);
+                      const refs = [dp.gatePassId, dp.dispatchNo, dp.id].map((r: any) => String(r || '').trim().toLowerCase()).filter(Boolean);
+                      return refs.some(r => tokens.includes(r));
+                    };
+                    const uninvoicedDps = orderDispatches.filter((dp: any) => !matchedInvs.some((inv: any) => isDpMatchedInInv(inv, dp)));
+                    return (
                     <div className="px-3 py-1.5 bg-surface2/30 border-y border-theme-subtle/40 text-[10.5px] space-y-1">
-                      <span className="text-muted font-bold block text-[9.5px] uppercase">
-                        Dispatch-wise Invoices ({orderDispatches.length} batch{orderDispatches.length !== 1 ? 'es' : ''}):
-                      </span>
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-muted font-bold block text-[9.5px] uppercase">
+                          Dispatch-wise Invoices ({orderDispatches.length} batch{orderDispatches.length !== 1 ? 'es' : ''}):
+                        </span>
+                        {uninvoicedDps.length >= 2 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenActionOrderId(null);
+                              const combinedRefs = uninvoicedDps.map((d: any) => d.gatePassId || d.dispatchNo || d.id).filter(Boolean).join(',');
+                              handleInvoiceClick(order, combinedRefs);
+                            }}
+                            className="px-1.5 py-0.5 bg-emerald-600 hover:bg-emerald-700 text-white text-[9.5px] font-bold font-mono"
+                            title="Combine all uninvoiced dispatch notes into one single invoice"
+                          >
+                            ⚡ Combine ({uninvoicedDps.length})
+                          </button>
+                        )}
+                      </div>
                       <div className="flex flex-col gap-1">
                         {orderDispatches.map((dp: any, dpIdx: number) => {
                           const dpNo = dp.gatePassId || dp.dispatchNo || dp.id;
-                          const dpInv = matchedInvs.find((inv: any) =>
-                            inv.dispatchNo === dpNo ||
-                            inv.dispatchNo === dp.gatePassId ||
-                            inv.dispatchNo === dp.dispatchNo
-                          );
+                          const dpInv = matchedInvs.find((inv: any) => isDpMatchedInInv(inv, dp));
                           const isAlreadyInvoiced = Boolean(dpInv);
 
                           return (
@@ -3168,7 +3194,8 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
                         })}
                       </div>
                     </div>
-                  )}
+                    );
+                  })()}
                 </div>
               );
             })()}
