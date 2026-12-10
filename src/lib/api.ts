@@ -37,6 +37,11 @@ export const uploadFileToStorage = async (
   return null;
 };
 
+export const getUsers = async () => {
+  const res = await fetch(`${API_URL}/users`, { headers: getAuthHeaders() });
+  return res.ok ? res.json() : [];
+};
+
 export const getAuthHeaders = () => {
   const token = localStorage.getItem('token');
   let userRole = '';
@@ -640,6 +645,42 @@ export const changeInvoiceNumber = async (oldId: string, newInvoiceNo: string) =
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || 'Failed to change invoice number');
+  return data;
+};
+
+export const cancelInvoice = async (id: string, reason?: string, cancelledBy?: string) => {
+  const encId = encodeURIComponent(id);
+  const res = await fetch(`${API_URL}/invoices/${encId}/cancel`, {
+    method: 'POST',
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ reason, cancelledBy })
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Failed to request invoice cancellation');
+  return data;
+};
+
+export const approveCancelInvoice = async (id: string, approvedBy?: string) => {
+  const encId = encodeURIComponent(id);
+  const res = await fetch(`${API_URL}/invoices/${encId}/cancel-approve`, {
+    method: 'POST',
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ approvedBy })
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Failed to approve invoice cancellation');
+  return data;
+};
+
+export const rejectCancelInvoice = async (id: string, reason?: string, rejectedBy?: string) => {
+  const encId = encodeURIComponent(id);
+  const res = await fetch(`${API_URL}/invoices/${encId}/cancel-reject`, {
+    method: 'POST',
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ reason, rejectedBy })
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Failed to reject invoice cancellation');
   return data;
 };
 

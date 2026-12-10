@@ -16,6 +16,7 @@ interface DataTableProps<T> {
   columns: Column<T>[]
   data: T[]
   onRowClick?: (row: T) => void
+  rowClassName?: (row: T) => string
   className?: string
   emptyMessage?: string
   keyExtractor: (row: T) => string
@@ -28,7 +29,7 @@ interface DataTableProps<T> {
 }
 
 export function DataTable<T>({
-  columns, data, onRowClick, className,
+  columns, data, onRowClick, rowClassName, className,
   emptyMessage = 'No data found', keyExtractor,
   pagination = false, itemsPerPage = 25,
   pageSizeOptions = [15, 25, 50, 100],
@@ -180,7 +181,8 @@ export function DataTable<T>({
                   }}
                   className={cn(
                     'border-b border-theme-subtle/50 transition-colors',
-                    onRowClick && 'cursor-pointer hover:bg-surface2/60'
+                    onRowClick && 'cursor-pointer hover:bg-surface2/60',
+                    rowClassName?.(row)
                   )}
                 >
                   {columns.map(col => (

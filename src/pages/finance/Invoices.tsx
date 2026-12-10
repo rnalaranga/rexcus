@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { FileText, Search, Plus, Edit3, Filter, FileCheck, Trash2, ExternalLink, CheckCircle, Clock, AlertCircle, AlertTriangle, Mail, Printer, Receipt, Hash, RefreshCw, Upload, Paperclip, Eye, X, FileSpreadsheet } from 'lucide-react'
+import { FileText, Search, Plus, Edit3, Filter, FileCheck, Trash2, ExternalLink, CheckCircle, Clock, AlertCircle, AlertTriangle, Mail, Printer, Receipt, Hash, RefreshCw, Upload, Paperclip, Eye, X, FileSpreadsheet, Ban } from 'lucide-react'
 import { exportInvoiceToExcel } from '@/lib/exportInvoiceToExcel'
 import { GlassCard } from '@/components/ui/GlassCard'
 import { DataTable, Column } from '@/components/ui/DataTable'
@@ -14,7 +14,7 @@ import { PaymentReceiptPrintModal } from '@/components/PaymentReceiptPrintModal'
 import { useInvoices, useLeads, useCustomers, useQuotations, useFinishedGoodsOrders, useWorkOrders } from '@/hooks/useData'
 import { TraceabilityDropdown, TraceNode } from '@/components/TraceabilityDropdown'
 import { useTaxProfiles, useAccounts } from '@/hooks/useFinance'
-import { updateInvoice, deleteInvoice, changeInvoiceNumber, uploadFileToStorage } from '@/lib/api'
+import { updateInvoice, deleteInvoice, changeInvoiceNumber, cancelInvoice, approveCancelInvoice, rejectCancelInvoice, uploadFileToStorage } from '@/lib/api'
 import { formatCurrency, relativeTime } from '@/lib/utils'
 import { UsdLkrHint } from '@/components/ui/UsdLkrHint'
 import { useSettings } from '@/contexts/SettingsContext'
@@ -38,6 +38,14 @@ export const Invoices: React.FC = () => {
     user?.permissions?.includes('admin')
   )
   const canEditInvoice = Boolean(isAdmin || can('finance.invoices.edit'))
+  const isFinanceUser = Boolean(
+    user?.role === 'finance_manager' ||
+    user?.role === 'finance' ||
+    user?.role === 'accountant' ||
+    user?.roleName?.toLowerCase().includes('finance') ||
+    user?.roleName?.toLowerCase().includes('account')
+  )
+  const canApproveCancel = Boolean(isFinanceUser || isAdmin)
   const canRecordPayment = Boolean(
     user?.role === 'finance_manager' ||
     user?.role === 'admin' ||
@@ -86,6 +94,9 @@ export const Invoices: React.FC = () => {
   
   const [toast, setToast] = useState<{type: 'success'|'error', msg: string} | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
+  const [cancelTarget, setCancelTarget] = useState<any | null>(null)
+  const [cancelReason, setCancelReason] = useState('')
+  const [isCancelling, setIsCancelling] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [showPaymentModal, setShowPaymentModal] = useState(false)
   const [paymentData, setPaymentData] = useState({ amount: '', method: 'Cash', accountId: '', reference: '', depositSlip: '' })
@@ -228,6 +239,67 @@ export const Invoices: React.FC = () => {
     setDeleteTarget(null)
     setSubmitting(false)
   }
+
+  const isCancelledInvoice = (inv: any) =>
+    ['cancelled', 'canceled'].includes(String(inv?.status || '').toLowerCase());
+
+  const isCancelRequested = (inv: any) =>
+    String(inv?.status || '').toLowerCase() === 'cancel_requested';
+
+  const handleConfirmCancel = async () => {
+    if (!cancelTarget) return;
+    setIsCancelling(true);
+    try {
+      const res = await cancelInvoice(
+        cancelTarget.id,
+        cancelReason.trim() || undefined,
+        user?.name || 'Admin'
+      );
+      refetch();
+      if (viewInvoice && (viewInvoice.id === cancelTarget.id || viewInvoice.invoiceNo === cancelTarget.invoiceNo)) {
+        setViewInvoice({ ...viewInvoice, status: 'cancel_requested' });
+      }
+      showToast('success', `Cancellation requested for ${res.invoiceNo || cancelTarget.invoiceNo || cancelTarget.id} — awaiting Finance approval`);
+      setCancelTarget(null);
+      setCancelReason('');
+    } catch (e: any) {
+      showToast('error', e?.message || 'Failed to request invoice cancellation');
+    } finally {
+      setIsCancelling(false);
+    }
+  };
+
+  const handleApproveCancel = async (inv: any) => {
+    setIsCancelling(true);
+    try {
+      const res = await approveCancelInvoice(inv.id, user?.name || 'Finance');
+      refetch();
+      if (viewInvoice && (viewInvoice.id === inv.id || viewInvoice.invoiceNo === inv.invoiceNo)) {
+        setViewInvoice({ ...viewInvoice, status: 'cancelled' });
+      }
+      showToast('success', `Invoice ${res.invoiceNo || inv.invoiceNo || inv.id} cancelled and removed from GL`);
+    } catch (e: any) {
+      showToast('error', e?.message || 'Failed to approve cancellation');
+    } finally {
+      setIsCancelling(false);
+    }
+  };
+
+  const handleRejectCancel = async (inv: any) => {
+    setIsCancelling(true);
+    try {
+      const res = await rejectCancelInvoice(inv.id, undefined, user?.name || 'Finance');
+      refetch();
+      if (viewInvoice && (viewInvoice.id === inv.id || viewInvoice.invoiceNo === inv.invoiceNo)) {
+        setViewInvoice({ ...viewInvoice, status: res.status || 'sent' });
+      }
+      showToast('success', `Cancellation request rejected for ${res.invoiceNo || inv.invoiceNo || inv.id}`);
+    } catch (e: any) {
+      showToast('error', e?.message || 'Failed to reject cancellation');
+    } finally {
+      setIsCancelling(false);
+    }
+  };
 
   const parsePayments = (payments: any): any[] => {
     if (!payments) return [];
@@ -517,17 +589,18 @@ export const Invoices: React.FC = () => {
   };
 
   const getInvoicePaymentInfo = (inv: any) => {
+    const isCancelled = isCancelledInvoice(inv);
     const total = Number(inv.total !== undefined ? inv.total : (inv.amount || 0));
     const paid = Number(inv.paidAmount !== undefined && inv.paidAmount !== null 
       ? inv.paidAmount 
       : parsePayments(inv.payments).reduce((sum: number, p: any) => sum + Number(p.amount || 0), 0)
     );
-    const due = Math.max(0, total - paid);
-    const isSettled = inv.status?.toLowerCase() === 'paid' || (due <= 0.001 && total > 0);
+    const due = isCancelled ? 0 : Math.max(0, total - paid);
+    const isSettled = !isCancelled && (inv.status?.toLowerCase() === 'paid' || (due <= 0.001 && total > 0));
     
-    let isOverdue = inv.status?.toLowerCase() === 'overdue';
+    let isOverdue = !isCancelled && inv.status?.toLowerCase() === 'overdue';
     let overdueDays = 0;
-    if (inv.dueDate && !isSettled) {
+    if (!isCancelled && inv.dueDate && !isSettled) {
       const dueTime = new Date(inv.dueDate).getTime();
       const nowTime = new Date().getTime();
       if (!isNaN(dueTime) && dueTime < nowTime) {
@@ -568,11 +641,22 @@ export const Invoices: React.FC = () => {
     }).length;
   }, [invoices]);
 
+  const cancelledCount = React.useMemo(() => {
+    if (!Array.isArray(invoices)) return 0;
+    return invoices.filter((inv: any) => isCancelledInvoice(inv)).length;
+  }, [invoices]);
+
+  const cancelRequestedCount = React.useMemo(() => {
+    if (!Array.isArray(invoices)) return 0;
+    return invoices.filter((inv: any) => isCancelRequested(inv)).length;
+  }, [invoices]);
+
   const customerDuesMap = React.useMemo(() => {
     const map: Record<string, { totalDue: number, unpaidCount: number }> = {};
     if (!Array.isArray(invoices)) return map;
 
     invoices.forEach(inv => {
+      if (isCancelledInvoice(inv)) return;
       const total = Number(inv.total !== undefined ? inv.total : (inv.amount || 0));
       const paid = Number(inv.paidAmount !== undefined && inv.paidAmount !== null 
         ? inv.paidAmount 
@@ -581,7 +665,7 @@ export const Invoices: React.FC = () => {
       const due = Math.max(0, total - paid);
       const isPaid = inv.status?.toLowerCase() === 'paid' || (due <= 0.001 && total > 0);
 
-      if (!isPaid && due > 0.01) {
+      if (!isPaid && inv.status?.toLowerCase() !== 'draft' && due > 0.01) {
         const cust = getCustomerInfo(inv);
         const keys = [inv.customerId, inv.leadId, cust.id, cust.company, cust.name].filter(Boolean);
         keys.forEach(k => {
@@ -617,25 +701,30 @@ export const Invoices: React.FC = () => {
       inv.taxProfileId === 'tp_export_zero_rated'
     );
 
+    const isCancelled = isCancelledInvoice(inv);
     let statusMatch = true;
     if (statusFilter !== 'all') {
       const invStatus = (inv.status || '').toLowerCase();
-      if (statusFilter === 'proforma') {
-        statusMatch = isProforma;
+      if (statusFilter === 'cancelled') {
+        statusMatch = isCancelled;
+      } else if (statusFilter === 'cancel_requested') {
+        statusMatch = isCancelRequested(inv);
+      } else if (statusFilter === 'proforma') {
+        statusMatch = !isCancelled && isProforma;
       } else if (statusFilter === 'commercial_usd') {
-        statusMatch = isCommercialUsd;
+        statusMatch = !isCancelled && isCommercialUsd;
       } else if (statusFilter === 'unpaid') {
-        statusMatch = !isProforma && !pay.isSettled && invStatus !== 'draft';
+        statusMatch = !isCancelled && !isProforma && !pay.isSettled && invStatus !== 'draft';
       } else if (statusFilter === 'paid') {
-        statusMatch = !isProforma && (pay.isSettled || invStatus === 'paid');
+        statusMatch = !isCancelled && !isProforma && (pay.isSettled || invStatus === 'paid');
       } else if (statusFilter === 'partial') {
-        statusMatch = !isProforma && pay.paid > 0 && !pay.isSettled;
+        statusMatch = !isCancelled && !isProforma && pay.paid > 0 && !pay.isSettled;
       } else if (statusFilter === 'overdue') {
-        statusMatch = !isProforma && (pay.isOverdue || invStatus === 'overdue');
+        statusMatch = !isCancelled && !isProforma && (pay.isOverdue || invStatus === 'overdue');
       } else if (statusFilter === 'draft') {
-        statusMatch = !isProforma && invStatus === 'draft';
+        statusMatch = !isCancelled && !isProforma && invStatus === 'draft';
       } else {
-        statusMatch = !isProforma && invStatus === statusFilter.toLowerCase();
+        statusMatch = !isCancelled && !isProforma && invStatus === statusFilter.toLowerCase();
       }
     } else {
       // By default ('all'), do NOT show Proforma Invoices in the main tax invoices list
@@ -695,6 +784,8 @@ export const Invoices: React.FC = () => {
       case 'overdue': return <Badge variant="error">Overdue</Badge>;
       case 'unpaid': return <Badge variant="warning">Unpaid</Badge>;
       case 'partial': case 'partially paid': return <Badge variant="warning">Partial</Badge>;
+      case 'cancel_requested': return <Badge variant="warning">Pending Cancel</Badge>;
+      case 'cancelled': case 'canceled': return <Badge variant="error">Cancelled</Badge>;
       default: return <Badge variant="default">{status}</Badge>;
     }
   };
@@ -839,6 +930,20 @@ export const Invoices: React.FC = () => {
     {
       key: 'dueSnapshot', header: 'Payment & Due Snapshot',
       render: (_, item) => {
+        if (isCancelledInvoice(item)) {
+          return (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-mono font-semibold bg-red-500/10 text-red-600 dark:text-red-400 border border-red-500/20 w-fit">
+              <Ban size={12} /> Cancelled
+            </span>
+          );
+        }
+        if (isCancelRequested(item)) {
+          return (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-mono font-semibold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/25 w-fit">
+              <Clock size={12} /> Pending Finance Approval
+            </span>
+          );
+        }
         const pay = getInvoicePaymentInfo(item);
         const invCurr = item.currency || 'LKR';
         
@@ -1032,6 +1137,44 @@ export const Invoices: React.FC = () => {
               <Hash size={13} />
             </Button>
           )}
+          {isAdmin && !isCancelledInvoice(item) && !isCancelRequested(item) && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2 text-xs font-medium text-muted hover:text-red-500"
+              onClick={() => {
+                setCancelTarget(item);
+                setCancelReason('');
+              }}
+              title="Request Invoice Cancellation (Admin)"
+            >
+              <Ban size={13} />
+            </Button>
+          )}
+          {canApproveCancel && isCancelRequested(item) && (
+            <>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2 text-xs font-bold text-emerald-600 hover:bg-emerald-500/10"
+                onClick={() => handleApproveCancel(item)}
+                disabled={isCancelling}
+                title="Approve Cancellation (Finance)"
+              >
+                <CheckCircle size={13} />
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2 text-xs font-bold text-red-500 hover:bg-red-500/10"
+                onClick={() => handleRejectCancel(item)}
+                disabled={isCancelling}
+                title="Reject Cancellation (Finance)"
+              >
+                <X size={13} />
+              </Button>
+            </>
+          )}
           {isAdmin && (
             <button 
               onClick={() => setDeleteTarget(item.id)} 
@@ -1070,13 +1213,17 @@ export const Invoices: React.FC = () => {
         {/* Row 1: Status Tabs & Search */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
-            {['all', 'commercial_usd', 'proforma', 'unpaid', 'partial', 'paid', 'overdue', 'draft', 'sent'].map(s => {
+            {['all', 'commercial_usd', 'proforma', 'unpaid', 'partial', 'paid', 'overdue', 'draft', 'sent', 'cancel_requested', 'cancelled'].map(s => {
               const label = s === 'commercial_usd'
                 ? `USD Commercial (${usdCommercialCount})`
                 : s === 'proforma' 
                 ? `Proforma (${proformaCount})` 
                 : s === 'partial' 
                 ? 'Partially Paid' 
+                : s === 'cancel_requested'
+                ? `Pending Cancel (${cancelRequestedCount})`
+                : s === 'cancelled'
+                ? `Canceled Invoices (${cancelledCount})`
                 : s;
 
               return (
@@ -1089,11 +1236,19 @@ export const Invoices: React.FC = () => {
                         ? 'bg-emerald-600 text-white border border-emerald-600 font-bold shadow-xs'
                         : s === 'proforma'
                         ? 'bg-blue-600 text-white border border-blue-600 font-bold shadow-xs'
+                        : s === 'cancel_requested'
+                        ? 'bg-amber-600 text-white border border-amber-600 font-bold shadow-xs'
+                        : s === 'cancelled'
+                        ? 'bg-red-600 text-white border border-red-600 font-bold shadow-xs'
                         : 'bg-rex-500/10 border border-rex-500/35 text-rex-700 dark:text-rex-300 font-bold shadow-xs' 
                       : s === 'commercial_usd' && usdCommercialCount > 0
                         ? 'bg-emerald-500/10 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 font-bold hover:bg-emerald-500/20'
                         : s === 'proforma' && proformaCount > 0
                         ? 'bg-blue-500/10 border border-blue-500/30 text-blue-600 dark:text-blue-400 font-bold hover:bg-blue-500/20'
+                        : s === 'cancel_requested' && cancelRequestedCount > 0
+                        ? 'bg-amber-500/10 border border-amber-500/30 text-amber-600 dark:text-amber-400 font-bold hover:bg-amber-500/20'
+                        : s === 'cancelled' && cancelledCount > 0
+                        ? 'bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 font-bold hover:bg-red-500/20'
                         : 'bg-surface border border-theme-subtle text-muted hover:text-secondary hover:border-theme'
                   }`}
                 >
@@ -1197,6 +1352,11 @@ export const Invoices: React.FC = () => {
             columns={columns}
             data={filteredInvoices}
             keyExtractor={item => item.id}
+            rowClassName={item =>
+              isCancelledInvoice(item)
+                ? 'bg-red-500/5 opacity-80 [&>td:not(:last-child)]:line-through [&>td:not(:last-child)]:decoration-red-600 [&>td:not(:last-child)]:decoration-2'
+                : ''
+            }
             pagination
             itemsPerPage={25}
             itemLabel="invoices"
@@ -1275,6 +1435,7 @@ export const Invoices: React.FC = () => {
                       discountAmount={Number(viewInvoice.discountAmount || 0)}
                       notes={viewInvoice.notes || ''}
                       specialNote={viewInvoice.specialNote || ''}
+                      status={viewInvoice.status}
                     />
                   );
                 }
@@ -1282,6 +1443,7 @@ export const Invoices: React.FC = () => {
                 return (
               <InvoicePreview 
                 template="government"
+                status={viewInvoice.status}
                 isProforma={Boolean(viewInvoice.isProforma || viewInvoice.invoiceType === 'proforma' || String(viewInvoice.id || '').startsWith('PI-'))}
                 invoiceType={viewInvoice.invoiceType || (viewInvoice.isProforma ? 'proforma' : 'tax_invoice')}
                 docNo={viewInvoice.invoiceNo || viewInvoice.id}
@@ -1381,7 +1543,7 @@ export const Invoices: React.FC = () => {
               <div className="flex-1 overflow-y-auto p-5">
                 <div className="flex justify-between items-center mb-4">
                   <h4 className="text-[11px] font-black text-primary uppercase tracking-widest">Payment History</h4>
-                  {viewInvoice.status !== 'paid' && canRecordPayment && (
+                  {viewInvoice.status !== 'paid' && !isCancelledInvoice(viewInvoice) && canRecordPayment && (
                     <Button 
                       variant="ghost" 
                       size="sm" 
@@ -1520,22 +1682,73 @@ export const Invoices: React.FC = () => {
 
               {/* Actions Footer */}
               <div className="p-5 border-t border-theme-subtle bg-surface2/30">
-                <p className="text-[10px] font-bold text-muted uppercase mb-3">Change Status</p>
-                <div className="grid grid-cols-2 gap-2 mb-4">
-                  {['draft', 'sent', 'paid', 'overdue'].map(s => (
-                    <button
-                      key={s}
-                      onClick={() => handleUpdateStatus(viewInvoice.id, s)}
-                      className={`text-[11px] font-bold uppercase tracking-wider py-1.5 rounded-md whitespace-nowrap border transition-colors ${
-                        viewInvoice.status === s 
-                          ? 'bg-primary text-surface border-primary' 
-                          : 'bg-surface text-muted border-theme-subtle hover:bg-surface2'
-                      }`}
-                    >
-                      {s}
-                    </button>
-                  ))}
-                </div>
+                {isCancelledInvoice(viewInvoice) ? (
+                  <div className="mb-4 p-2.5 rounded-lg bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 text-xs font-bold flex items-center gap-2">
+                    <Ban size={14} />
+                    <span>Invoice Cancelled (Removed from GL)</span>
+                  </div>
+                ) : isCancelRequested(viewInvoice) ? (
+                  <div className="mb-4 space-y-2">
+                    <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-600 dark:text-amber-400 text-xs font-bold flex items-center gap-2">
+                      <Clock size={14} />
+                      <span>Cancellation Requested — Awaiting Finance Approval</span>
+                    </div>
+                    {canApproveCancel && (
+                      <div className="grid grid-cols-2 gap-2">
+                        <Button
+                          variant="primary"
+                          icon={CheckCircle}
+                          className="h-9 text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+                          onClick={() => handleApproveCancel(viewInvoice)}
+                          disabled={isCancelling}
+                        >
+                          Approve Cancel
+                        </Button>
+                        <Button
+                          variant="outline"
+                          icon={X}
+                          className="h-9 text-xs border border-red-500/30 text-red-600 dark:text-red-400 hover:bg-red-500/10 font-bold"
+                          onClick={() => handleRejectCancel(viewInvoice)}
+                          disabled={isCancelling}
+                        >
+                          Reject
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    <p className="text-[10px] font-bold text-muted uppercase mb-3">Change Status</p>
+                    <div className="grid grid-cols-2 gap-2 mb-3">
+                      {['draft', 'sent', 'paid', 'overdue'].map(s => (
+                        <button
+                          key={s}
+                          onClick={() => handleUpdateStatus(viewInvoice.id, s)}
+                          className={`text-[11px] font-bold uppercase tracking-wider py-1.5 rounded-md whitespace-nowrap border transition-colors ${
+                            viewInvoice.status === s 
+                              ? 'bg-primary text-surface border-primary' 
+                              : 'bg-surface text-muted border-theme-subtle hover:bg-surface2'
+                          }`}
+                        >
+                          {s}
+                        </button>
+                      ))}
+                    </div>
+                    {isAdmin && (
+                      <Button
+                        variant="outline"
+                        icon={Ban}
+                        className="w-full h-9 text-xs border border-red-500/30 text-red-600 dark:text-red-400 hover:bg-red-500/10 font-bold mb-3"
+                        onClick={() => {
+                          setCancelTarget(viewInvoice);
+                          setCancelReason('');
+                        }}
+                      >
+                        Request Cancel (Finance Approval)
+                      </Button>
+                    )}
+                  </>
+                )}
                 
                 <div className="grid grid-cols-2 gap-2 mb-2">
                   {canEditInvoice && (
@@ -1762,6 +1975,48 @@ export const Invoices: React.FC = () => {
           </form>
         </Modal>
       )}
+
+      {/* Cancel Invoice Request Confirmation Modal (Admin Only) */}
+      <Modal
+        isOpen={!!cancelTarget}
+        onClose={() => { if (!isCancelling) { setCancelTarget(null); setCancelReason(''); } }}
+        title={`Request Invoice Cancellation — ${cancelTarget?.invoiceNo || cancelTarget?.id || ''}`}
+      >
+        <div className="p-4 space-y-4">
+          <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 text-xs text-amber-700 dark:text-amber-400 flex items-start gap-2">
+            <AlertTriangle size={16} className="shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold">This submits a cancellation request for Finance approval.</p>
+              <p className="mt-1 opacity-85">Once Finance approves, the invoice will be cancelled, removed from the General Ledger (GL), moved to Canceled Invoices, and marked with a CANCELLED watermark.</p>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold text-primary">Cancellation Reason (optional)</label>
+            <textarea
+              value={cancelReason}
+              onChange={(e) => setCancelReason(e.target.value)}
+              placeholder="e.g. Duplicate invoice, customer order cancelled, billing error..."
+              rows={3}
+              className="w-full bg-surface border border-theme-subtle focus:border-amber-500 rounded-lg px-3 py-2 text-xs text-primary outline-none resize-none"
+            />
+          </div>
+
+          <div className="flex justify-end gap-3 pt-2 border-t border-theme-subtle">
+            <Button variant="ghost" onClick={() => { setCancelTarget(null); setCancelReason(''); }} disabled={isCancelling}>
+              Close
+            </Button>
+            <Button
+              variant="primary"
+              className="bg-amber-600 hover:bg-amber-700 border-amber-600 text-white"
+              onClick={handleConfirmCancel}
+              disabled={isCancelling}
+            >
+              {isCancelling ? 'Submitting...' : 'Submit Cancel Request'}
+            </Button>
+          </div>
+        </div>
+      </Modal>
 
       {/* Delete Confirmation Modal */}
       <Modal isOpen={!!deleteTarget} onClose={() => setDeleteTarget(null)} title="Confirm Deletion">

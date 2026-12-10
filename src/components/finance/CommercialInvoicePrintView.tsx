@@ -49,6 +49,8 @@ export interface CommercialInvoicePrintViewProps {
   discountAmount?: number;
   notes?: string;
   specialNote?: string;
+  status?: string;
+  isCancelled?: boolean;
 }
 
 const fmtMoney = (val: number) =>
@@ -78,6 +80,8 @@ export const CommercialInvoicePrintView: React.FC<CommercialInvoicePrintViewProp
   total,
   discountAmount = 0,
   notes,
+  status = '',
+  isCancelled = false,
   specialNote,
 }) => {
   const { settings } = useSettings();
@@ -132,6 +136,7 @@ export const CommercialInvoicePrintView: React.FC<CommercialInvoicePrintViewProp
       <div
         id="invoice-preview"
         style={{
+          position: 'relative',
           fontFamily: "'Inter', Arial, Helvetica, sans-serif",
           background: '#ffffff',
           color: '#000000',
@@ -144,6 +149,38 @@ export const CommercialInvoicePrintView: React.FC<CommercialInvoicePrintViewProp
           boxSizing: 'border-box',
         }}
       >
+        {(isCancelled || ['cancelled', 'canceled'].includes(String(status || '').toLowerCase())) && (
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              pointerEvents: 'none',
+              zIndex: 50,
+              overflow: 'hidden',
+            }}
+          >
+            <div
+              style={{
+                transform: 'rotate(-32deg)',
+                border: '6px solid rgba(220, 38, 38, 0.35)',
+                color: 'rgba(220, 38, 38, 0.35)',
+                fontSize: '72px',
+                fontWeight: 900,
+                letterSpacing: '0.18em',
+                padding: '10px 36px',
+                borderRadius: '12px',
+                textTransform: 'uppercase',
+                userSelect: 'none',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              CANCELLED
+            </div>
+          </div>
+        )}
         {/* 1. HEADER: Logo on Left, Boxed COMMERCIAL INVOICE Title on Right (matching Tax Invoice) */}
         <div
           style={{
