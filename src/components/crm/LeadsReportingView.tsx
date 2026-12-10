@@ -92,6 +92,8 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
   const [quoteAgingFilter, setQuoteAgingFilter] = useState<AgingBucket>('all')
   const [companyUserFilter, setCompanyUserFilter] = useState<string>('all')
   const [companySearch, setCompanySearch] = useState<string>('')
+  const [companySortKey, setCompanySortKey] = useState<'aging' | 'value' | 'company' | 'quotes'>('aging')
+  const [companySortDir, setCompanySortDir] = useState<'asc' | 'desc'>('desc')
   const [expandedCompanies, setExpandedCompanies] = useState<Record<string, boolean>>({})
   const [previewQuote, setPreviewQuote] = useState<any>(null)
   const [apiUsers, setApiUsers] = useState<any[]>([])
@@ -318,8 +320,25 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
       .map((g) => ({
         ...g,
         ownersList: Array.from(g.owners),
+        quotations: [...g.quotations].sort((a, b) =>
+          companySortKey === 'aging' && companySortDir === 'asc'
+            ? a.ageDays - b.ageDays
+            : b.ageDays - a.ageDays
+        ),
       }))
-      .sort((a, b) => b.maxAgeDays - a.maxAgeDays || b.totalValue - a.totalValue)
+      .sort((a, b) => {
+        const dir = companySortDir === 'asc' ? 1 : -1
+        if (companySortKey === 'aging') {
+          return (a.maxAgeDays - b.maxAgeDays) * dir || (b.totalValue - a.totalValue)
+        }
+        if (companySortKey === 'value') {
+          return (a.totalValue - b.totalValue) * dir
+        }
+        if (companySortKey === 'quotes') {
+          return (a.quotations.length - b.quotations.length) * dir
+        }
+        return a.company.localeCompare(b.company) * dir
+      })
   }, [
     leads,
     allQuotations,
@@ -328,6 +347,8 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
     companyUserFilter,
     selectedUser,
     companySearch,
+    companySortKey,
+    companySortDir,
     now,
     currency,
   ])
@@ -1335,6 +1356,60 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
           </div>
         ) : (
           <div className="space-y-2.5 max-h-[540px] overflow-y-auto pr-1">
+            {/* Sortable Column Header */}
+            <div className="sticky top-0 z-10 flex items-center justify-between gap-2 px-3.5 py-2 bg-surface border border-theme-subtle rounded-md text-[10px] font-bold uppercase tracking-wider text-muted">
+              <div className="flex items-center gap-3 min-w-0 flex-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (companySortKey === 'company') setCompanySortDir(d => d === 'asc' ? 'desc' : 'asc')
+                    else { setCompanySortKey('company'); setCompanySortDir('asc') }
+                  }}
+                  className={`flex items-center gap-1 hover:text-primary cursor-pointer ${companySortKey === 'company' ? 'text-blue-500' : ''}`}
+                >
+                  <span>Company</span>
+                  {companySortKey === 'company' && <span>{companySortDir === 'asc' ? '↑' : '↓'}</span>}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (companySortKey === 'quotes') setCompanySortDir(d => d === 'asc' ? 'desc' : 'asc')
+                    else { setCompanySortKey('quotes'); setCompanySortDir('desc') }
+                  }}
+                  className={`flex items-center gap-1 hover:text-primary cursor-pointer ${companySortKey === 'quotes' ? 'text-blue-500' : ''}`}
+                >
+                  <span>Quotes</span>
+                  {companySortKey === 'quotes' && <span>{companySortDir === 'asc' ? '↑' : '↓'}</span>}
+                </button>
+              </div>
+              <div className="flex items-center gap-4 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (companySortKey === 'value') setCompanySortDir(d => d === 'asc' ? 'desc' : 'asc')
+                    else { setCompanySortKey('value'); setCompanySortDir('desc') }
+                  }}
+                  className={`flex items-center gap-1 hover:text-primary cursor-pointer ${companySortKey === 'value' ? 'text-blue-500' : ''}`}
+                >
+                  <span>Total Value</span>
+                  {companySortKey === 'value' && <span>{companySortDir === 'asc' ? '↑' : '↓'}</span>}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (companySortKey === 'aging') setCompanySortDir(d => d === 'asc' ? 'desc' : 'asc')
+                    else { setCompanySortKey('aging'); setCompanySortDir('desc') }
+                  }}
+                  className={`flex items-center gap-1 hover:text-primary cursor-pointer min-w-[68px] justify-end ${companySortKey === 'aging' ? 'text-amber-500 font-black' : ''}`}
+                  title="Click to sort by Aging"
+                >
+                  <span>Aging</span>
+                  <span>{companySortKey === 'aging' ? (companySortDir === 'asc' ? '↑' : '↓') : '↕'}</span>
+                </button>
+                <span className="min-w-[92px] text-right">Action</span>
+              </div>
+            </div>
+
             {companyWiseUnconverted.map((group) => {
               const isExpanded = expandedCompanies[group.key] !== false;
               const primaryQuote = group.quotations[0];
@@ -1467,7 +1542,18 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
                             <span className="font-mono text-primary font-semibold">
                               {formatCurrency(q.amt, false, q.quoteCurrency)}
                             </span>
-                            <span className="text-[10.5px] font-mono text-muted">{q.ageDays}d</span>
+                            <span
+                              className={`text-[10.5px] font-mono font-bold px-1.5 py-0.5 rounded min-w-[44px] text-center ${
+                                q.ageDays > 30
+                                  ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                                  : q.ageDays > 14
+                                  ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                                  : 'bg-surface2 text-muted'
+                              }`}
+                              title={`Quotation age: ${q.ageDays} days`}
+                            >
+                              {q.ageDays}d
+                            </span>
                             <Button
                               size="sm"
                               variant="ghost"
