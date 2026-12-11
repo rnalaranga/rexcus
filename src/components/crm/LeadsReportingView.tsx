@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   BarChart3, Calendar, CheckCircle2, Clock, Download, Filter,
   Flame, Printer, Trophy, Users, XCircle, Eye, RefreshCw,
@@ -113,6 +113,25 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
       .catch(() => {})
     return () => { mounted = false }
   }, [])
+
+  const userLookupMap = useMemo(() => {
+    const map = new Map<string, string>()
+    ;(apiUsers || []).forEach((u: any) => {
+      const displayName = String(u.name || u.username || '').trim()
+      if (!displayName) return
+      if (u.id) map.set(String(u.id).trim().toLowerCase(), displayName)
+      if (u.username) map.set(String(u.username).trim().toLowerCase(), displayName)
+      if (u.email) map.set(String(u.email).trim().toLowerCase(), displayName)
+      map.set(displayName.toLowerCase(), displayName)
+    })
+    return map
+  }, [apiUsers])
+
+  const resolveUserName = useCallback((raw: any): string => {
+    const val = String(raw || '').trim()
+    if (!val) return 'Unassigned'
+    return userLookupMap.get(val.toLowerCase()) || val
+  }, [userLookupMap])
   const [followupTarget, setFollowupTarget] = useState<{
     label: string
     relatedType: 'Lead' | 'Quotation' | 'Customer'
@@ -300,7 +319,7 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
       }
 
       const matchedLead = leads.find((l: any) => l.id === q.leadId)
-      const owner = (q.createdBy || q.salesPerson || matchedLead?.assignedTo || matchedLead?.ownerName || 'Unassigned').trim()
+      const owner = resolveUserName(q.createdBy || q.salesPerson || matchedLead?.assignedTo || matchedLead?.ownerName)
       if (activeUserFilter !== 'all' && owner.toLowerCase() !== activeUserFilter) return
 
       const companyName = (q.leadCompany || matchedLead?.company || parsed?.customerCompany || q.leadName || matchedLead?.name || parsed?.customerName || 'Walk-in / No Company').trim()
@@ -398,6 +417,7 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
     companySortDir,
     now,
     currency,
+    resolveUserName,
   ])
 
   const handlePresetChange = (preset: DatePreset) => {
@@ -443,16 +463,16 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
       if (!map.has(key)) map.set(key, owner)
     }
     leads.forEach((l) => {
-      addOwner(l.assignedTo || l.ownerName)
+      addOwner(resolveUserName(l.assignedTo || l.ownerName))
     })
     ;(allQuotations || []).forEach((q: any) => {
       if (q.deletedAt) return
       if (q.type === 'draft' || q.type === 'product_draft') return
       const matchedLead = leads.find((l: any) => l.id === q.leadId)
-      addOwner(q.createdBy || q.salesPerson || matchedLead?.assignedTo || matchedLead?.ownerName)
+      addOwner(resolveUserName(q.createdBy || q.salesPerson || matchedLead?.assignedTo || matchedLead?.ownerName))
     })
     return Array.from(map.values()).sort((a, b) => a.localeCompare(b))
-  }, [leads, allQuotations])
+  }, [leads, allQuotations, resolveUserName])
 
   const crmSalesUsers = useMemo(() => {
     const map = new Map<string, { name: string; roleLabel: string }>()
@@ -502,8 +522,8 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
   const baseFilteredLeads = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
     return leads.filter((lead) => {
-      const owner = (lead.assignedTo || lead.ownerName || 'Unassigned').trim()
-      if (selectedUser !== 'all' && owner !== selectedUser) return false
+      const owner = resolveUserName(lead.assignedTo || lead.ownerName)
+      if (selectedUser !== 'all' && owner.toLowerCase() !== selectedUser.toLowerCase()) return false
 
       const stage = (lead.stage || 'new').toLowerCase()
       if (selectedStage !== 'all' && stage !== selectedStage) return false
@@ -655,7 +675,7 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
     >()
 
     baseFilteredLeads.forEach((l) => {
-      const owner = (l.assignedTo || l.ownerName || 'Unassigned').trim()
+      const owner = resolveUserName(l.assignedTo || l.ownerName)
       if (!map.has(owner)) {
         map.set(owner, {
           user: owner,
@@ -1590,7 +1610,7 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
                                       </span>
                                     )}
                                     {fh.assignedTo && (
-                                      <span className="text-secondary">• {fh.assignedTo}</span>
+                                      <span className="text-secondary">• {resolveUserName(fh.assignedTo)}</span>
                                     )}
                                     {fh.outcome && (
                                       <span className="text-emerald-600 dark:text-emerald-400 italic truncate max-w-[300px]">
