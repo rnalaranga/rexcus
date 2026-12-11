@@ -435,8 +435,10 @@ export const ReceivablesHub: React.FC = () => {
       if (isProf) return false;
       const tot = Number(inv.total || inv.amount || 0);
       const paid = Number(inv.paidAmount || 0);
-      const isPaid = inv.status === 'paid' || (tot > 0 && paid >= tot);
-      return !isPaid && inv.status !== 'draft';
+      const st = String(inv.status || '').toLowerCase();
+      if (['draft', 'void', 'cancelled', 'canceled'].includes(st)) return false;
+      const isPaid = st === 'paid' || (tot > 0 && paid >= tot);
+      return !isPaid;
     });
   }, [allInvoices]);
 

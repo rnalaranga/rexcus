@@ -477,7 +477,7 @@ export const Suppliers: React.FC = () => {
                 />
               </div>
 
-              <div className="space-y-1 col-span-6 sm:col-span-3">
+              <div className="space-y-1 col-span-6 sm:col-span-3 relative">
                 <label className="text-[10px] font-semibold text-secondary uppercase tracking-wider">
                   Company / Supplier Name <span className="text-red-500">*</span>
                 </label>
@@ -487,7 +487,50 @@ export const Suppliers: React.FC = () => {
                   onChange={e => setFormData({...formData, name: e.target.value})} 
                   className="w-full input-base text-xs" 
                   placeholder="e.g. ABC Steel Mills (Pvt) Ltd" 
+                  autoComplete="off"
                 />
+                {(() => {
+                  const q = formData.name.trim().toLowerCase()
+                  if (q.length < 2) return null
+                  const matches = (suppliers || []).filter((s: any) =>
+                    s.id !== editId &&
+                    String(s.name || '').toLowerCase().includes(q)
+                  ).slice(0, 6)
+                  if (matches.length === 0) return null
+                  return (
+                    <div className="mt-1 rounded border border-amber-500/40 bg-amber-500/10 p-2 space-y-1">
+                      <div className="text-[10px] font-bold text-amber-700 dark:text-amber-300 uppercase tracking-wider flex items-center justify-between">
+                        <span>Similar Existing Suppliers ({matches.length})</span>
+                        <span className="text-[9px] font-normal normal-case opacity-80">Duplicate check</span>
+                      </div>
+                      <div className="max-h-32 overflow-y-auto divide-y divide-amber-500/20">
+                        {matches.map((m: any) => (
+                          <div
+                            key={m.id}
+                            className="py-1 flex items-center justify-between gap-2 text-[11px]"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-semibold text-primary truncate">{m.name}</div>
+                              <div className="text-[10px] text-muted truncate">
+                                {m.category || 'Supplier'}{m.phone ? ` • ${m.phone}` : ''}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowForm(false)
+                                navigate(`/inventory/suppliers/${m.id}`)
+                              }}
+                              className="shrink-0 text-[10px] font-bold px-2 py-0.5 bg-amber-600 hover:bg-amber-700 text-white rounded transition-colors"
+                            >
+                              Open
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )
+                })()}
               </div>
 
               <div className="space-y-1 col-span-6 sm:col-span-2">

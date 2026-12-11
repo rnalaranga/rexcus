@@ -144,7 +144,7 @@ export const CustomerDetail: React.FC = () => {
 
   const liveInvoiceSummary = React.useMemo(() => {
     const valid = (customerInvoices || []).filter(
-      (inv: any) => !inv.isProforma && inv.invoiceType !== 'proforma' && !['draft', 'void'].includes(String(inv.status || '').toLowerCase())
+      (inv: any) => !inv.isProforma && inv.invoiceType !== 'proforma' && !['draft', 'void', 'cancelled', 'canceled'].includes(String(inv.status || '').toLowerCase())
     );
     const invoiced = valid.reduce((s: number, inv: any) => s + Number(inv.total || inv.amount || 0), 0);
     const collected = valid.reduce((s: number, inv: any) => s + Number(inv.paidAmount || 0), 0);

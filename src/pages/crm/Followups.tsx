@@ -125,6 +125,7 @@ export const Followups: React.FC = () => {
   const [formData, setFormData] = useState(initialForm)
   const [outcomeText, setOutcomeText] = useState('')
   const [showOutcome, setShowOutcome] = useState<string | null>(null)
+  const [parentFollowupId, setParentFollowupId] = useState<string | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
 
   const todayStr = new Date().toISOString().slice(0, 10)
@@ -328,13 +329,15 @@ export const Followups: React.FC = () => {
     e.preventDefault()
     setSubmitting(true)
     try {
-      const payload = {
+      const payload: any = {
         ...formData,
         subject: formData.subject.trim() || 'Follow-up Activity',
         dueDate: `${formData.dueDate} ${formData.dueTime || '09:30'}:00`,
         status: editId ? undefined : 'pending',
+        parentFollowupId: !editId && parentFollowupId ? parentFollowupId : undefined,
       }
       if (!payload.status) delete payload.status
+      if (!payload.parentFollowupId) delete payload.parentFollowupId
       if (editId) {
         await updateFollowup(editId, payload)
         toast('Activity updated successfully!', 'success')
@@ -344,6 +347,7 @@ export const Followups: React.FC = () => {
       }
       invalidateDataCache('followups')
       setShowForm(false)
+      setParentFollowupId(null)
       await refetch()
     } catch (err: any) {
       toast(err?.message || 'Failed to save activity', 'error')
@@ -369,6 +373,7 @@ export const Followups: React.FC = () => {
         const info = profileByFollowupId[String(item.id)]
         const nextDate = addDaysIso(todayStr, 3)
         setEditId(null)
+        setParentFollowupId(String(item.id))
         setFormData({
           relatedType: (item.relatedType || 'lead') as any,
           relatedId: item.relatedId || '',
@@ -865,9 +870,19 @@ export const Followups: React.FC = () => {
           <p className="text-sm text-muted">No activities found.</p>
           <p className="text-xs text-muted mt-1">Schedule a follow-up from the AI Queue above or click &quot;Schedule Activity&quot;.</p>
         </GlassCard>
-      ) : (
-        <div className="space-y-3">
-          {filtered.map((item: any) => {
+      ) : (() => {
+        const filteredIds = new Set(filtered.map((f: any) => String(f.id)))
+        const childrenByParent = new Map<string, any[]>()
+        filtered.forEach((f: any) => {
+          const pId = f.parentFollowupId ? String(f.parentFollowupId) : ''
+          if (pId && filteredIds.has(pId)) {
+            if (!childrenByParent.has(pId)) childrenByParent.set(pId, [])
+            childrenByParent.get(pId)!.push(f)
+          }
+        })
+        const rootItems = filtered.filter((f: any) => !f.parentFollowupId || !filteredIds.has(String(f.parentFollowupId)))
+
+        const renderFollowupNode = (item: any, depth = 0): React.ReactNode => {
             const typeInfo = getTypeInfo(item.type)
             const Icon = typeInfo.icon
             const isOverdue = item.status === 'overdue'
@@ -880,9 +895,16 @@ export const Followups: React.FC = () => {
             const phone = aiProfile?.phone || info?.matchedLead?.phone || info?.matchedCustomer?.phone || ''
             const cleanPhone = String(phone).replace(/[^0-9]/g, '')
             const waUrl = cleanPhone ? `https://wa.me/${cleanPhone.startsWith('0') ? '94' + cleanPhone.slice(1) : cleanPhone}` : null
+            const childNodes = childrenByParent.get(String(item.id)) || []
 
             return (
-              <GlassCard key={item.id} className={`p-4 transition-all ${isOverdue ? 'border border-red-500/30' : isToday && !isDone ? 'border border-amber-500/30' : ''} ${isDone ? 'opacity-65' : ''}`}>
+              <div key={item.id} className={depth > 0 ? 'ml-6 sm:ml-10 pl-4 border-l-2 border-rex-500/40 relative mt-2' : ''}>
+                {depth > 0 && (
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-rex-600 dark:text-rex-400 mb-1 flex items-center gap-1">
+                    <RotateCw size={10} /> Next Follow-up Step #{depth + 1}
+                  </div>
+                )}
+              <GlassCard className={`p-4 transition-all ${isOverdue ? 'border border-red-500/30' : isToday && !isDone ? 'border border-amber-500/30' : ''} ${isDone ? 'opacity-75' : ''}`}>
                 <div className="flex items-start gap-4">
                   {/* Type icon */}
                   <div className={`p-2.5 rounded-lg shrink-0 mt-0.5 ${typeInfo.bg}`}>
@@ -1053,10 +1075,21 @@ export const Followups: React.FC = () => {
                   </div>
                 </div>
               </GlassCard>
+                {childNodes.length > 0 && (
+                  <div className="space-y-2">
+                    {childNodes.map((child: any) => renderFollowupNode(child, depth + 1))}
+                  </div>
+                )}
+              </div>
             )
-          })}
-        </div>
-      )}
+        }
+
+        return (
+          <div className="space-y-3">
+            {rootItems.map((item: any) => renderFollowupNode(item, 0))}
+          </div>
+        )
+      })()}
 
       {/* Delete Confirmation Modal */}
       <Modal isOpen={!!deleteTarget} onClose={() => setDeleteTarget(null)} title="Confirm Deletion">

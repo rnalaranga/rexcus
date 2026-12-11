@@ -4201,9 +4201,9 @@ app.get('/api/customers', async (req, res) => {
       LEFT JOIN (
         SELECT 
           COALESCE(NULLIF(i.customerId, ''), l.customerId, i.leadId) as partyId,
-          SUM(CASE WHEN (i.status IS NULL OR (i.status NOT IN ('draft', 'void') AND (i.isProforma = 0 OR i.isProforma IS NULL))) THEN COALESCE(NULLIF(i.total, 0), i.amount, 0) ELSE 0 END) as totalInvoiced,
-          SUM(CASE WHEN (i.status IS NULL OR (i.status NOT IN ('draft', 'void') AND (i.isProforma = 0 OR i.isProforma IS NULL))) THEN COALESCE(i.paidAmount, 0) ELSE 0 END) as totalPaid,
-          SUM(CASE WHEN (i.status IS NULL OR (i.status NOT IN ('paid', 'draft', 'void') AND (i.isProforma = 0 OR i.isProforma IS NULL))) THEN GREATEST(0, COALESCE(NULLIF(i.total, 0), i.amount, 0) - COALESCE(i.paidAmount, 0)) ELSE 0 END) as outstandingBalance
+          SUM(CASE WHEN (i.status IS NULL OR (LOWER(i.status) NOT IN ('draft', 'void', 'cancelled', 'canceled') AND (i.isProforma = 0 OR i.isProforma IS NULL))) THEN COALESCE(NULLIF(i.total, 0), i.amount, 0) ELSE 0 END) as totalInvoiced,
+          SUM(CASE WHEN (i.status IS NULL OR (LOWER(i.status) NOT IN ('draft', 'void', 'cancelled', 'canceled') AND (i.isProforma = 0 OR i.isProforma IS NULL))) THEN COALESCE(i.paidAmount, 0) ELSE 0 END) as totalPaid,
+          SUM(CASE WHEN (i.status IS NULL OR (LOWER(i.status) NOT IN ('paid', 'draft', 'void', 'cancelled', 'canceled') AND (i.isProforma = 0 OR i.isProforma IS NULL))) THEN GREATEST(0, COALESCE(NULLIF(i.total, 0), i.amount, 0) - COALESCE(i.paidAmount, 0)) ELSE 0 END) as outstandingBalance
         FROM invoices i
         LEFT JOIN leads l ON BINARY i.leadId = BINARY l.id
         GROUP BY COALESCE(NULLIF(i.customerId, ''), l.customerId, i.leadId)
@@ -4263,11 +4263,11 @@ app.get('/api/customers/:id', async (req, res) => {
     try {
       const [invStats]: any = await db.query(`
         SELECT 
-          COUNT(*) as invoicesCount,
-          COALESCE(SUM(CASE WHEN (status IS NULL OR (status NOT IN ('draft', 'void') AND (isProforma = 0 OR isProforma IS NULL))) THEN COALESCE(NULLIF(total, 0), amount, 0) ELSE 0 END), 0) as totalInvoiced,
-          COALESCE(SUM(CASE WHEN (status IS NULL OR (status NOT IN ('draft', 'void') AND (isProforma = 0 OR isProforma IS NULL))) THEN COALESCE(paidAmount, 0) ELSE 0 END), 0) as totalPaid,
-          COALESCE(SUM(CASE WHEN (status IS NULL OR (status NOT IN ('paid', 'draft', 'void') AND (isProforma = 0 OR isProforma IS NULL))) THEN GREATEST(0, COALESCE(NULLIF(total, 0), amount, 0) - COALESCE(paidAmount, 0)) ELSE 0 END), 0) as outstandingBalance,
-          COALESCE(SUM(CASE WHEN (status IS NULL OR (status NOT IN ('paid', 'draft', 'void') AND (isProforma = 0 OR isProforma IS NULL))) AND (dueDate IS NOT NULL AND dueDate < CURDATE()) THEN GREATEST(0, COALESCE(NULLIF(total, 0), amount, 0) - COALESCE(paidAmount, 0)) ELSE 0 END), 0) as overdueBalance
+          SUM(CASE WHEN (status IS NULL OR LOWER(status) NOT IN ('cancelled', 'canceled', 'void')) THEN 1 ELSE 0 END) as invoicesCount,
+          COALESCE(SUM(CASE WHEN (status IS NULL OR (LOWER(status) NOT IN ('draft', 'void', 'cancelled', 'canceled') AND (isProforma = 0 OR isProforma IS NULL))) THEN COALESCE(NULLIF(total, 0), amount, 0) ELSE 0 END), 0) as totalInvoiced,
+          COALESCE(SUM(CASE WHEN (status IS NULL OR (LOWER(status) NOT IN ('draft', 'void', 'cancelled', 'canceled') AND (isProforma = 0 OR isProforma IS NULL))) THEN COALESCE(paidAmount, 0) ELSE 0 END), 0) as totalPaid,
+          COALESCE(SUM(CASE WHEN (status IS NULL OR (LOWER(status) NOT IN ('paid', 'draft', 'void', 'cancelled', 'canceled') AND (isProforma = 0 OR isProforma IS NULL))) THEN GREATEST(0, COALESCE(NULLIF(total, 0), amount, 0) - COALESCE(paidAmount, 0)) ELSE 0 END), 0) as outstandingBalance,
+          COALESCE(SUM(CASE WHEN (status IS NULL OR (LOWER(status) NOT IN ('paid', 'draft', 'void', 'cancelled', 'canceled') AND (isProforma = 0 OR isProforma IS NULL))) AND (dueDate IS NOT NULL AND dueDate < CURDATE()) THEN GREATEST(0, COALESCE(NULLIF(total, 0), amount, 0) - COALESCE(paidAmount, 0)) ELSE 0 END), 0) as overdueBalance
         FROM invoices
         WHERE customerId = ? OR leadId = ? OR leadId IN (SELECT id FROM leads WHERE customerId = ?)
       `, [r.id, r.id, r.id]);
@@ -4311,7 +4311,8 @@ app.get('/api/customers/:id/invoices', async (req, res) => {
     const { id } = req.params;
     const [rows] = await db.query(
       `SELECT * FROM invoices 
-       WHERE customerId = ? OR leadId = ? OR leadId IN (SELECT id FROM leads WHERE customerId = ?)
+       WHERE (customerId = ? OR leadId = ? OR leadId IN (SELECT id FROM leads WHERE customerId = ?))
+         AND (status IS NULL OR LOWER(status) NOT IN ('cancelled', 'canceled', 'void'))
        ORDER BY date DESC, id DESC`,
       [id, id, id]
     );
@@ -12138,7 +12139,8 @@ app.get('/api/followups/related/:type/:id', async (req, res) => {
 
 const FOLLOWUP_VALID_COLS = new Set([
   'id', 'relatedType', 'relatedId', 'relatedName', 'type', 'subject', 'notes',
-  'dueDate', 'dueTime', 'priority', 'assignedTo', 'status', 'outcome', 'completedAt', 'createdAt'
+  'dueDate', 'dueTime', 'priority', 'assignedTo', 'status', 'outcome', 'completedAt', 'createdAt',
+  'parentFollowupId'
 ]);
 
 function normalizeFollowupPayload(raw: any, isUpdate = false): Record<string, any> {

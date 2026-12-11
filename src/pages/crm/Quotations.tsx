@@ -13,7 +13,8 @@ import { useSettings } from '@/contexts/SettingsContext'
 import { useAuth } from '@/contexts/AuthContext'
 import { Button } from '@/components/ui/Button'
 import { SearchBar } from '@/components/ui/SearchBar'
-import { useQuotations, useLeads, useCustomers, useInvoices, useFinishedGoodsOrders } from '@/hooks/useData'
+import { useQuotations, useLeads, useCustomers, useInvoices, useFinishedGoodsOrders, useFollowups } from '@/hooks/useData'
+import { QuotationFollowupTab } from '@/components/crm/QuotationFollowupTab'
 import { TraceabilityDropdown, TraceNode } from '@/components/TraceabilityDropdown'
 import { useTaxProfiles } from '@/hooks/useFinance'
 import { formatCurrency, formatDate, getBaseQuotationNo } from '@/lib/utils'
@@ -137,6 +138,7 @@ export const Quotations: React.FC = () => {
   const { data: taxProfiles } = useTaxProfiles()
   const { data: leads = [] } = useLeads()
   const { data: customers = [] } = useCustomers()
+  const { data: allFollowups = [], refetch: refetchFollowups } = useFollowups()
   const { data: allInvoices = [] } = useInvoices()
   const { data: allOrders = [] } = useFinishedGoodsOrders()
 
@@ -2366,6 +2368,7 @@ export const Quotations: React.FC = () => {
               { id: 'sent', label: 'Sent', count: statusCounts.sent },
               { id: 'in production', label: 'In Production', count: statusCounts['in production'] },
               { id: 'rejected', label: 'Rejected', count: statusCounts.rejected },
+              { id: 'followup', label: 'Follow-up Quotations', count: (allFollowups || []).length },
               { id: 'trash', label: '🗑️ Trash', count: statusCounts.trash, isTrash: true },
             ].map(tab => (
               <button
@@ -2518,7 +2521,26 @@ export const Quotations: React.FC = () => {
         </div>
       </GlassCard>
 
-      {filtered.length === 0 ? (
+      {statusFilter === 'followup' ? (
+        <QuotationFollowupTab
+          quotations={quotations || []}
+          followups={allFollowups || []}
+          leads={leads || []}
+          customers={customers || []}
+          currency={settings?.currency || 'LKR'}
+          search={search}
+          onRefetchFollowups={() => refetchFollowups?.()}
+          onPreviewQuotation={(q: any) => {
+            const matchedLead = (leads || []).find((l: any) => l.id === q.leadId) || null
+            setPreviewData({
+              quotation: q,
+              type: q.type || 'main',
+              lead: matchedLead,
+              isDeleted: Boolean(q.deletedAt),
+            })
+          }}
+        />
+      ) : filtered.length === 0 ? (
         <div className="p-12 text-center text-muted border border-theme-subtle bg-surface">
           <FileText size={32} className="mx-auto mb-2 opacity-30 text-secondary" />
           <p className="text-sm font-medium">

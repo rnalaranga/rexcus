@@ -97,6 +97,8 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
   const [expandedCompanies, setExpandedCompanies] = useState<Record<string, boolean>>({})
   const [previewQuote, setPreviewQuote] = useState<any>(null)
   const [apiUsers, setApiUsers] = useState<any[]>([])
+  const [userSearch, setUserSearch] = useState<string>('')
+  const [showUserDropdown, setShowUserDropdown] = useState<boolean>(false)
 
   useEffect(() => {
     let mounted = true
@@ -262,10 +264,12 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
       return g
     }
 
-    const activeUserFilter = companyUserFilter !== 'all' ? companyUserFilter : (selectedUser !== 'all' ? selectedUser : 'all')
-    const qLower = companySearch.trim().toLowerCase()
+    const activeUserFilter = (companyUserFilter !== 'all' ? companyUserFilter : (selectedUser !== 'all' ? selectedUser : 'all')).trim().toLowerCase()
+    const qLower = (companySearch.trim() || searchQuery.trim()).toLowerCase()
+    const fromMs = startDate ? new Date(`${startDate}T00:00:00`).getTime() : null
+    const toMs = endDate ? new Date(`${endDate}T23:59:59`).getTime() : null
 
-    // Open Quotations (quoted leads) with NO Sales Order
+    // Open Quotations (both Product & Custom, excluding drafts) with NO Sales Order
     const closedQuoteStatuses = new Set(['cancelled', 'canceled', 'rejected', 'po received', 'in production', 'converted', 'won'])
     ;(allQuotations || []).forEach((q: any) => {
       if (q.deletedAt) return
@@ -281,9 +285,19 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
       if ((qIdKey && soQuoteKeys.has(qIdKey)) || (qNoKey && soQuoteKeys.has(qNoKey))) return
       if (q.customerPoNo && q.customerPoNo !== 'PO PENDING') return
 
+      const dRaw = q.date || q.createdAt
+      const dObj = dRaw ? new Date(dRaw) : null
+      if (dObj && !isNaN(dObj.getTime())) {
+        const ms = dObj.getTime()
+        if (fromMs !== null && ms < fromMs) return
+        if (toMs !== null && ms > toMs) return
+      } else if (fromMs !== null || toMs !== null) {
+        return
+      }
+
       const matchedLead = leads.find((l: any) => l.id === q.leadId)
       const owner = (q.createdBy || q.salesPerson || matchedLead?.assignedTo || matchedLead?.ownerName || 'Unassigned').trim()
-      if (activeUserFilter !== 'all' && owner !== activeUserFilter) return
+      if (activeUserFilter !== 'all' && owner.toLowerCase() !== activeUserFilter) return
 
       const companyName = (q.leadCompany || matchedLead?.company || parsed?.customerCompany || q.leadName || matchedLead?.name || parsed?.customerName || 'Walk-in / No Company').trim()
       if (qLower) {
@@ -291,17 +305,16 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
         if (!hay.includes(qLower)) return
       }
 
-      const dRaw = q.date || q.createdAt
-      const dObj = dRaw ? new Date(dRaw) : null
       const ageDays = dObj && !isNaN(dObj.getTime()) ? Math.max(0, Math.floor((now.getTime() - dObj.getTime()) / 86400000)) : 0
       const amt = Number(q.totalAmount) || 0
       const quoteCurrency = q.currency || parsed?.currency || currency || 'LKR'
-      const fuCount = pendingFollowupsMap.get(String(q.leadId || q.id)) || 0
+      const fuCount = (pendingFollowupsMap.get(String(q.id)) || 0) || (q.leadId ? (pendingFollowupsMap.get(String(q.leadId)) || 0) : 0)
 
       const g = ensureGroup(companyName, q.customerId || matchedLead?.customerId)
       g.quotations.push({
         ...q,
         quoNo,
+        quoteKind: q.type === 'product' ? 'Product' : 'Custom',
         owner,
         ageDays,
         amt,
@@ -347,6 +360,9 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
     companyUserFilter,
     selectedUser,
     companySearch,
+    searchQuery,
+    startDate,
+    endDate,
     companySortKey,
     companySortDir,
     now,
@@ -388,13 +404,24 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
   }
 
   const uniqueUsers = useMemo(() => {
-    const set = new Set<string>()
+    const map = new Map<string, string>()
+    const addOwner = (raw: any) => {
+      const owner = String(raw || '').trim()
+      if (!owner) return
+      const key = owner.toLowerCase()
+      if (!map.has(key)) map.set(key, owner)
+    }
     leads.forEach((l) => {
-      const owner = (l.assignedTo || l.ownerName || 'Unassigned').trim()
-      if (owner) set.add(owner)
+      addOwner(l.assignedTo || l.ownerName)
     })
-    return Array.from(set).sort((a, b) => a.localeCompare(b))
-  }, [leads])
+    ;(allQuotations || []).forEach((q: any) => {
+      if (q.deletedAt) return
+      if (q.type === 'draft' || q.type === 'product_draft') return
+      const matchedLead = leads.find((l: any) => l.id === q.leadId)
+      addOwner(q.createdBy || q.salesPerson || matchedLead?.assignedTo || matchedLead?.ownerName)
+    })
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b))
+  }, [leads, allQuotations])
 
   const crmSalesUsers = useMemo(() => {
     const map = new Map<string, { name: string; roleLabel: string }>()
@@ -808,8 +835,11 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
           </div>
 
           <select
-            value={selectedUser}
-            onChange={(e) => setSelectedUser(e.target.value)}
+            value={companyUserFilter !== 'all' ? companyUserFilter : selectedUser}
+            onChange={(e) => {
+              setSelectedUser(e.target.value)
+              setCompanyUserFilter(e.target.value)
+            }}
             className="bg-surface2 border border-theme-subtle px-2.5 py-1 text-xs text-primary rounded-none outline-none"
           >
             <option value="all">All Users</option>
@@ -820,492 +850,20 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
             ))}
           </select>
 
-          <select
-            value={selectedStage}
-            onChange={(e) => setSelectedStage(e.target.value)}
-            className="bg-surface2 border border-theme-subtle px-2.5 py-1 text-xs text-primary rounded-none outline-none"
-          >
-            <option value="all">All Stages</option>
-            {STAGES.map((s) => (
-              <option key={s} value={s}>
-                {STAGE_LABELS[s]}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={selectedSource}
-            onChange={(e) => setSelectedSource(e.target.value)}
-            className="bg-surface2 border border-theme-subtle px-2.5 py-1 text-xs text-primary rounded-none outline-none"
-          >
-            <option value="all">All Sources</option>
-            {uniqueSources.map((src) => (
-              <option key={src} value={src}>
-                {src}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={selectedPriority}
-            onChange={(e) => setSelectedPriority(e.target.value)}
-            className="bg-surface2 border border-theme-subtle px-2.5 py-1 text-xs text-primary rounded-none outline-none"
-          >
-            <option value="all">All Priorities</option>
-            <option value="urgent">Urgent</option>
-            <option value="high">High</option>
-            <option value="medium">Medium</option>
-            <option value="low">Low</option>
-          </select>
-
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
-            className="bg-surface2 border border-theme-subtle px-2.5 py-1 text-xs text-primary rounded-none outline-none"
-          >
-            <option value="all">All Status ({kpis.totalCount})</option>
-            <option value="won">Won ({kpis.wonCount})</option>
-            <option value="pending">Pending ({kpis.pendingCount})</option>
-            <option value="lost">Lost ({kpis.lostCount})</option>
-          </select>
-
-          {hasActiveFilters && (
+          {(selectedUser !== 'all' || companyUserFilter !== 'all' || searchQuery || companySearch || datePreset !== 'all') && (
             <button
               onClick={() => {
                 setSelectedUser('all')
-                setSelectedStage('all')
-                setSelectedSource('all')
-                setSelectedPriority('all')
-                setStatusFilter('all')
-                setAgingFilter('all')
+                setCompanyUserFilter('all')
                 setSearchQuery('')
+                setCompanySearch('')
+                handlePresetChange('all')
               }}
               className="text-xs text-blue-500 hover:underline flex items-center gap-1 cursor-pointer ml-auto"
             >
               <RefreshCw size={12} /> Reset Filters
             </button>
           )}
-        </div>
-      </GlassCard>
-
-      {/* KPI Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-        <GlassCard className="p-4 border-l-4 border-l-blue-500">
-          <div className="flex items-center justify-between text-xs text-muted">
-            <span>Total Leads</span>
-            <BarChart3 size={15} className="text-blue-500" />
-          </div>
-          <div className="text-2xl font-bold text-primary mt-1">{kpis.totalCount}</div>
-          <div className="text-[11px] text-muted mt-1">Conv: {kpis.overallConversion}% overall</div>
-        </GlassCard>
-
-        <GlassCard
-          className="p-4 border-l-4 border-l-emerald-500 cursor-pointer hover:bg-surface2/50 transition-colors"
-          onClick={() => setStatusFilter(statusFilter === 'won' ? 'all' : 'won')}
-        >
-          <div className="flex items-center justify-between text-xs text-muted">
-            <span>Won Leads</span>
-            <Trophy size={15} className="text-emerald-500" />
-          </div>
-          <div className="text-2xl font-bold text-emerald-500 mt-1">{kpis.wonCount}</div>
-          <div className="text-[11px] font-mono text-secondary mt-1">
-            {formatCurrency(kpis.wonValue, false, currency)}
-          </div>
-        </GlassCard>
-
-        <GlassCard
-          className="p-4 border-l-4 border-l-amber-500 cursor-pointer hover:bg-surface2/50 transition-colors"
-          onClick={() => setStatusFilter(statusFilter === 'pending' ? 'all' : 'pending')}
-        >
-          <div className="flex items-center justify-between text-xs text-muted">
-            <span>Pending / Active</span>
-            <Clock size={15} className="text-amber-500" />
-          </div>
-          <div className="text-2xl font-bold text-amber-500 mt-1">{kpis.pendingCount}</div>
-          <div className="text-[11px] font-mono text-secondary mt-1">
-            {formatCurrency(kpis.pendingValue, false, currency)}
-          </div>
-        </GlassCard>
-
-        <GlassCard
-          className="p-4 border-l-4 border-l-rose-500 cursor-pointer hover:bg-surface2/50 transition-colors"
-          onClick={() => setStatusFilter(statusFilter === 'lost' ? 'all' : 'lost')}
-        >
-          <div className="flex items-center justify-between text-xs text-muted">
-            <span>Lost Leads</span>
-            <XCircle size={15} className="text-rose-500" />
-          </div>
-          <div className="text-2xl font-bold text-rose-500 mt-1">{kpis.lostCount}</div>
-          <div className="text-[11px] font-mono text-secondary mt-1">
-            Win Rate: {kpis.winRate}%
-          </div>
-        </GlassCard>
-
-        <GlassCard className="p-4 border-l-4 border-l-indigo-500">
-          <div className="flex items-center justify-between text-xs text-muted">
-            <span>Avg Won Deal</span>
-            <Target size={15} className="text-indigo-500" />
-          </div>
-          <div className="text-lg font-bold font-mono text-primary mt-1">
-            {formatCurrency(kpis.avgWonDeal, true, currency)}
-          </div>
-          <div className="text-[11px] text-muted mt-1">Per won lead</div>
-        </GlassCard>
-
-        <GlassCard
-          className="p-4 border-l-4 border-l-orange-500 cursor-pointer hover:bg-surface2/50 transition-colors"
-          onClick={() => setAgingFilter(agingFilter === '15-30' ? 'all' : '15-30')}
-        >
-          <div className="flex items-center justify-between text-xs text-muted">
-            <span>Stale (&gt;14d)</span>
-            <AlertTriangle size={15} className="text-orange-500" />
-          </div>
-          <div className="text-2xl font-bold text-orange-500 mt-1">{kpis.staleCount}</div>
-          <div className="text-[11px] text-muted mt-1">Avg Age: {kpis.avgAge}d</div>
-        </GlassCard>
-      </div>
-
-      {/* Charts Row: Stage Funnel + Daily Trend + Lead Sources */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        {/* Stage Funnel */}
-        <GlassCard className="p-4">
-          <h3 className="text-sm font-bold text-primary flex items-center gap-2 mb-3">
-            <Layers size={15} className="text-blue-500" />
-            Pipeline Stage Breakdown
-          </h3>
-          <div className="h-[220px]">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={stageChartData} margin={{ top: 5, right: 10, left: -15, bottom: 5 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.15)" />
-                <XAxis dataKey="stage" tick={{ fontSize: 10, fill: '#94a3b8' }} />
-                <YAxis tick={{ fontSize: 10, fill: '#94a3b8' }} allowDecimals={false} />
-                <Tooltip
-                  contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', fontSize: 11 }}
-                  formatter={(value: any, name: any) =>
-                    name === 'value' ? [formatCurrency(Number(value), false, currency), 'Value'] : [value, 'Leads']
-                  }
-                />
-                <Bar dataKey="count" name="Leads" radius={[2, 2, 0, 0]}>
-                  {stageChartData.map((entry) => (
-                    <Cell key={entry.key} fill={entry.fill} />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </GlassCard>
-
-        {/* Daily Trend */}
-        <GlassCard className="p-4">
-          <h3 className="text-sm font-bold text-primary flex items-center gap-2 mb-3">
-            <TrendingUp size={15} className="text-emerald-500" />
-            Daily Lead Trend (Created vs Won)
-          </h3>
-          <div className="h-[220px]">
-            {trendChartData.length === 0 ? (
-              <div className="h-full flex items-center justify-center text-xs text-muted">No trend data in range</div>
-            ) : (
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={trendChartData} margin={{ top: 5, right: 10, left: -15, bottom: 5 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.15)" />
-                  <XAxis dataKey="date" tick={{ fontSize: 10, fill: '#94a3b8' }} tickFormatter={(v) => String(v).slice(5)} />
-                  <YAxis tick={{ fontSize: 10, fill: '#94a3b8' }} allowDecimals={false} />
-                  <Tooltip contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', fontSize: 11 }} />
-                  <Legend wrapperStyle={{ fontSize: 10 }} />
-                  <Area type="monotone" dataKey="created" name="Created" stroke="#3b82f6" fill="#3b82f6" fillOpacity={0.2} />
-                  <Area type="monotone" dataKey="won" name="Won" stroke="#10b981" fill="#10b981" fillOpacity={0.3} />
-                </AreaChart>
-              </ResponsiveContainer>
-            )}
-          </div>
-        </GlassCard>
-
-        {/* Source Breakdown */}
-        <GlassCard className="p-4">
-          <h3 className="text-sm font-bold text-primary flex items-center gap-2 mb-3">
-            <Flame size={15} className="text-purple-500" />
-            Lead Sources
-          </h3>
-          <div className="h-[220px] flex items-center">
-            {sourceChartData.length === 0 ? (
-              <div className="w-full text-center text-xs text-muted">No source data</div>
-            ) : (
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={sourceChartData}
-                    dataKey="count"
-                    nameKey="name"
-                    cx="50%"
-                    cy="50%"
-                    innerRadius={45}
-                    outerRadius={75}
-                    paddingAngle={2}
-                  >
-                    {sourceChartData.map((_, idx) => (
-                      <Cell key={idx} fill={PIE_COLORS[idx % PIE_COLORS.length]} />
-                    ))}
-                  </Pie>
-                  <Tooltip contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', fontSize: 11 }} />
-                  <Legend wrapperStyle={{ fontSize: 10 }} />
-                </PieChart>
-              </ResponsiveContainer>
-            )}
-          </div>
-        </GlassCard>
-      </div>
-
-      {/* User-wise Summary & Aging Analysis */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        {/* User-wise Summary */}
-        <GlassCard className="p-4 lg:col-span-2">
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="text-sm font-bold text-primary flex items-center gap-2">
-              <Users size={16} className="text-blue-500" />
-              User-wise Performance Summary
-            </h3>
-            <span className="text-xs text-muted">{userSummary.length} users (click row to filter)</span>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="border-b border-theme-subtle text-muted text-left">
-                  <th className="py-2 pr-3 font-semibold">User</th>
-                  <th className="py-2 px-2 text-right font-semibold">Total</th>
-                  <th className="py-2 px-2 text-right font-semibold text-emerald-500">Won</th>
-                  <th className="py-2 px-2 text-right font-semibold text-amber-500">Pending</th>
-                  <th className="py-2 px-2 text-right font-semibold text-rose-500">Lost</th>
-                  <th className="py-2 px-2 text-right font-semibold text-orange-500">Stale</th>
-                  <th className="py-2 px-2 text-right font-semibold">Win %</th>
-                  <th className="py-2 pl-2 text-right font-semibold">Pending Value</th>
-                  <th className="py-2 pl-2 text-right font-semibold">Won Value</th>
-                  <th className="py-2 pl-2 text-right font-semibold">Avg Age</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-theme-subtle/50">
-                {userSummary.length === 0 ? (
-                  <tr>
-                    <td colSpan={10} className="py-6 text-center text-muted">
-                      No leads found for the selected filters.
-                    </td>
-                  </tr>
-                ) : (
-                  userSummary.map((row) => {
-                    const closed = row.won + row.lost
-                    const rate = closed > 0 ? Math.round((row.won / closed) * 100) : 0
-                    const avg = row.total > 0 ? Math.round(row.totalAge / row.total) : 0
-                    return (
-                      <tr
-                        key={row.user}
-                        onClick={() => setSelectedUser(selectedUser === row.user ? 'all' : row.user)}
-                        className={`hover:bg-surface2/60 cursor-pointer transition-colors ${
-                          selectedUser === row.user ? 'bg-blue-500/10' : ''
-                        }`}
-                      >
-                        <td className="py-2 pr-3 font-medium text-primary">{row.user}</td>
-                        <td className="py-2 px-2 text-right font-mono">{row.total}</td>
-                        <td className="py-2 px-2 text-right font-mono text-emerald-500 font-semibold">{row.won}</td>
-                        <td className="py-2 px-2 text-right font-mono text-amber-500 font-semibold">{row.pending}</td>
-                        <td className="py-2 px-2 text-right font-mono text-rose-500">{row.lost}</td>
-                        <td className="py-2 px-2 text-right font-mono text-orange-500">{row.stale}</td>
-                        <td className="py-2 px-2 text-right font-mono">{rate}%</td>
-                        <td className="py-2 pl-2 text-right font-mono text-secondary">
-                          {formatCurrency(row.pendingValue, false, currency)}
-                        </td>
-                        <td className="py-2 pl-2 text-right font-mono font-semibold text-primary">
-                          {formatCurrency(row.wonValue, false, currency)}
-                        </td>
-                        <td className="py-2 pl-2 text-right font-mono text-muted">{avg}d</td>
-                      </tr>
-                    )
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        </GlassCard>
-
-        {/* Pending Leads Aging */}
-        <GlassCard className="p-4">
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="text-sm font-bold text-primary flex items-center gap-2">
-              <Clock size={16} className="text-amber-500" />
-              Pending Leads Aging
-            </h3>
-            {agingFilter !== 'all' && (
-              <button
-                onClick={() => setAgingFilter('all')}
-                className="text-[11px] text-blue-500 hover:underline cursor-pointer"
-              >
-                Clear
-              </button>
-            )}
-          </div>
-          <div className="space-y-2.5">
-            {(Object.keys(agingBuckets) as Exclude<AgingBucket, 'all'>[]).map((key) => {
-              const b = agingBuckets[key]
-              const pct = kpis.pendingCount > 0 ? Math.round((b.count / kpis.pendingCount) * 100) : 0
-              const isSelected = agingFilter === key
-              return (
-                <div
-                  key={key}
-                  onClick={() => setAgingFilter(isSelected ? 'all' : key)}
-                  className={`p-2.5 border transition-colors cursor-pointer ${
-                    isSelected
-                      ? 'border-amber-500 bg-amber-500/10'
-                      : 'border-theme-subtle hover:bg-surface2/50'
-                  }`}
-                >
-                  <div className="flex items-center justify-between text-xs mb-1">
-                    <span className="font-semibold text-primary">{b.label}</span>
-                    <span className="font-mono text-secondary">
-                      {b.count} leads ({pct}%) · {formatCurrency(b.value, false, currency)}
-                    </span>
-                  </div>
-                  <div className="w-full h-1.5 bg-surface2 overflow-hidden">
-                    <div
-                      className={`h-full ${
-                        key === '60+'
-                          ? 'bg-rose-500'
-                          : key === '31-60'
-                          ? 'bg-orange-500'
-                          : key === '15-30'
-                          ? 'bg-amber-500'
-                          : 'bg-blue-500'
-                      }`}
-                      style={{ width: `${pct}%` }}
-                    />
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        </GlassCard>
-      </div>
-
-      {/* Detailed Leads List */}
-      <GlassCard className="p-4">
-        <div className="flex items-center justify-between mb-3">
-          <h3 className="text-sm font-bold text-primary flex items-center gap-2">
-            <CheckCircle2 size={16} className="text-emerald-500" />
-            Lead Details ({detailLeads.length})
-          </h3>
-          <span className="text-xs text-muted">Sorted by oldest first</span>
-        </div>
-        <div className="overflow-x-auto max-h-[440px] overflow-y-auto">
-          <table className="w-full text-xs">
-            <thead className="sticky top-0 bg-surface z-10">
-              <tr className="border-b border-theme-subtle text-muted text-left">
-                <th className="py-2 pr-3 font-semibold">Lead / Company</th>
-                <th className="py-2 px-2 font-semibold">Owner</th>
-                <th className="py-2 px-2 font-semibold">Source</th>
-                <th className="py-2 px-2 font-semibold">Priority</th>
-                <th className="py-2 px-2 font-semibold">Stage</th>
-                <th className="py-2 px-2 font-semibold">Quotations</th>
-                <th className="py-2 px-2 text-right font-semibold">Value</th>
-                <th className="py-2 px-2 font-semibold">Created</th>
-                <th className="py-2 px-2 text-right font-semibold">Age</th>
-                {onOpenLead && <th className="py-2 pl-2 text-right font-semibold">Action</th>}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-theme-subtle/50">
-              {detailLeads.length === 0 ? (
-                <tr>
-                  <td colSpan={onOpenLead ? 10 : 9} className="py-8 text-center text-muted">
-                    No leads match the current filters.
-                  </td>
-                </tr>
-              ) : (
-                detailLeads.map((l) => {
-                  const age = getLeadAgeDays(l, now)
-                  const stage = (l.stage || 'new').toLowerCase()
-                  const d = getLeadDate(l)
-                  const lQuotes = leadQuotesMap.get(l.id) || []
-                  return (
-                    <tr key={l.id} className="hover:bg-surface2/50">
-                      <td className="py-2 pr-3">
-                        <div className="font-semibold text-primary">{l.name || '-'}</div>
-                        <div className="text-[11px] text-muted">{l.company || '-'}</div>
-                      </td>
-                      <td className="py-2 px-2 text-secondary">{l.assignedTo || l.ownerName || 'Unassigned'}</td>
-                      <td className="py-2 px-2 text-muted capitalize">{l.source || '-'}</td>
-                      <td className="py-2 px-2 text-muted capitalize">{l.priority || 'medium'}</td>
-                      <td className="py-2 px-2">
-                        <Badge
-                          className={`rounded-none text-[10px] uppercase ${
-                            stage === 'won'
-                              ? 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30'
-                              : stage === 'lost'
-                              ? 'bg-rose-500/15 text-rose-500 border-rose-500/30'
-                              : 'bg-amber-500/15 text-amber-500 border-amber-500/30'
-                          }`}
-                        >
-                          {STAGE_LABELS[stage] || stage}
-                        </Badge>
-                      </td>
-                      <td className="py-2 px-2">
-                        {stage !== 'won' ? (
-                          lQuotes.length > 0 ? (
-                            <div className="flex flex-col gap-1">
-                              {lQuotes.map((q: any) => (
-                                <div key={q.id} className="inline-flex items-center gap-1.5 text-[11px] bg-surface2/80 border border-theme-subtle px-1.5 py-0.5 rounded w-fit">
-                                  <FileText size={10} className="text-amber-500 shrink-0" />
-                                  <span className="font-mono font-semibold text-primary">
-                                    {q.quotationNo || q.docNo || q.id}
-                                  </span>
-                                  <span className="text-[10px] text-muted">
-                                    ({q.status || 'Draft'})
-                                  </span>
-                                  <span className="font-mono text-[10px] text-secondary">
-                                    {formatCurrency(Number(q.totalAmount) || 0, false, q.currency || currency)}
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
-                          ) : (
-                            <span className="text-[11px] text-muted italic">No quotation</span>
-                          )
-                        ) : lQuotes.length > 0 ? (
-                          <span className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400">
-                            {lQuotes.length} Quote{lQuotes.length > 1 ? 's' : ''}
-                          </span>
-                        ) : (
-                          <span className="text-[11px] text-muted">-</span>
-                        )}
-                      </td>
-                      <td className="py-2 px-2 text-right font-mono font-semibold text-primary">
-                        {formatCurrency(Number(l.value) || 0, false, currency)}
-                      </td>
-                      <td className="py-2 px-2 text-muted">{d ? formatDate(d.toISOString()) : '-'}</td>
-                      <td className="py-2 px-2 text-right font-mono">
-                        <span
-                          className={
-                            age > 30 && isPendingStage(stage)
-                              ? 'text-rose-500 font-bold'
-                              : age > 14 && isPendingStage(stage)
-                              ? 'text-amber-500 font-semibold'
-                              : 'text-muted'
-                          }
-                        >
-                          {age}d
-                        </span>
-                      </td>
-                      {onOpenLead && (
-                        <td className="py-2 pl-2 text-right">
-                          <button
-                            onClick={() => onOpenLead(l)}
-                            className="text-blue-500 hover:text-blue-400 inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <Eye size={13} /> View
-                          </button>
-                        </td>
-                      )}
-                    </tr>
-                  )
-                })
-              )}
-            </tbody>
-          </table>
         </div>
       </GlassCard>
 
@@ -1481,10 +1039,12 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
                           const targetLeadId = primaryQuote?.leadId;
                           const targetCustId = group.customerId || primaryQuote?.customerId;
                           const defaultOwner = group.ownersList[0] || '';
+                          setUserSearch(defaultOwner);
+                          setShowUserDropdown(false);
                           setFollowupTarget({
                             label: group.company,
-                            relatedType: targetLeadId ? 'Lead' : 'Quotation',
-                            relatedId: targetLeadId || primaryQuote?.id || targetCustId || group.company,
+                            relatedType: primaryQuote ? 'Quotation' : (targetLeadId ? 'Lead' : 'Customer'),
+                            relatedId: primaryQuote?.id || targetLeadId || targetCustId || group.company,
                             leadId: targetLeadId,
                             customerId: targetCustId,
                             company: group.company,
@@ -1511,8 +1071,14 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
                       {group.quotations.map((q: any) => (
                         <div key={`quote-${q.id}`} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 hover:bg-surface2/40">
                           <div className="flex items-center gap-2 min-w-0">
-                            <span className="text-[9.5px] font-bold uppercase px-1.5 py-0.5 bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/25 shrink-0">
-                              Quote
+                            <span
+                              className={`text-[9.5px] font-bold uppercase px-1.5 py-0.5 border shrink-0 ${
+                                q.quoteKind === 'Product'
+                                  ? 'bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/25'
+                                  : 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/25'
+                              }`}
+                            >
+                              {q.quoteKind || 'Custom'}
                             </span>
                             <button
                               type="button"
@@ -1570,10 +1136,12 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
                               icon={BellPlus}
                               className="h-6 text-[10.5px] px-2 text-amber-600 dark:text-amber-400 hover:bg-amber-500/10"
                               onClick={() => {
+                                setUserSearch(q.owner || '');
+                                setShowUserDropdown(false);
                                 setFollowupTarget({
                                   label: `${q.quoNo} (${group.company})`,
-                                  relatedType: q.leadId ? 'Lead' : 'Quotation',
-                                  relatedId: q.leadId || q.id,
+                                  relatedType: 'Quotation',
+                                  relatedId: q.id,
                                   leadId: q.leadId || undefined,
                                   customerId: q.customerId || undefined,
                                   company: group.company,
@@ -1601,144 +1169,6 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
             })}
           </div>
         )}
-      </GlassCard>
-
-      {/* Pending Quotations & Aging with Quick Follow-up */}
-      <GlassCard className="p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
-          <div>
-            <h3 className="text-sm font-bold text-primary flex items-center gap-2">
-              <FileText size={15} className="text-amber-500" />
-              Pending Quotations &amp; Aging ({pendingQuotations.length})
-            </h3>
-            <p className="text-[11px] text-muted mt-0.5">
-              All open quotations awaiting PO/confirmation — schedule a follow-up directly.
-            </p>
-          </div>
-          <div className="flex items-center gap-1.5 flex-wrap">
-            {(['all', '0-7', '8-14', '15-30', '31-60', '60+'] as AgingBucket[]).map((b) => (
-              <button
-                key={b}
-                type="button"
-                onClick={() => setQuoteAgingFilter(b)}
-                className={`px-2 py-1 text-[10.5px] font-mono font-semibold border transition-colors cursor-pointer ${
-                  quoteAgingFilter === b
-                    ? 'bg-amber-500/20 text-amber-600 dark:text-amber-400 border-amber-500/40'
-                    : 'bg-surface2 text-muted hover:text-primary border-theme-subtle'
-                }`}
-              >
-                {b === 'all' ? 'All' : `${b}d`}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="overflow-x-auto max-h-[420px]">
-          <table className="w-full text-xs text-left">
-            <thead className="text-[10px] uppercase tracking-wider text-muted border-b border-theme-subtle sticky top-0 bg-surface">
-              <tr>
-                <th className="py-2 pr-3">Quotation #</th>
-                <th className="py-2 px-2">Customer / Lead</th>
-                <th className="py-2 px-2">Status</th>
-                <th className="py-2 px-2 text-right">Amount</th>
-                <th className="py-2 px-2">Date</th>
-                <th className="py-2 px-2 text-right">Aging</th>
-                <th className="py-2 pl-2 text-right">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-theme-subtle/50">
-              {pendingQuotations.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="py-8 text-center text-muted">
-                    No pending quotations in this aging bucket.
-                  </td>
-                </tr>
-              ) : (
-                pendingQuotations.map((q: any) => (
-                  <tr key={q.id} className="hover:bg-surface2/50">
-                    <td className="py-2 pr-3 font-mono font-bold text-primary whitespace-nowrap">
-                      {q.quoNo}
-                      <span className="ml-1.5 text-[9.5px] font-normal px-1 py-0.2 bg-surface2 border border-theme-subtle text-muted">
-                        {q.type === 'product' ? 'Product' : 'Custom'}
-                      </span>
-                    </td>
-                    <td className="py-2 px-2">
-                      <div className="font-semibold text-primary">{q.customerDisplay}</div>
-                      {q.contactDisplay && q.contactDisplay !== q.customerDisplay && (
-                        <div className="text-[10.5px] text-muted">{q.contactDisplay}</div>
-                      )}
-                    </td>
-                    <td className="py-2 px-2">
-                      <Badge className="rounded-none text-[10px] uppercase bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30">
-                        {q.status || 'Draft'}
-                      </Badge>
-                    </td>
-                    <td className="py-2 px-2 text-right font-mono font-semibold text-primary">
-                      <div>{formatCurrency(Number(q.totalAmount) || 0, false, q.quoteCurrency)}</div>
-                      <UsdLkrHint amount={Number(q.totalAmount) || 0} currency={q.quoteCurrency} />
-                    </td>
-                    <td className="py-2 px-2 text-muted font-mono whitespace-nowrap">
-                      {q.date ? formatDate(q.date) : '-'}
-                    </td>
-                    <td className="py-2 px-2 text-right font-mono whitespace-nowrap">
-                      <span
-                        className={`px-1.5 py-0.5 rounded text-[11px] font-bold ${
-                          q.ageDays > 30
-                            ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
-                            : q.ageDays > 14
-                            ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
-                            : 'bg-surface2 text-muted'
-                        }`}
-                      >
-                        {q.ageDays}d
-                      </span>
-                    </td>
-                    <td className="py-2 pl-2 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-1.5">
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          icon={Eye}
-                          onClick={() => setPreviewQuote(q)}
-                          className="h-7 text-[11px] px-2 text-blue-600 dark:text-blue-400 hover:bg-blue-500/10"
-                        >
-                          Preview
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          icon={BellPlus}
-                        onClick={() => {
-                          setFollowupTarget({
-                            label: `${q.quoNo} (${q.customerDisplay})`,
-                            relatedType: q.leadId ? 'Lead' : 'Quotation',
-                            relatedId: q.leadId || q.id,
-                            leadId: q.leadId || undefined,
-                            customerId: q.customerId || undefined,
-                            company: q.customerDisplay,
-                            assignedTo: q.createdBy || q.salesPerson || '',
-                          })
-                          setFollowupForm({
-                            title: `Follow up: ${q.quoNo} (${q.customerDisplay})`,
-                            type: 'Call',
-                            dueDate: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
-                            priority: q.ageDays > 30 ? 'high' : 'medium',
-                            assignedTo: q.createdBy || q.salesPerson || '',
-                            notes: `Pending quotation ${q.quoNo} (${q.ageDays} days old) - ${formatCurrency(Number(q.totalAmount) || 0, false, q.quoteCurrency)}`
-                          })
-                        }}
-                        className="h-7 text-[11px] px-2 text-amber-600 border-amber-500/30 hover:bg-amber-500/10"
-                      >
-                        + Follow-up
-                      </Button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
       </GlassCard>
 
       {/* Quotation Quick Preview Modal */}
@@ -1816,9 +1246,12 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
       {followupTarget && (
         <Modal
           isOpen={Boolean(followupTarget)}
-          onClose={() => setFollowupTarget(null)}
+          onClose={() => {
+            setFollowupTarget(null)
+            setShowUserDropdown(false)
+          }}
           title={`Schedule Follow-up — ${followupTarget.label}`}
-          size="md"
+          size="xl"
         >
           <form
             onSubmit={async (e) => {
@@ -1827,7 +1260,8 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
               try {
                 await createFollowup({
                   id: `FU-${Date.now().toString().slice(-6)}`,
-                  title: followupForm.title,
+                  subject: followupForm.title,
+                  relatedName: followupTarget.label,
                   type: followupForm.type,
                   dueDate: followupForm.dueDate,
                   priority: followupForm.priority,
@@ -1848,24 +1282,24 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
                 setSavingFollowup(false)
               }
             }}
-            className="space-y-3 text-xs"
+            className="space-y-4 p-2 text-xs min-h-[340px]"
           >
             <div>
-              <label className="block font-semibold text-secondary mb-1">Title *</label>
+              <label className="block font-semibold text-secondary mb-1.5">Title *</label>
               <input
                 required
                 value={followupForm.title}
                 onChange={e => setFollowupForm({ ...followupForm, title: e.target.value })}
-                className="w-full input-base"
+                className="w-full input-base py-2"
               />
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
               <div>
-                <label className="block font-semibold text-secondary mb-1">Type</label>
+                <label className="block font-semibold text-secondary mb-1.5">Type</label>
                 <select
                   value={followupForm.type}
                   onChange={e => setFollowupForm({ ...followupForm, type: e.target.value })}
-                  className="w-full input-base"
+                  className="w-full input-base py-2"
                 >
                   <option value="Call">Call</option>
                   <option value="WhatsApp">WhatsApp</option>
@@ -1874,58 +1308,116 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
                 </select>
               </div>
               <div>
-                <label className="block font-semibold text-secondary mb-1">Due Date *</label>
+                <label className="block font-semibold text-secondary mb-1.5">Due Date *</label>
                 <input
                   type="date"
                   required
                   value={followupForm.dueDate}
                   onChange={e => setFollowupForm({ ...followupForm, dueDate: e.target.value })}
-                  className="w-full input-base"
+                  className="w-full input-base py-2"
                 />
               </div>
               <div>
-                <label className="block font-semibold text-secondary mb-1">Priority</label>
+                <label className="block font-semibold text-secondary mb-1.5">Priority</label>
                 <select
                   value={followupForm.priority}
                   onChange={e => setFollowupForm({ ...followupForm, priority: e.target.value })}
-                  className="w-full input-base"
+                  className="w-full input-base py-2"
                 >
                   <option value="low">Low</option>
                   <option value="medium">Medium</option>
                   <option value="high">High</option>
                 </select>
               </div>
-              <div>
-                <label className="block font-semibold text-secondary mb-1">Assigned To</label>
-                <select
-                  value={followupForm.assignedTo}
-                  onChange={e => setFollowupForm({ ...followupForm, assignedTo: e.target.value })}
-                  className="w-full input-base"
-                >
-                  <option value="">— Select Sales / CRM User —</option>
-                  {followupForm.assignedTo &&
-                    !crmSalesUsers.some((u) => u.name.toLowerCase() === followupForm.assignedTo.trim().toLowerCase()) && (
-                      <option value={followupForm.assignedTo}>{followupForm.assignedTo}</option>
-                    )}
-                  {crmSalesUsers.map((u) => (
-                    <option key={u.name} value={u.name}>
-                      {u.name}{u.roleLabel ? ` (${u.roleLabel})` : ''}
-                    </option>
-                  ))}
-                </select>
+              <div className="relative">
+                <label className="block font-semibold text-secondary mb-1.5">Assigned To (User)</label>
+                <div className="relative">
+                  <input
+                    type="text"
+                    value={userSearch}
+                    onFocus={() => setShowUserDropdown(true)}
+                    onBlur={() => setTimeout(() => setShowUserDropdown(false), 180)}
+                    onChange={(e) => {
+                      const val = e.target.value
+                      setUserSearch(val)
+                      setFollowupForm({ ...followupForm, assignedTo: val })
+                      setShowUserDropdown(true)
+                    }}
+                    placeholder="Type user name..."
+                    className="w-full input-base py-2 pr-7"
+                    autoComplete="off"
+                  />
+                  {userSearch && (
+                    <button
+                      type="button"
+                      onMouseDown={(e) => {
+                        e.preventDefault()
+                        setUserSearch('')
+                        setFollowupForm({ ...followupForm, assignedTo: '' })
+                        setShowUserDropdown(true)
+                      }}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-muted hover:text-primary text-xs px-1"
+                      title="Clear user"
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+                {showUserDropdown && (() => {
+                  const q = userSearch.trim().toLowerCase()
+                  const matches = crmSalesUsers.filter((u) =>
+                    !q || u.name.toLowerCase().includes(q) || (u.roleLabel || '').toLowerCase().includes(q)
+                  )
+                  return (
+                    <div className="absolute left-0 right-0 top-full mt-1 z-50 bg-surface border border-theme-subtle shadow-lg max-h-48 overflow-y-auto divide-y divide-theme-subtle/50">
+                      {matches.length === 0 ? (
+                        <div className="px-3 py-2 text-[11px] text-muted">No matching user</div>
+                      ) : (
+                        matches.map((u) => (
+                          <button
+                            key={u.name}
+                            type="button"
+                            onMouseDown={(e) => {
+                              e.preventDefault()
+                              setUserSearch(u.name)
+                              setFollowupForm({ ...followupForm, assignedTo: u.name })
+                              setShowUserDropdown(false)
+                            }}
+                            className={`w-full text-left px-3 py-2 hover:bg-surface2 flex items-center justify-between gap-2 text-xs ${
+                              followupForm.assignedTo === u.name ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400 font-semibold' : 'text-primary'
+                            }`}
+                          >
+                            <span className="truncate">{u.name}</span>
+                            {u.roleLabel && (
+                              <span className="text-[10px] text-muted shrink-0">{u.roleLabel}</span>
+                            )}
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  )
+                })()}
               </div>
             </div>
             <div>
-              <label className="block font-semibold text-secondary mb-1">Notes</label>
+              <label className="block font-semibold text-secondary mb-1.5">Notes</label>
               <textarea
-                rows={3}
+                rows={4}
                 value={followupForm.notes}
                 onChange={e => setFollowupForm({ ...followupForm, notes: e.target.value })}
                 className="w-full input-base"
               />
             </div>
-            <div className="flex justify-end gap-2 pt-2 border-t border-theme-subtle">
-              <Button variant="ghost" type="button" onClick={() => setFollowupTarget(null)} disabled={savingFollowup}>
+            <div className="flex justify-end gap-2 pt-3 border-t border-theme-subtle">
+              <Button
+                variant="ghost"
+                type="button"
+                onClick={() => {
+                  setFollowupTarget(null)
+                  setShowUserDropdown(false)
+                }}
+                disabled={savingFollowup}
+              >
                 Cancel
               </Button>
               <Button variant="primary" type="submit" disabled={savingFollowup}>
