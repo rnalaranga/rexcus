@@ -20335,10 +20335,12 @@ app.get('/api/finance/reports/advanced', async (req, res) => {
         params.push(customerId, customerId);
       }
       if (reportType === 'unpaid_invoices' || status === 'unpaid') {
-        query += " AND (i.status != 'paid' OR i.status IS NULL) AND (i.total - COALESCE(i.paidAmount, 0)) > 0.01";
+        query += " AND (i.status IS NULL OR LOWER(i.status) NOT IN ('paid', 'draft', 'void', 'cancelled', 'canceled')) AND (i.total - COALESCE(i.paidAmount, 0)) > 0.01";
       } else if (status && status !== 'all') {
-        query += ' AND i.status = ?';
+        query += ' AND LOWER(i.status) = LOWER(?)';
         params.push(status);
+      } else {
+        query += " AND (i.status IS NULL OR LOWER(i.status) NOT IN ('void', 'cancelled', 'canceled'))";
       }
 
       query += ' ORDER BY i.invoiceNo DESC, COALESCE(i.date, i.createdAt) DESC, i.id DESC';
