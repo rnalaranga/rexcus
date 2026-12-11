@@ -21,7 +21,7 @@ import {
   useFollowups
 } from '@/hooks/useData'
 import { useAuth } from '@/contexts/AuthContext'
-import { relativeTime } from '@/lib/utils'
+import { relativeTime, resolveDocCurrencyAndRate } from '@/lib/utils'
 
 const ACTIVITY_TYPE_ICONS: Record<string, any> = {
   call: Phone, meeting: Users2, email: Mail, task: CheckSquare,
@@ -177,9 +177,15 @@ export const CRMDashboard: React.FC = () => {
     const winNumerator = totalQuotations > 0 ? Math.max(convertedQuotations, Math.min(totalOrders, totalQuotations)) : totalOrders
     const winRatePct = winDenominator > 0 ? Math.min(100, Math.round((winNumerator / winDenominator) * 1000) / 10) : 0
 
-    // Collection Rate: % of invoiced amount collected (strictly a percentage rate)
-    const totalBilled = scopedInvoices.reduce((s: number, inv: any) => s + Number(inv.total || inv.amount || 0), 0)
-    const totalCollected = scopedInvoices.reduce((s: number, inv: any) => s + Number(inv.paidAmount || 0), 0)
+    // Collection Rate: % of invoiced amount collected (normalized to LKR across USD & LKR invoices)
+    const custMapById = new Map<string, any>((customers || []).map((c: any) => [String(c.id), c]))
+    let totalBilled = 0
+    let totalCollected = 0
+    scopedInvoices.forEach((inv: any) => {
+      const { rate } = resolveDocCurrencyAndRate(inv, inv.customerId ? custMapById.get(String(inv.customerId)) : undefined)
+      totalBilled += Number(inv.total || inv.amount || 0) * rate
+      totalCollected += Number(inv.paidAmount || 0) * rate
+    })
     const collectionRatePct = totalBilled > 0 ? Math.min(100, Math.round((totalCollected / totalBilled) * 1000) / 10) : 0
 
     // 6-Month Activity Trend (Counts only)

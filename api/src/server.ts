@@ -5155,8 +5155,23 @@ app.post('/api/leads', async (req, res) => {
     delete data.grnReceivedBy;
 
     if (shouldSaveCustomer && (data.company || data.name)) {
+      if (data.isForeign || String(data.currency || '').toUpperCase() === 'USD') {
+        data.currency = 'USD';
+        data.isForeign = 1;
+      } else {
+        data.currency = data.currency || 'LKR';
+        data.isForeign = data.isForeign ? 1 : 0;
+      }
       const custId = await findOrCreateCustomerFromLead(data);
       data.customerId = custId;
+    } else {
+      if (data.isForeign || String(data.currency || '').toUpperCase() === 'USD') {
+        data.currency = 'USD';
+        data.isForeign = 1;
+      } else {
+        data.currency = data.currency || 'LKR';
+        data.isForeign = data.isForeign ? 1 : 0;
+      }
     }
 
     if (data.contacts && typeof data.contacts === 'object') data.contacts = JSON.stringify(data.contacts);
@@ -5191,6 +5206,14 @@ app.put('/api/leads/:id', async (req, res) => {
     delete data.grnItems;
     delete data.grnReceivedBy;
 
+    if (data.isForeign || String(data.currency || '').toUpperCase() === 'USD') {
+      data.currency = 'USD';
+      data.isForeign = 1;
+    } else if (data.currency !== undefined || data.isForeign !== undefined) {
+      data.currency = data.currency || 'LKR';
+      data.isForeign = data.isForeign ? 1 : 0;
+    }
+
     if (shouldSaveCustomer && (data.company || data.name)) {
       if (!data.customerId) {
         const custId = await findOrCreateCustomerFromLead(data);
@@ -5209,7 +5232,9 @@ app.put('/api/leads/:id', async (req, res) => {
             svat = COALESCE(NULLIF(?, ''), svat),
             industry = COALESCE(NULLIF(?, ''), industry),
             financeContactName = COALESCE(NULLIF(?, ''), financeContactName),
-            financeContactPhone = COALESCE(NULLIF(?, ''), financeContactPhone)
+            financeContactPhone = COALESCE(NULLIF(?, ''), financeContactPhone),
+            currency = COALESCE(NULLIF(?, ''), currency),
+            isForeign = COALESCE(?, isForeign)
           WHERE id = ?
         `, [
           data.name || '',
@@ -5223,6 +5248,8 @@ app.put('/api/leads/:id', async (req, res) => {
           data.industry || '',
           data.financeContactName || '',
           data.financeContactPhone || '',
+          data.currency || '',
+          data.isForeign !== undefined ? (data.isForeign ? 1 : 0) : null,
           data.customerId
         ]);
       }
@@ -8806,6 +8833,8 @@ app.post('/api/finished-goods-orders', async (req, res) => {
         { col: 'advanceResponsibilityBy', sql: 'ALTER TABLE finished_goods_orders ADD COLUMN advanceResponsibilityBy VARCHAR(150) DEFAULT NULL' },
         { col: 'vatCertMissing', sql: 'ALTER TABLE finished_goods_orders ADD COLUMN vatCertMissing TINYINT(1) DEFAULT 0' },
         { col: 'withoutVatCertReason', sql: 'ALTER TABLE finished_goods_orders ADD COLUMN withoutVatCertReason TEXT DEFAULT NULL' },
+        { col: 'currency', sql: "ALTER TABLE finished_goods_orders ADD COLUMN currency VARCHAR(10) DEFAULT 'LKR'" },
+        { col: 'exchangeRate', sql: 'ALTER TABLE finished_goods_orders ADD COLUMN exchangeRate DECIMAL(15,4) DEFAULT 1.0000' },
         { col: 'discount', sql: 'ALTER TABLE finished_goods_orders ADD COLUMN discount DECIMAL(15,2) DEFAULT 0.00' },
         { col: 'discountType', sql: 'ALTER TABLE finished_goods_orders ADD COLUMN discountType VARCHAR(20) DEFAULT \'percent\'' },
         { col: 'discountAmount', sql: 'ALTER TABLE finished_goods_orders ADD COLUMN discountAmount DECIMAL(15,2) DEFAULT 0.00' },
@@ -8853,6 +8882,8 @@ app.post('/api/finished-goods-orders', async (req, res) => {
             taxAmount DECIMAL(15,2) DEFAULT 0.00,
             taxRate DECIMAL(5,2) DEFAULT 0.00,
             taxProfileId VARCHAR(50) DEFAULT NULL,
+            currency VARCHAR(10) DEFAULT 'LKR',
+            exchangeRate DECIMAL(15,4) DEFAULT 1.0000,
             status VARCHAR(50) DEFAULT 'Pending',
             stockStatus VARCHAR(255) DEFAULT 'In Stock',
             isDispatched TINYINT(1) DEFAULT 0,
@@ -19812,28 +19843,45 @@ app.get('/api/finance/reports/tax', async (req, res) => {
     const netVatPayable = outputVat - inputVat;
     const totalTaxPayable = netVatPayable + ssclPayable + otherTaxPayable;
 
-    // 6. Cross-check totals from Commercial Invoices & Vendor Bills in the same period
+    // 6. Cross-check totals from Commercial Invoices & Vendor Bills in the same period (converted to LKR)
     let invoiceTaxSummary = { count: 0, totalSales: 0, totalTax: 0 };
     let billTaxSummary = { count: 0, totalPurchases: 0, totalTax: 0 };
     try {
+      const [curRows]: any = await db.query('SELECT code, exchangeRate FROM currencies');
+      const liveRateMap: Record<string, number> = { LKR: 1 };
+      for (const c of (curRows || [])) {
+        const code = String(c.code || '').toUpperCase().trim();
+        const rVal = Number(c.exchangeRate || 1);
+        if (code && rVal > 0) liveRateMap[code] = rVal;
+      }
+
       let invQ = `
-        SELECT COUNT(*) as cnt, COALESCE(SUM(total), 0) as totalSales, COALESCE(SUM(taxAmount), 0) as totalTax
-        FROM invoices
-        WHERE (isProforma IS NULL OR isProforma = 0)
-          AND (invoiceNo NOT LIKE 'PI-%' OR invoiceNo IS NULL)
-          AND (status IS NULL OR status NOT IN ('draft', 'cancelled', 'canceled'))
+        SELECT i.total, i.taxAmount, i.currency, i.exchangeRate, i.taxProfileId, i.isForeign, c.currency as custCurrency, c.isForeign as custIsForeign
+        FROM invoices i
+        LEFT JOIN customers c ON i.customerId = c.id
+        WHERE (i.isProforma IS NULL OR i.isProforma = 0)
+          AND (i.invoiceNo NOT LIKE 'PI-%' OR i.invoiceNo IS NULL)
+          AND (i.status IS NULL OR i.status NOT IN ('draft', 'cancelled', 'canceled'))
       `;
       const invP: any[] = [];
-      if (startDate) { invQ += ' AND DATE(date) >= ?'; invP.push(startDate); }
-      if (endDate) { invQ += ' AND DATE(date) <= ?'; invP.push(endDate); }
-      const [invRes]: any = await db.query(invQ, invP);
-      if (invRes && invRes[0]) {
-        invoiceTaxSummary = {
-          count: Number(invRes[0].cnt || 0),
-          totalSales: Number(invRes[0].totalSales || 0),
-          totalTax: Number(invRes[0].totalTax || 0)
-        };
+      if (startDate) { invQ += ' AND DATE(i.date) >= ?'; invP.push(startDate); }
+      if (endDate) { invQ += ' AND DATE(i.date) <= ?'; invP.push(endDate); }
+      const [invRows]: any = await db.query(invQ, invP);
+      let invTotalSales = 0;
+      let invTotalTax = 0;
+      for (const inv of (invRows || [])) {
+        const isUsd = String(inv.currency || '').toUpperCase() === 'USD' || String(inv.taxProfileId || '').includes('export_zero_rated') || Boolean(inv.isForeign) || Boolean(inv.custIsForeign) || String(inv.custCurrency || '').toUpperCase() === 'USD';
+        const cur = isUsd ? 'USD' : (String(inv.currency || 'LKR').toUpperCase().trim() || 'LKR');
+        const storedRate = Number(inv.exchangeRate || 0);
+        const rate = cur !== 'LKR' ? (storedRate > 1 ? storedRate : (liveRateMap[cur] || (cur === 'USD' ? 310 : 1))) : 1;
+        invTotalSales += Number(inv.total || 0) * rate;
+        invTotalTax += Number(inv.taxAmount || 0) * rate;
       }
+      invoiceTaxSummary = {
+        count: (invRows || []).length,
+        totalSales: Math.round(invTotalSales * 100) / 100,
+        totalTax: Math.round(invTotalTax * 100) / 100
+      };
     } catch (e) {}
 
     try {
@@ -20403,28 +20451,80 @@ app.post('/api/finance/reports/custom', async (req, res) => {
 app.get('/api/finance/reports/aging', async (req, res) => {
   try {
     const type = req.query.type; // 'ar' or 'ap'
-    let query = '';
-    
+
     if (type === 'ar') {
-      query = `
-      SELECT 
-        COALESCE(i.customerId, i.leadId, 'WALK-IN') as partyId,
-        COALESCE(p.company, p.name, l.company, l.name, 'Direct Customer') as partyName,
-        MAX(CASE WHEN UPPER(COALESCE(i.currency, p.currency, '')) = 'USD' OR p.isForeign = 1 THEN 'USD' ELSE 'LKR' END) as currency,
-        SUM(i.total - COALESCE(i.paidAmount, 0)) as balance,
-        SUM(CASE WHEN DATEDIFF(NOW(), i.date) <= 30 THEN (i.total - COALESCE(i.paidAmount, 0)) ELSE 0 END) as 'bucket30',
-        SUM(CASE WHEN DATEDIFF(NOW(), i.date) BETWEEN 31 AND 60 THEN (i.total - COALESCE(i.paidAmount, 0)) ELSE 0 END) as 'bucket60',
-        SUM(CASE WHEN DATEDIFF(NOW(), i.date) BETWEEN 61 AND 90 THEN (i.total - COALESCE(i.paidAmount, 0)) ELSE 0 END) as 'bucket90',
-        SUM(CASE WHEN DATEDIFF(NOW(), i.date) > 90 THEN (i.total - COALESCE(i.paidAmount, 0)) ELSE 0 END) as 'bucket90plus'
-      FROM invoices i
-      LEFT JOIN customers p ON (i.customerId = p.id OR i.leadId = p.id)
-      LEFT JOIN leads l ON (i.customerId = l.id OR i.leadId = l.id)
-      WHERE (i.status IS NULL OR (i.status != 'paid' AND i.status != 'draft' AND i.status != 'cancelled' AND i.status != 'canceled'))
-      GROUP BY partyId, partyName 
-      HAVING balance > 0
-      `;
-    } else {
-      query = `
+      const [curRows]: any = await db.query('SELECT code, exchangeRate FROM currencies');
+      const liveRateMap: Record<string, number> = { LKR: 1 };
+      for (const c of (curRows || [])) {
+        const code = String(c.code || '').toUpperCase().trim();
+        const rVal = Number(c.exchangeRate || 1);
+        if (code && rVal > 0) liveRateMap[code] = rVal;
+      }
+
+      const [invRows]: any = await db.query(`
+        SELECT 
+          COALESCE(i.customerId, i.leadId, 'WALK-IN') as partyId,
+          COALESCE(p.company, p.name, l.company, l.name, 'Direct Customer') as partyName,
+          i.currency, i.exchangeRate, i.taxProfileId, i.isForeign,
+          p.currency as custCurrency, p.isForeign as custIsForeign,
+          (i.total - COALESCE(i.paidAmount, 0)) as rawBalance,
+          DATEDIFF(NOW(), COALESCE(i.date, i.createdAt)) as ageDays
+        FROM invoices i
+        LEFT JOIN customers p ON (i.customerId = p.id OR i.leadId = p.id)
+        LEFT JOIN leads l ON (i.customerId = l.id OR i.leadId = l.id)
+        WHERE (i.isProforma IS NULL OR i.isProforma = 0)
+          AND (i.invoiceNo IS NULL OR i.invoiceNo NOT LIKE 'PI-%')
+          AND (i.status IS NULL OR LOWER(i.status) NOT IN ('paid', 'draft', 'void', 'cancelled', 'canceled'))
+          AND (i.total - COALESCE(i.paidAmount, 0)) > 0.01
+      `);
+
+      const partyMap = new Map<string, any>();
+      for (const r of (invRows || [])) {
+        const rawBal = Number(r.rawBalance || 0);
+        if (rawBal <= 0.01) continue;
+        const isUsd = String(r.currency || '').toUpperCase() === 'USD' ||
+          String(r.taxProfileId || '').includes('export_zero_rated') ||
+          Boolean(r.isForeign) || Boolean(r.custIsForeign) ||
+          String(r.custCurrency || '').toUpperCase() === 'USD';
+        const origCur = isUsd ? 'USD' : (String(r.currency || 'LKR').toUpperCase().trim() || 'LKR');
+        const storedRate = Number(r.exchangeRate || 0);
+        const rate = origCur !== 'LKR' ? (storedRate > 1 ? storedRate : (liveRateMap[origCur] || (origCur === 'USD' ? 310 : 1))) : 1;
+        const balLkr = Math.round(rawBal * rate * 100) / 100;
+        const ageDays = Number(r.ageDays || 0);
+
+        if (!partyMap.has(r.partyId)) {
+          partyMap.set(r.partyId, {
+            partyId: r.partyId,
+            partyName: r.partyName,
+            currency: 'LKR',
+            originalCurrency: origCur !== 'LKR' ? origCur : 'LKR',
+            originalBalance: origCur !== 'LKR' ? rawBal : 0,
+            liveExchangeRate: rate,
+            balance: 0,
+            bucket30: 0,
+            bucket60: 0,
+            bucket90: 0,
+            bucket90plus: 0
+          });
+        } else if (origCur !== 'LKR') {
+          const curEntry = partyMap.get(r.partyId);
+          curEntry.originalCurrency = origCur;
+          curEntry.originalBalance += rawBal;
+          curEntry.liveExchangeRate = rate;
+        }
+
+        const entry = partyMap.get(r.partyId);
+        entry.balance += balLkr;
+        if (ageDays <= 30) entry.bucket30 += balLkr;
+        else if (ageDays <= 60) entry.bucket60 += balLkr;
+        else if (ageDays <= 90) entry.bucket90 += balLkr;
+        else entry.bucket90plus += balLkr;
+      }
+
+      return res.json(Array.from(partyMap.values()));
+    }
+
+    const query = `
       SELECT 
         s.id as partyId,
         s.name as partyName,
@@ -20438,7 +20538,6 @@ app.get('/api/finance/reports/aging', async (req, res) => {
       GROUP BY s.id, s.name, s.openingBalance, s.createdAt
       HAVING balance > 0
       `;
-    }
     
     const [rows] = await db.query(query);
     res.json(rows);

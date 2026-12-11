@@ -25,7 +25,7 @@ import { SearchableSelect } from '@/components/ui/SearchableSelect'
 import { CustomerAutocomplete } from '@/components/ui/CustomerAutocomplete'
 import { useDialog } from '@/components/ui/DialogProvider'
 import { createLead, updateLead, deleteLead, convertLeadToCustomer, fetchQuotations, deleteQuotation, createInvoice, createCustomer, createCustomerGRN, fetchAllCustomerGRNs, updateCustomerGRN, deleteCustomerGRN, createFollowup, updateFollowup } from '@/lib/api'
-import { formatCurrency, formatDate, relativeTime, toMySQLDate } from '@/lib/utils'
+import { formatCurrency, formatDate, relativeTime, toMySQLDate, resolveDocCurrencyAndRate, getLiveExchangeRate } from '@/lib/utils'
 import { PageHelpButton } from '@/components/help/PageHelpButton'
 import { SamplePhotoUploadSection } from '@/components/crm/SamplePhotoUploadSection'
 import { SamplePhotoViewerModal } from '@/components/crm/SamplePhotoViewerModal'
@@ -205,7 +205,7 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
   const [showCustomerSearch, setShowCustomerSearch] = useState<boolean>(false)
 
   const [formData, setFormData] = useState<any>({
-    name: '', company: '', email: '', phone: '', source: 'website', priority: 'medium', value: '', stage: 'new', vat: '', svat: '', description: '', customerId: '', saveToCustomerDatabase: true, requiresAdvance: false, address: '', brNumber: '', financeContactName: '', financeContactPhone: '', industry: '', includeGRN: false, grnItems: '', grnReceivedBy: '', grnList: [] as any[]
+    name: '', company: '', email: '', phone: '', source: 'website', priority: 'medium', value: '', currency: 'LKR', isForeign: false, stage: 'new', vat: '', svat: '', description: '', customerId: '', saveToCustomerDatabase: true, requiresAdvance: false, address: '', brNumber: '', financeContactName: '', financeContactPhone: '', industry: '', includeGRN: false, grnItems: '', grnReceivedBy: '', grnList: [] as any[]
   })
 
   const [leadQuotations, setLeadQuotations] = React.useState<any[]>([])
@@ -240,6 +240,7 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
         type: q.type || parsed.type || 'custom',
         isProduct: q.type === 'product' || q.type === 'product_draft' || parsed.isProductQuotation,
         total: Number(q.totalAmount || parsed.custTotals?.withSSCL || parsed.total || 0),
+        currency: resolveDocCurrencyAndRate(q).currency,
         leadId: q.leadId || parsed.leadId,
         customerId: q.customerId || parsed.customerId,
         company: q.leadCompany || parsed.company,
@@ -425,7 +426,7 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
     setDeletedGrnIds([])
     setShowCustomerSearch(false)
     setFormData({ 
-      name: '', company: '', email: '', phone: '', source: 'website', priority: 'medium', value: '', stage: 'new', vat: '', svat: '', description: '', customerId: '', saveToCustomerDatabase: true, requiresAdvance: false, address: '', brNumber: '', financeContactName: '', financeContactPhone: '', industry: '', 
+      name: '', company: '', email: '', phone: '', source: 'website', priority: 'medium', value: '', currency: 'LKR', isForeign: false, stage: 'new', vat: '', svat: '', description: '', customerId: '', saveToCustomerDatabase: true, requiresAdvance: false, address: '', brNumber: '', financeContactName: '', financeContactPhone: '', industry: '', 
       grnList: [] as any[] 
     })
     setIsModalOpen(true)
@@ -435,12 +436,15 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
     setEditId(lead.id)
     setDeletedGrnIds([])
     setShowCustomerSearch(false)
+    const { currency: resolvedCur, isUSD: resolvedUsd } = resolveDocCurrencyAndRate(lead)
     setFormData({
       name: lead.name || lead.customerContactName || '',
       company: lead.company || lead.customerCompanyName || '',
       email: lead.email || lead.customerEmail || '',
       phone: lead.phone || lead.customerPhone || '',
       source: lead.source || 'website',
+      currency: resolvedCur,
+      isForeign: Boolean(lead.isForeign || resolvedUsd),
       vat: lead.vat || '',
       svat: lead.svat || '',
       description: lead.description || '',
@@ -504,6 +508,8 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
         name: (formData.name || '').trim(),
         phone: (formData.phone || '').trim(),
         value: Number(formData.value) || 0,
+        currency: formData.isForeign || String(formData.currency || '').toUpperCase() === 'USD' ? 'USD' : (formData.currency || 'LKR'),
+        isForeign: Boolean(formData.isForeign || String(formData.currency || '').toUpperCase() === 'USD'),
         lastActivity: toMySQLDate(new Date())
       };
 
@@ -675,18 +681,24 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
     return Math.max(0, Math.floor(diffTime / (1000 * 60 * 60 * 24)))
   }
 
+  const getLeadValueLkr = (l: any) => {
+    const raw = Number(l?.value || 0)
+    const { currency, rate } = resolveDocCurrencyAndRate(l)
+    return currency !== 'LKR' ? raw * rate : raw
+  }
+
   const metrics = useMemo(() => {
     const list = leads || []
     const activeLeads = list.filter((l: any) => !['won', 'lost'].includes(l.stage))
-    const activeValue = activeLeads.reduce((s: number, l: any) => s + Number(l.value || 0), 0)
+    const activeValue = activeLeads.reduce((s: number, l: any) => s + getLeadValueLkr(l), 0)
 
     const hotLeads = activeLeads.filter((l: any) => (l.priority === 'high' || l.priority === 'urgent'))
-    const hotValue = hotLeads.reduce((s: number, l: any) => s + Number(l.value || 0), 0)
+    const hotValue = hotLeads.reduce((s: number, l: any) => s + getLeadValueLkr(l), 0)
 
     const staleLeads = activeLeads.filter((l: any) => getDaysSinceActivity(l.lastActivity) >= 7)
 
     const wonLeads = list.filter((l: any) => l.stage === 'won')
-    const wonValue = wonLeads.reduce((s: number, l: any) => s + Number(l.value || 0), 0)
+    const wonValue = wonLeads.reduce((s: number, l: any) => s + getLeadValueLkr(l), 0)
 
     const lostLeads = list.filter((l: any) => l.stage === 'lost')
     const conversionRate = list.length > 0 ? Math.round((wonLeads.length / list.length) * 100) : 0
@@ -944,7 +956,7 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
                     type="button"
                     onClick={() => navigate(editUrl)}
                     className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-mono font-bold hover:underline hover:opacity-90 cursor-pointer ${statusColor}`}
-                    title={`Edit ${q.quotationNo} in Builder (${q.status}) • Value: ${formatCurrency(q.total)}`}
+                    title={`Edit ${q.quotationNo} in Builder (${q.status}) • Value: ${formatCurrency(q.total, false, q.currency || 'LKR')}`}
                   >
                     <FileEdit size={10} className="shrink-0 text-amber-500" />
                     <span>{q.quotationNo}</span>
@@ -992,11 +1004,18 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
       header: 'Deal Value & Probability',
       sortable: true,
       align: 'right',
-      render: (_, row) => (
+      render: (_, row) => {
+        const { currency: rowCur, rate: rowRate } = resolveDocCurrencyAndRate(row)
+        return (
         <div className="space-y-1 text-right min-w-[130px]">
           <span className="font-mono font-bold text-xs text-primary block">
-            {formatCurrency(Number(row.value || 0))}
+            {formatCurrency(Number(row.value || 0), false, rowCur)}
           </span>
+          {rowCur !== 'LKR' && Number(row.value || 0) > 0 && (
+            <span className="text-[9.5px] font-mono text-blue-600 dark:text-blue-400 block">
+              ≈ {formatCurrency(Number(row.value || 0) * rowRate)}
+            </span>
+          )}
           <div className="flex items-center justify-end gap-1.5">
             <div className="w-16 h-1.5 bg-surface2 rounded-none overflow-hidden border border-theme-subtle">
               <div 
@@ -1007,7 +1026,8 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
             <span className="text-[10px] font-mono text-muted">{row.probability || 10}%</span>
           </div>
         </div>
-      )
+        )
+      }
     },
     {
       key: 'activity',
@@ -1677,7 +1697,7 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
         <div className="flex gap-3 overflow-x-auto pb-4 h-[calc(100vh-270px)] min-h-[450px]">
           {displayedStages.map(stage => {
             const stageLeads = filtered.filter((l: any) => l.stage === stage)
-            const stageValue = stageLeads.reduce((s: number, l: any) => s + Number(l.value || 0), 0)
+            const stageValue = stageLeads.reduce((s: number, l: any) => s + getLeadValueLkr(l), 0)
             const visibleStageLeads = showAllLeads ? stageLeads : stageLeads.slice(0, displayLimit)
             const hasMoreInStage = !showAllLeads && stageLeads.length > displayLimit
             const isCollapsed = Boolean(collapsedStages[stage])
@@ -1810,7 +1830,7 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
                           <div className="flex items-center justify-between text-[11px]">
                             <span className="text-muted truncate max-w-[110px]">{lead.name}</span>
                             <span className="font-mono font-bold text-rex-600 dark:text-rex-300">
-                              {formatCurrency(lead.value)}
+                              {formatCurrency(lead.value, false, resolveDocCurrencyAndRate(lead).currency)}
                             </span>
                           </div>
 
@@ -1936,7 +1956,7 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
 
                         <div className="flex items-center justify-between">
                           <span className="text-xs text-rex-600 dark:text-rex-300 font-bold font-mono">
-                            {formatCurrency(lead.value)}
+                            {formatCurrency(lead.value, false, resolveDocCurrencyAndRate(lead).currency)}
                           </span>
                           <span className="text-[10px] text-muted font-mono">{lead.probability}%</span>
                         </div>
@@ -1973,7 +1993,7 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
                                       navigate(url);
                                     }}
                                     className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-mono font-bold border rounded-none transition-all cursor-pointer ${statusColor}`}
-                                    title={`Click to open ${q.quotationNo} • Status: ${q.status} • Total: ${formatCurrency(q.total)}`}
+                                    title={`Click to open ${q.quotationNo} • Status: ${q.status} • Total: ${formatCurrency(q.total, false, q.currency || 'LKR')}`}
                                   >
                                     <span>{q.quotationNo}</span>
                                     <span className="text-[8.5px] opacity-75 uppercase font-sans font-normal">({q.status})</span>
@@ -2327,6 +2347,8 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
                           industry: c.industry || prev.industry || '',
                           financeContactName: c.financeContactName || prev.financeContactName || '',
                           financeContactPhone: c.financeContactPhone || prev.financeContactPhone || '',
+                          currency: c.currency || (c.isForeign ? 'USD' : 'LKR'),
+                          isForeign: Boolean(c.isForeign || String(c.currency || '').toUpperCase() === 'USD'),
                           saveToCustomerDatabase: false
                         }));
                         setShowCustomerSearch(false);
@@ -2517,7 +2539,30 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
 
               <div className="space-y-1.5 col-span-2 sm:col-span-1">
                 <label className="text-[10px] font-semibold text-secondary uppercase tracking-wider">
-                  Estimated Value (Rs.) <span className="text-rex-500">*</span>
+                  Currency &amp; Market
+                </label>
+                <div className="flex items-center gap-2">
+                  <select
+                    value={formData.currency || 'LKR'}
+                    onChange={e => {
+                      const nextCur = e.target.value;
+                      setFormData({
+                        ...formData,
+                        currency: nextCur,
+                        isForeign: nextCur === 'USD'
+                      });
+                    }}
+                    className="w-full input-base font-mono font-bold"
+                  >
+                    <option value="LKR">LKR (Rs. - Local)</option>
+                    <option value="USD">USD ($ - Export / Foreign)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="space-y-1.5 col-span-2 sm:col-span-1">
+                <label className="text-[10px] font-semibold text-secondary uppercase tracking-wider">
+                  Estimated Value ({formData.currency === 'USD' ? '$ USD' : 'Rs.'}) <span className="text-rex-500">*</span>
                 </label>
                 <input
                   type="number"
@@ -2525,8 +2570,43 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
                   value={formData.value}
                   onChange={e => setFormData({ ...formData, value: e.target.value })}
                   className="w-full input-base font-mono"
-                  placeholder="100000"
+                  placeholder={formData.currency === 'USD' ? '5000' : '100000'}
                 />
+                {formData.currency === 'USD' && Number(formData.value || 0) > 0 && (
+                  <p className="text-[10px] font-mono text-blue-600 dark:text-blue-400 font-semibold">
+                    ≈ {formatCurrency(Number(formData.value || 0) * getLiveExchangeRate('USD'))} (at live rate {getLiveExchangeRate('USD')})
+                  </p>
+                )}
+              </div>
+
+              <div className="col-span-2">
+                <label
+                  className={`flex items-center gap-2.5 p-2.5 rounded-lg border cursor-pointer transition-all text-xs ${
+                    formData.isForeign || formData.currency === 'USD'
+                      ? 'border-blue-500 bg-blue-500/10 text-blue-700 dark:text-blue-300 font-semibold'
+                      : 'border-theme-subtle bg-surface/50 text-secondary hover:bg-surface'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={Boolean(formData.isForeign || formData.currency === 'USD')}
+                    onChange={e => {
+                      const isFor = e.target.checked;
+                      setFormData({
+                        ...formData,
+                        isForeign: isFor,
+                        currency: isFor ? 'USD' : 'LKR'
+                      });
+                    }}
+                    className="rounded border-blue-500 text-blue-600 focus:ring-blue-500"
+                  />
+                  <div>
+                    <span className="font-bold block">Foreign / USD Export Lead ($)</span>
+                    <span className="text-[10.5px] text-muted font-normal">
+                      Enable for overseas clients — quotations &amp; customer master will default to USD ($).
+                    </span>
+                  </div>
+                </label>
               </div>
 
               {/* Save / Sync Customer Master Database Option */}
@@ -3364,7 +3444,7 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
                 <div className="p-2.5 text-center">
                   <p className="text-[9.5px] uppercase font-bold text-muted">Est. Value</p>
                   <p className="text-xs font-mono font-bold text-rex-600 dark:text-rex-300 mt-0.5 truncate">
-                    {formatCurrency(selectedLead.value)}
+                    {formatCurrency(selectedLead.value, false, resolveDocCurrencyAndRate(selectedLead).currency)}
                   </p>
                 </div>
                 <div className="p-2.5 text-center">
@@ -3600,7 +3680,7 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
                                 </span>
                               </div>
                               <p className="text-[11px] font-mono font-bold text-rex-600 dark:text-rex-300 mt-1">
-                                {formatCurrency(q.total)}
+                                {formatCurrency(q.total, false, q.currency || 'LKR')}
                               </p>
                             </div>
 

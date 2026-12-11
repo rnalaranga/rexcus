@@ -87,7 +87,14 @@ export const AgedReports: React.FC = () => {
                    <tbody>
                      {data.map((row: any) => (
                        <tr key={row.partyId} className="border-b border-gray-100 hover:bg-gray-50">
-                         <td className="p-3 font-bold text-gray-700">{row.partyName}</td>
+                         <td className="p-3 font-bold text-gray-700">
+                          <div>{row.partyName}</div>
+                          {row.originalCurrency && row.originalCurrency !== 'LKR' && Number(row.originalBalance || 0) > 0 && (
+                            <div className="text-[10px] font-mono font-medium text-blue-600">
+                              Orig: {formatCurrency(row.originalBalance, false, row.originalCurrency)} × {row.liveExchangeRate || 310}
+                            </div>
+                          )}
+                        </td>
                          <td className="p-3 text-right font-mono text-gray-500">{row.bucket30 > 0 ? formatCurrency(row.bucket30) : '-'}</td>
                          <td className="p-3 text-right font-mono text-gray-500">{row.bucket60 > 0 ? formatCurrency(row.bucket60) : '-'}</td>
                          <td className="p-3 text-right font-mono text-amber-600">{row.bucket90 > 0 ? formatCurrency(row.bucket90) : '-'}</td>

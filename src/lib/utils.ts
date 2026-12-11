@@ -40,6 +40,45 @@ export function formatLkrEquivalent(amount: number, currencyCode = 'USD', rateOv
   return `≈ Rs. ${lkr.toLocaleString('en-LK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
+/**
+ * Resolves a document's normalized currency and effective exchange rate to LKR.
+ * Falls back to live exchange rate when a foreign/USD record is missing exchangeRate or stored <= 1.
+ */
+export function resolveDocCurrencyAndRate(
+  doc: any,
+  linkedCustomer?: any,
+  linkedDoc?: any
+): { currency: string; isUSD: boolean; rate: number } {
+  let docData: any = {};
+  if (doc?.data) {
+    try {
+      docData = typeof doc.data === 'string' ? JSON.parse(doc.data) : doc.data;
+    } catch {}
+  }
+  const rawCur = String(
+    doc?.currency || docData?.currency || linkedDoc?.currency || linkedCustomer?.currency || ''
+  ).trim().toUpperCase();
+  const isUSD = Boolean(
+    rawCur === 'USD' ||
+    rawCur === '$' ||
+    doc?.taxProfileId === 'tp_export_zero_rated' ||
+    docData?.taxProfileId === 'tp_export_zero_rated' ||
+    linkedDoc?.taxProfileId === 'tp_export_zero_rated' ||
+    doc?.isForeign ||
+    docData?.isForeign ||
+    linkedDoc?.isForeign ||
+    linkedCustomer?.isForeign ||
+    String(linkedCustomer?.currency || '').trim().toUpperCase() === 'USD'
+  );
+  const currency = isUSD ? 'USD' : (rawCur && rawCur !== '$' ? rawCur : 'LKR');
+  if (currency === 'LKR' || currency === 'RS' || currency === 'RS.') {
+    return { currency: 'LKR', isUSD: false, rate: 1 };
+  }
+  const storedRate = Number(doc?.exchangeRate || docData?.exchangeRate || linkedDoc?.exchangeRate || 0);
+  const rate = storedRate > 1 ? storedRate : getLiveExchangeRate(currency);
+  return { currency, isUSD, rate };
+}
+
 export function formatCurrency(amount: number, short = false, currencyCode = 'LKR'): string {
   const code = String(currencyCode || 'LKR').trim().toUpperCase();
   const isUSD = code === 'USD' || code === '$';

@@ -15,7 +15,7 @@ import { Badge } from '@/components/ui/Badge'
 import { Modal } from '@/components/ui/Modal'
 import { SearchBar } from '@/components/ui/SearchBar'
 import { Pagination } from '@/components/ui/Pagination'
-import { formatCurrency, formatDate } from '@/lib/utils'
+import { formatCurrency, formatDate, resolveDocCurrencyAndRate } from '@/lib/utils'
 import { UsdLkrHint } from '@/components/ui/UsdLkrHint'
 import { useFinishedGoodsOrders, useInventory, useCustomers, useLeads, useQuotations, useInvoices, invalidateDataCache } from '@/hooks/useData'
 import { useSettings } from '@/contexts/SettingsContext'
@@ -2682,10 +2682,19 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
     const pending = orders.filter(o => o.status === 'Pending' || o.status === 'Confirmed').length
     const inProd = orders.filter(o => o.status === 'In Production').length
     const readyOrDispatched = orders.filter(o => o.status === 'Dispatched' || o.isDispatched).length
-    const totalRev = orders.reduce((s, o) => s + (Number(o.totalPrice) || 0), 0)
+    const totalRev = orders.reduce((s, o) => {
+      const linkedCust = customers.find((c: any) => c.id === o.customerId || c.company === o.customerName || c.name === o.customerName)
+      const linkedQ = (rawQuotations || []).find((q: any) =>
+        (q.quotationNo && (q.quotationNo === o.quotationNo || q.quotationNo === o.quoteId)) ||
+        (q.id && (String(q.id) === String(o.quoteId) || String(q.id) === String(o.quotationNo)))
+      )
+      const { currency, rate } = resolveDocCurrencyAndRate(o, linkedCust, linkedQ)
+      const amt = Number(o.totalPrice) || 0
+      return s + (currency !== 'LKR' ? amt * rate : amt)
+    }, 0)
 
     return { total, pending, inProd, readyOrDispatched, totalRev }
-  }, [orders])
+  }, [orders, customers, rawQuotations])
 
   const renderOrderActions = (
     order: any, 

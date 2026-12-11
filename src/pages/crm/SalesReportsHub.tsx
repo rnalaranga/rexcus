@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { SearchBar } from '@/components/ui/SearchBar';
 import { Pagination } from '@/components/ui/Pagination';
-import { formatCurrency, formatDate } from '@/lib/utils';
+import { formatCurrency, formatDate, resolveDocCurrencyAndRate } from '@/lib/utils';
 import {
   ResponsiveContainer,
   BarChart,
@@ -111,14 +111,17 @@ export const SalesReportsHub: React.FC = () => {
       const orderDate = o.orderDate || o.createdAt?.slice(0, 10) || '';
       const orderNo = o.orderNo || o.id || '';
       const customer = customers.find((c: any) => c.id === o.customerId) || leads.find((l: any) => l.id === o.customerId);
+      const linkedQ = (rawQuotations || []).find((q: any) =>
+        (o.quoteId && String(q.id) === String(o.quoteId)) ||
+        (o.quotationNo && (String(q.quotationNo) === String(o.quotationNo) || String(q.docNo) === String(o.quotationNo)))
+      );
       const customerName = o.customerName || customer?.company || customer?.name || 'Unknown Client';
       const orderTotal = Number(o.totalPrice || o.total || 0);
       const orderTax = Number(o.vatAmount ?? o.taxAmount ?? 0);
       const orderExclVat = Math.max(0, orderTotal - orderTax);
-      const currency = o.currency || customer?.currency || 'LKR';
-      const rate = Number(o.exchangeRate || 1);
-      const orderTotalLKR = currency === 'USD' ? orderTotal * rate : orderTotal;
-      const orderExclVatLKR = currency === 'USD' ? orderExclVat * rate : orderExclVat;
+      const { currency, rate } = resolveDocCurrencyAndRate(o, customer, linkedQ);
+      const orderTotalLKR = currency !== 'LKR' ? orderTotal * rate : orderTotal;
+      const orderExclVatLKR = currency !== 'LKR' ? orderExclVat * rate : orderExclVat;
       const status = (o.status || 'pending').toLowerCase();
       const isDispatched = Boolean(o.isDispatched || Number(o.dispatchedQty || 0) >= Number(o.qty || 1));
       const hasInvoice = Boolean(o.invoiceNo || o.invoiceId);
@@ -147,6 +150,7 @@ export const SalesReportsHub: React.FC = () => {
         hasInvoice,
         invoiceNo: o.invoiceNo || '',
         currency,
+        exchangeRate: rate,
         orderTotal,
         orderTotalLKR,
         orderExclVat,
@@ -156,7 +160,7 @@ export const SalesReportsHub: React.FC = () => {
         notes: o.notes || ''
       };
     });
-  }, [rawOrders, customers, leads]);
+  }, [rawOrders, rawQuotations, customers, leads]);
 
   // ─────────────────────────────────────────────────────────────
   // 2. NORMALIZE & PROCESS QUOTATIONS
@@ -182,9 +186,8 @@ export const SalesReportsHub: React.FC = () => {
         0
       );
 
-      const currency = q.currency || qData.currency || cust?.currency || (cust?.isForeign ? 'USD' : 'LKR');
-      const rate = Number(q.exchangeRate || qData.exchangeRate || (currency === 'USD' ? 310 : 1));
-      const totalAmountLKR = currency === 'USD' ? totalAmount * rate : totalAmount;
+      const { currency, rate } = resolveDocCurrencyAndRate(q, cust || lead);
+      const totalAmountLKR = currency !== 'LKR' ? totalAmount * rate : totalAmount;
 
       const rawStatus = (q.status || 'draft').toLowerCase();
       // Check conversion to Sales Order
@@ -206,6 +209,7 @@ export const SalesReportsHub: React.FC = () => {
         orderNo: linkedOrder?.orderNo || '',
         customerPoNo: q.customerPoNo || qData.customerPoNo || linkedOrder?.customerPoNo || '',
         currency,
+        exchangeRate: rate,
         totalAmount,
         totalAmountLKR,
         approvedBy: q.approvedBy || q.createdByName || 'Staff',
@@ -592,12 +596,12 @@ export const SalesReportsHub: React.FC = () => {
     const quoteStatusPie = Array.from(quoteStatusMap.entries()).map(([name, value]) => ({ name, value }));
 
     const topCustomers = [...customerSummary]
-      .sort((a: any, b: any) => (b.totalOrderValueLKR || 0) - (a.totalOrderValueLKR || 0))
+      .sort((a, b) => (b.totalOrdersLKR || 0) - (a.totalOrdersLKR || 0))
       .slice(0, 8)
-      .map((c: any) => ({
-        name: (c.customerName || 'Customer').slice(0, 18),
-        ordersValue: Number(c.totalOrderValueLKR || 0),
-        quotesValue: Number(c.totalQuoteValueLKR || 0)
+      .map(c => ({
+        name: (c.name || 'Customer').slice(0, 18),
+        ordersValue: Number(c.totalOrdersLKR || 0),
+        quotesValue: Number(c.totalQuotedLKR || 0)
       }));
 
     return { monthlyTrend, orderStatusPie, quoteStatusPie, topCustomers };
@@ -1202,7 +1206,12 @@ export const SalesReportsHub: React.FC = () => {
                           {o.productName}
                         </td>
                         <td className="py-3 px-3 text-right font-mono font-bold text-primary">
-                          {formatCurrency(o.orderTotal, false, o.currency)}
+                          <div>{formatCurrency(o.orderTotal, false, o.currency)}</div>
+                          {o.currency !== 'LKR' && (
+                            <div className="text-[10px] font-medium text-blue-600 dark:text-blue-400">
+                              ≈ {formatCurrency(o.orderTotalLKR)} (×{o.exchangeRate})
+                            </div>
+                          )}
                         </td>
                         <td className="py-3 px-3 text-center">
                           <Badge 
@@ -1326,7 +1335,12 @@ export const SalesReportsHub: React.FC = () => {
                           )}
                         </td>
                         <td className="py-3 px-3 text-right font-mono font-bold text-primary">
-                          {formatCurrency(q.totalAmount, false, q.currency)}
+                          <div>{formatCurrency(q.totalAmount, false, q.currency)}</div>
+                          {q.currency !== 'LKR' && (
+                            <div className="text-[10px] font-medium text-blue-600 dark:text-blue-400">
+                              ≈ {formatCurrency(q.totalAmountLKR)} (×{q.exchangeRate})
+                            </div>
+                          )}
                         </td>
                         <td className="py-3 px-3 text-muted text-[11px]">{q.approvedBy}</td>
                         <td className="py-3 px-3 text-center">

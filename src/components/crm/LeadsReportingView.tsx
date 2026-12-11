@@ -15,7 +15,7 @@ import { Button } from '@/components/ui/Button'
 import { Modal } from '@/components/ui/Modal'
 import { Pagination } from '@/components/ui/Pagination'
 import { UsdLkrHint } from '@/components/ui/UsdLkrHint'
-import { formatCurrency, formatDate } from '@/lib/utils'
+import { formatCurrency, formatDate, resolveDocCurrencyAndRate } from '@/lib/utils'
 import { createFollowup, updateFollowup, getUsers } from '@/lib/api'
 import { useDialog } from '@/components/ui/DialogProvider'
 import { useQuotations, useFinishedGoodsOrders, useFollowups, invalidateDataCache } from '@/hooks/useData'
@@ -79,6 +79,12 @@ const getLeadAgeDays = (lead: any, now: Date): number => {
 }
 
 const isPendingStage = (stage?: string) => !['won', 'lost'].includes((stage || 'new').toLowerCase())
+
+const getLeadValueLkr = (l: any): number => {
+  const raw = Number(l?.value) || 0
+  const { currency: c, rate } = resolveDocCurrencyAndRate(l)
+  return c !== 'LKR' ? raw * rate : raw
+}
 
 export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
   leads = [],
@@ -196,13 +202,15 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
         const ageDays = dObj && !isNaN(dObj.getTime()) ? Math.max(0, Math.floor((now.getTime() - dObj.getTime()) / 86400000)) : 0
         const matchedLead = leads.find((l: any) => l.id === q.leadId)
         const quoNo = q.quotationNo || parsed?.quotationNo || q.docNo || q.id
+        const { currency: quoteCurrency, rate } = resolveDocCurrencyAndRate(q, matchedLead)
         return {
           ...q,
           quoNo,
           ageDays,
           customerDisplay: q.leadCompany || matchedLead?.company || parsed?.customerCompany || q.leadName || matchedLead?.name || parsed?.customerName || 'Customer',
           contactDisplay: q.leadName || matchedLead?.name || parsed?.customerName || '',
-          quoteCurrency: q.currency || parsed?.currency || currency || 'LKR'
+          quoteCurrency,
+          exchangeRate: rate
         }
       })
       .filter((q: any) => {
@@ -343,7 +351,8 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
 
       const ageDays = dObj && !isNaN(dObj.getTime()) ? Math.max(0, Math.floor((now.getTime() - dObj.getTime()) / 86400000)) : 0
       const amt = Number(q.totalAmount) || 0
-      const quoteCurrency = q.currency || parsed?.currency || currency || 'LKR'
+      const { currency: quoteCurrency, rate } = resolveDocCurrencyAndRate(q, matchedLead)
+      const amtLkr = quoteCurrency !== 'LKR' ? amt * rate : amt
 
       const quoNoLower = String(quoNo || '').trim().toLowerCase()
       const matchedFollowups = (allFollowups || [])
@@ -395,7 +404,7 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
         followupsHistory: matchedFollowups,
       })
       g.owners.add(owner)
-      g.totalValue += amt
+      g.totalValue += amtLkr
       g.pendingFollowups += fuCount
       if (ageDays > g.maxAgeDays) g.maxAgeDays = ageDays
     })
@@ -586,7 +595,7 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
     let staleCount = 0
 
     baseFilteredLeads.forEach((l) => {
-      const val = Number(l.value) || 0
+      const val = getLeadValueLkr(l)
       const stage = (l.stage || 'new').toLowerCase()
       const age = getLeadAgeDays(l, now)
       totalAgeDays += age
@@ -637,7 +646,7 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
       const s = (l.stage || 'new').toLowerCase()
       const row = map.get(s) || map.get('new')!
       row.count++
-      row.value += Number(l.value) || 0
+      row.value += getLeadValueLkr(l)
     })
     return Array.from(map.values())
   }, [baseFilteredLeads])
@@ -656,7 +665,7 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
       row.created++
       if ((l.stage || '').toLowerCase() === 'won') {
         row.won++
-        row.value += Number(l.value) || 0
+        row.value += getLeadValueLkr(l)
       }
     })
     return Array.from(map.values())
@@ -674,7 +683,7 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
       row.count++
       if ((l.stage || '').toLowerCase() === 'won') {
         row.won++
-        row.value += Number(l.value) || 0
+        row.value += getLeadValueLkr(l)
       }
     })
     return Array.from(map.values()).sort((a, b) => b.count - a.count)
@@ -713,7 +722,7 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
         })
       }
       const row = map.get(owner)!
-      const val = Number(l.value) || 0
+      const val = getLeadValueLkr(l)
       const stage = (l.stage || 'new').toLowerCase()
       const age = getLeadAgeDays(l, now)
       row.total++
@@ -746,7 +755,7 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
     baseFilteredLeads.forEach((l) => {
       if (!isPendingStage(l.stage)) return
       const age = getLeadAgeDays(l, now)
-      const val = Number(l.value) || 0
+      const val = getLeadValueLkr(l)
       if (age <= 7) {
         buckets['0-7'].count++
         buckets['0-7'].value += val
@@ -807,7 +816,7 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
         Quotations: quoteStr || '-',
         Source: l.source || '-',
         Priority: l.priority || '-',
-        Value: Number(l.value) || 0,
+        Value: getLeadValueLkr(l),
         'Created Date': getLeadDate(l) ? formatDate(getLeadDate(l)!.toISOString()) : '-',
         'Age (Days)': getLeadAgeDays(l, now),
       }
