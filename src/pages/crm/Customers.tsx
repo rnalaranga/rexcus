@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { UserPlus, Download, Filter, Users, Star, UserCheck, UserX, Building2, User, Trash2, CheckCircle2 } from 'lucide-react'
+import { UserPlus, Download, Filter, Users, Star, UserCheck, UserX, Building2, User, Trash2, CheckCircle2, FileCheck } from 'lucide-react'
 import { GlassCard } from '@/components/ui/GlassCard'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
@@ -8,6 +8,7 @@ import { SearchBar } from '@/components/ui/SearchBar'
 import { DataTable, Column } from '@/components/ui/DataTable'
 import { Modal } from '@/components/ui/Modal'
 import { CustomerModal } from '@/components/crm/CustomerModal'
+import { VatCertificateViewerModal, parseVatCertificate } from '@/components/crm/VatCertificateViewerModal'
 import { PageHelpButton } from '@/components/help/PageHelpButton'
 import { useCustomers } from '@/hooks/useData'
 import { createCustomer, deleteCustomer } from '@/lib/api'
@@ -28,6 +29,7 @@ export const Customers: React.FC = () => {
   const [isModalOpen, setIsModalOpen]     = useState(false)
   const [submitting, setSubmitting]       = useState(false)
   const [deleting, setDeleting] = useState<string | null>(null)
+  const [vatCertPreview, setVatCertPreview] = useState<{ cert: any; name: string; vat?: string } | null>(null)
 
   useEffect(() => {
     const s = searchParams.get('search')
@@ -104,11 +106,31 @@ export const Customers: React.FC = () => {
     { key: 'outstandingBalance', header: 'Outstanding', align: 'right', sortable: true, render: (v, row) => { const cur = (row.isForeign || String(row.currency || '').toUpperCase() === 'USD') ? 'USD' : (row.currency || 'LKR'); const amt = Number(v || 0); return <div><span className={`text-xs font-mono font-bold ${amt > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-muted'}`}>{formatCurrency(amt, true, cur)}</span><UsdLkrHint amount={amt} currency={cur} /></div>; } },
     
     { key: 'lastOrder', header: 'Last Order', sortable: true, render: v => <span className="text-xs text-muted">{relativeTime(String(v))}</span> },
-    { key: 'actions', header: '', align: 'right', render: (_, row) => (
-      <Button variant="ghost" size="sm" className="text-red-500 hover:bg-red-500/10 px-2 h-6" onClick={(e) => handleDelete(e, row.id)}>
-        {deleting === row.id ? '...' : <Trash2 size={13} />}
-      </Button>
-    )},
+    { key: 'actions', header: '', align: 'right', render: (_, row) => {
+      const vatCert = parseVatCertificate(row.vatCertificate)
+      return (
+        <div className="flex items-center justify-end gap-1">
+          {vatCert && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 px-2 h-6 text-[11px]"
+              title="View VAT Certificate"
+              onClick={(e) => {
+                e.stopPropagation()
+                setVatCertPreview({ cert: vatCert, name: row.company || row.name, vat: row.vat })
+              }}
+            >
+              <FileCheck size={13} className="mr-1" />
+              VAT
+            </Button>
+          )}
+          <Button variant="ghost" size="sm" className="text-red-500 hover:bg-red-500/10 px-2 h-6" onClick={(e) => handleDelete(e, row.id)}>
+            {deleting === row.id ? '...' : <Trash2 size={13} />}
+          </Button>
+        </div>
+      )
+    }},
 
   ]
 
@@ -163,6 +185,13 @@ export const Customers: React.FC = () => {
         isOpen={isModalOpen} 
         onClose={() => setIsModalOpen(false)} 
         onSuccess={() => refetch()} 
+      />
+      <VatCertificateViewerModal
+        isOpen={Boolean(vatCertPreview)}
+        onClose={() => setVatCertPreview(null)}
+        certificate={vatCertPreview?.cert || null}
+        customerName={vatCertPreview?.name}
+        vatNumber={vatCertPreview?.vat}
       />
     </div>
   )

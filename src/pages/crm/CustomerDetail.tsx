@@ -8,6 +8,7 @@ import { Modal } from '@/components/ui/Modal'
 import { useCustomers, useDeals, useFollowups, useLeads, useQuotations } from '@/hooks/useData'
 import { updateCustomer, fetchCustomer, fetchAllCustomerGRNs, addInvoicePayment, deleteInvoice } from '@/lib/api'
 import { scanVatCertificateFile } from '@/lib/vatCertificateHelper'
+import { VatCertificateViewerModal, parseVatCertificate } from '@/components/crm/VatCertificateViewerModal'
 import { formatCurrency, formatDate, relativeTime, openDataUriOrUrl } from '@/lib/utils'
 import { UsdLkrHint } from '@/components/ui/UsdLkrHint'
 import { useAccounts } from '@/hooks/useFinance'
@@ -136,6 +137,7 @@ export const CustomerDetail: React.FC = () => {
     notes: ''
   })
 
+  const [showVatCertModal, setShowVatCertModal] = useState(false)
   const [grns, setGrns] = useState<any[]>([])
   const [customerPos, setCustomerPos] = useState<{ quotePos: any[], orderPos: any[] }>({ quotePos: [], orderPos: [] })
   const [posLoading, setPosLoading] = useState(false)
@@ -623,6 +625,17 @@ export const CustomerDetail: React.FC = () => {
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                {parseVatCertificate(customer.vatCertificate) && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    icon={FileCheck}
+                    onClick={() => setShowVatCertModal(true)}
+                    className="h-7 text-[11px] px-2.5 text-emerald-600 dark:text-emerald-400 border-emerald-500/40 hover:bg-emerald-500/10"
+                  >
+                    VAT Certificate
+                  </Button>
+                )}
                 <Badge value={customer.segment} size="md" />
                 <Badge value={customer.status}  size="md" />
                 {customer.requiresAdvance ? <Badge value="Advance Required" variant="warning" size="md" /> : null}
@@ -2425,6 +2438,13 @@ export const CustomerDetail: React.FC = () => {
           </form>
         </Modal>
       )}
+      <VatCertificateViewerModal
+        isOpen={showVatCertModal}
+        onClose={() => setShowVatCertModal(false)}
+        certificate={parseVatCertificate(customer.vatCertificate)}
+        customerName={customer.company || customer.name}
+        vatNumber={customer.vat}
+      />
     </div>
   )
 }

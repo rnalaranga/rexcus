@@ -11,6 +11,7 @@ import { Modal } from '@/components/ui/Modal'
 import { InvoicePreview } from "@/pages/finance/InvoiceBuilder";
 import { CommercialInvoicePrintView } from "@/components/finance/CommercialInvoicePrintView";
 import { PaymentReceiptPrintModal } from '@/components/PaymentReceiptPrintModal'
+import { VatCertificateViewerModal, parseVatCertificate } from '@/components/crm/VatCertificateViewerModal'
 import { useInvoices, useLeads, useCustomers, useQuotations, useFinishedGoodsOrders, useWorkOrders } from '@/hooks/useData'
 import { TraceabilityDropdown, TraceNode } from '@/components/TraceabilityDropdown'
 import { useTaxProfiles, useAccounts } from '@/hooks/useFinance'
@@ -71,6 +72,7 @@ export const Invoices: React.FC = () => {
   const [viewInvoice, setViewInvoice] = useState<any>(null)
   const [emailModalData, setEmailModalData] = useState<any>(null)
   const [printReceiptData, setPrintReceiptData] = useState<any | null>(null)
+  const [vatCertPreview, setVatCertPreview] = useState<{ cert: any; name: string; vat?: string } | null>(null)
 
   useEffect(() => {
     const targetId = searchParams.get('id')
@@ -1110,8 +1112,23 @@ export const Invoices: React.FC = () => {
     },
     {
       key: 'actions', header: '',
-      render: (_, item) => (
+      render: (_, item) => {
+        const matchedCust = (customers || []).find((c: any) => c.id === item.customerId || (item.customerCompany && c.company === item.customerCompany))
+        const vatCert = parseVatCertificate(matchedCust?.vatCertificate)
+        return (
         <div className="flex gap-1.5 justify-end items-center">
+          {vatCert && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10"
+              onClick={() => setVatCertPreview({ cert: vatCert, name: matchedCust?.company || matchedCust?.name || item.customerCompany, vat: matchedCust?.vat })}
+              title="View Customer VAT Certificate"
+            >
+              <FileCheck size={13} className="mr-1" />
+              VAT
+            </Button>
+          )}
           <Button variant="ghost" size="sm" className="h-7 px-2.5 text-xs font-medium" onClick={() => setViewInvoice(item)}>
             View
           </Button>
@@ -1185,7 +1202,8 @@ export const Invoices: React.FC = () => {
             </button>
           )}
         </div>
-      )
+        )
+      }
     }
   ];
 
@@ -2368,6 +2386,14 @@ export const Invoices: React.FC = () => {
         onClose={() => setPrintReceiptData(null)}
         receipt={printReceiptData}
         settings={settings}
+      />
+
+      <VatCertificateViewerModal
+        isOpen={Boolean(vatCertPreview)}
+        onClose={() => setVatCertPreview(null)}
+        certificate={vatCertPreview?.cert || null}
+        customerName={vatCertPreview?.name}
+        vatNumber={vatCertPreview?.vat}
       />
     </div>
   )

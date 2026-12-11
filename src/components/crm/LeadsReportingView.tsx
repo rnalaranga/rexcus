@@ -92,6 +92,7 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
   const { data: allFollowups = [], refetch: refetchFollowups } = useFollowups()
   const [quoteAgingFilter, setQuoteAgingFilter] = useState<AgingBucket>('all')
   const [companyUserFilter, setCompanyUserFilter] = useState<string>('all')
+  const [companyFollowupFilter, setCompanyFollowupFilter] = useState<'all' | 'followed_up' | 'not_followed_up'>('all')
   const [companySearch, setCompanySearch] = useState<string>('')
   const [companySortKey, setCompanySortKey] = useState<'aging' | 'value' | 'company' | 'quotes'>('aging')
   const [companySortDir, setCompanySortDir] = useState<'asc' | 'desc'>('desc')
@@ -311,7 +312,31 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
       const ageDays = dObj && !isNaN(dObj.getTime()) ? Math.max(0, Math.floor((now.getTime() - dObj.getTime()) / 86400000)) : 0
       const amt = Number(q.totalAmount) || 0
       const quoteCurrency = q.currency || parsed?.currency || currency || 'LKR'
-      const fuCount = (pendingFollowupsMap.get(String(q.id)) || 0) || (q.leadId ? (pendingFollowupsMap.get(String(q.leadId)) || 0) : 0)
+
+      const quoNoLower = String(quoNo || '').trim().toLowerCase()
+      const matchedFollowups = (allFollowups || [])
+        .filter((f: any) => {
+          const relId = String(f.relatedId || '')
+          if (relId && relId === String(q.id)) return true
+          if (q.leadId && relId && relId === String(q.leadId)) {
+            const hay = `${f.subject || ''} ${f.notes || ''}`.toLowerCase()
+            if (!quoNoLower || hay.includes(quoNoLower)) return true
+          }
+          if (quoNoLower) {
+            const hay = `${f.subject || ''} ${f.notes || ''} ${f.relatedName || ''}`.toLowerCase()
+            if (hay.includes(quoNoLower)) return true
+          }
+          return false
+        })
+        .sort((a: any, b: any) => new Date(a.createdAt || a.dueDate || 0).getTime() - new Date(b.createdAt || b.dueDate || 0).getTime())
+
+      if (companyFollowupFilter === 'followed_up' && matchedFollowups.length === 0) return
+      if (companyFollowupFilter === 'not_followed_up' && matchedFollowups.length > 0) return
+
+      const fuCount = matchedFollowups.filter((f: any) => {
+        const fst = String(f.status || 'Pending').toLowerCase()
+        return fst !== 'completed' && fst !== 'done' && fst !== 'cancelled'
+      }).length
 
       const g = ensureGroup(companyName, q.customerId || matchedLead?.customerId)
       g.quotations.push({
@@ -325,6 +350,7 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
         matchedLead,
         contactDisplay: q.leadName || matchedLead?.name || parsed?.customerName || '',
         pendingFollowups: fuCount,
+        followupsHistory: matchedFollowups,
       })
       g.owners.add(owner)
       g.totalValue += amt
@@ -360,7 +386,9 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
     allQuotations,
     soQuoteKeys,
     pendingFollowupsMap,
+    allFollowups,
     companyUserFilter,
+    companyFollowupFilter,
     selectedUser,
     companySearch,
     searchQuery,
@@ -1242,7 +1270,10 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
 
             <select
               value={companyUserFilter}
-              onChange={(e) => setCompanyUserFilter(e.target.value)}
+              onChange={(e) => {
+                setCompanyUserFilter(e.target.value)
+                setCompanyPage(1)
+              }}
               className="bg-surface2 border border-theme-subtle px-2.5 py-1 text-xs text-primary rounded-none outline-none"
               title="Filter by Salesperson / Lead Creator"
             >
@@ -1252,6 +1283,20 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
                   {u}
                 </option>
               ))}
+            </select>
+
+            <select
+              value={companyFollowupFilter}
+              onChange={(e) => {
+                setCompanyFollowupFilter(e.target.value as 'all' | 'followed_up' | 'not_followed_up')
+                setCompanyPage(1)
+              }}
+              className="bg-surface2 border border-theme-subtle px-2.5 py-1 text-xs text-primary rounded-none outline-none"
+              title="Filter by Follow-up Status"
+            >
+              <option value="all">All Follow-up Status</option>
+              <option value="followed_up">Followed-up Only</option>
+              <option value="not_followed_up">Not Followed-up</option>
             </select>
           </div>
         </div>
@@ -1417,97 +1462,146 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
                   {isExpanded && (
                     <div className="divide-y divide-theme-subtle/50 bg-surface/60 text-xs">
                       {group.quotations.map((q: any) => (
-                        <div key={`quote-${q.id}`} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 hover:bg-surface2/40">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span
-                              className={`text-[9.5px] font-bold uppercase px-1.5 py-0.5 border shrink-0 ${
-                                q.quoteKind === 'Product'
-                                  ? 'bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/25'
-                                  : 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/25'
-                              }`}
-                            >
-                              {q.quoteKind || 'Custom'}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setPreviewQuote(q)}
-                              className="font-mono font-bold text-primary hover:text-blue-500 underline decoration-dotted underline-offset-2"
-                              title="Click to preview quotation"
-                            >
-                              {q.quoNo}
-                            </button>
-                            {q.contactDisplay && (
-                              <span className="text-secondary truncate">{q.contactDisplay}</span>
-                            )}
-                            <Badge className="rounded-none text-[10px] uppercase bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/25">
-                              {q.status || 'Draft'}
-                            </Badge>
-                            <span className="text-[10.5px] text-muted">
-                              By: <strong className="text-secondary">{q.owner}</strong>
-                            </span>
-                            {q.pendingFollowups > 0 && (
-                              <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold">
-                                ({q.pendingFollowups} follow-up{q.pendingFollowups > 1 ? 's' : ''})
+                        <div key={`quote-${q.id}`} className="px-4 py-2 hover:bg-surface2/40">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                className={`text-[9.5px] font-bold uppercase px-1.5 py-0.5 border shrink-0 ${
+                                  q.quoteKind === 'Product'
+                                    ? 'bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/25'
+                                    : 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/25'
+                                }`}
+                              >
+                                {q.quoteKind || 'Custom'}
                               </span>
-                            )}
+                              <button
+                                type="button"
+                                onClick={() => setPreviewQuote(q)}
+                                className="font-mono font-bold text-primary hover:text-blue-500 underline decoration-dotted underline-offset-2"
+                                title="Click to preview quotation"
+                              >
+                                {q.quoNo}
+                              </button>
+                              {q.contactDisplay && (
+                                <span className="text-secondary truncate">{q.contactDisplay}</span>
+                              )}
+                              <Badge className="rounded-none text-[10px] uppercase bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/25">
+                                {q.status || 'Draft'}
+                              </Badge>
+                              <span className="text-[10.5px] text-muted">
+                                By: <strong className="text-secondary">{q.owner}</strong>
+                              </span>
+                              {q.followupsHistory?.length > 0 && (
+                                <span className="text-[10px] px-1.5 py-0.5 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25 font-semibold">
+                                  {q.followupsHistory.length} follow-up{q.followupsHistory.length > 1 ? 's' : ''}
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className="font-mono text-primary font-semibold">
+                                {formatCurrency(q.amt, false, q.quoteCurrency)}
+                              </span>
+                              <span
+                                className={`text-[10.5px] font-mono font-bold px-1.5 py-0.5 rounded min-w-[44px] text-center ${
+                                  q.ageDays > 30
+                                    ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                                    : q.ageDays > 14
+                                    ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                                    : 'bg-surface2 text-muted'
+                                }`}
+                                title={`Quotation age: ${q.ageDays} days`}
+                              >
+                                {q.ageDays}d
+                              </span>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                icon={Eye}
+                                className="h-6 text-[10.5px] px-2 text-blue-600 dark:text-blue-400 hover:bg-blue-500/10"
+                                onClick={() => setPreviewQuote(q)}
+                                title="Preview Quotation"
+                              >
+                                Preview
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                icon={BellPlus}
+                                className="h-6 text-[10.5px] px-2 text-amber-600 dark:text-amber-400 hover:bg-amber-500/10"
+                                onClick={() => {
+                                  setUserSearch(q.owner || '');
+                                  setShowUserDropdown(false);
+                                  setFollowupTarget({
+                                    label: `${q.quoNo} (${group.company})`,
+                                    relatedType: 'Quotation',
+                                    relatedId: q.id,
+                                    leadId: q.leadId || undefined,
+                                    customerId: q.customerId || undefined,
+                                    company: group.company,
+                                    assignedTo: q.owner,
+                                  });
+                                  setFollowupForm({
+                                    title: `Follow up: ${q.quoNo} (${group.company})`,
+                                    type: 'Call',
+                                    dueDate: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
+                                    priority: q.ageDays > 30 ? 'high' : 'medium',
+                                    assignedTo: q.owner,
+                                    notes: `Quotation ${q.quoNo} without SO (${q.ageDays} days old) - ${formatCurrency(q.amt, false, q.quoteCurrency)}`,
+                                  });
+                                }}
+                              >
+                                Schedule
+                              </Button>
+                            </div>
                           </div>
 
-                          <div className="flex items-center gap-2 shrink-0">
-                            <span className="font-mono text-primary font-semibold">
-                              {formatCurrency(q.amt, false, q.quoteCurrency)}
-                            </span>
-                            <span
-                              className={`text-[10.5px] font-mono font-bold px-1.5 py-0.5 rounded min-w-[44px] text-center ${
-                                q.ageDays > 30
-                                  ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
-                                  : q.ageDays > 14
-                                  ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
-                                  : 'bg-surface2 text-muted'
-                              }`}
-                              title={`Quotation age: ${q.ageDays} days`}
-                            >
-                              {q.ageDays}d
-                            </span>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              icon={Eye}
-                              className="h-6 text-[10.5px] px-2 text-blue-600 dark:text-blue-400 hover:bg-blue-500/10"
-                              onClick={() => setPreviewQuote(q)}
-                              title="Preview Quotation"
-                            >
-                              Preview
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              icon={BellPlus}
-                              className="h-6 text-[10.5px] px-2 text-amber-600 dark:text-amber-400 hover:bg-amber-500/10"
-                              onClick={() => {
-                                setUserSearch(q.owner || '');
-                                setShowUserDropdown(false);
-                                setFollowupTarget({
-                                  label: `${q.quoNo} (${group.company})`,
-                                  relatedType: 'Quotation',
-                                  relatedId: q.id,
-                                  leadId: q.leadId || undefined,
-                                  customerId: q.customerId || undefined,
-                                  company: group.company,
-                                  assignedTo: q.owner,
-                                });
-                                setFollowupForm({
-                                  title: `Follow up: ${q.quoNo} (${group.company})`,
-                                  type: 'Call',
-                                  dueDate: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
-                                  priority: q.ageDays > 30 ? 'high' : 'medium',
-                                  assignedTo: q.owner,
-                                  notes: `Quotation ${q.quoNo} without SO (${q.ageDays} days old) - ${formatCurrency(q.amt, false, q.quoteCurrency)}`,
-                                });
-                              }}
-                            >
-                              Schedule
-                            </Button>
-                          </div>
+                          {q.followupsHistory && q.followupsHistory.length > 0 && (
+                            <div className="mt-2 ml-3 pl-3 border-l-2 border-emerald-500/35 space-y-1">
+                              {q.followupsHistory.map((fh: any, fIdx: number) => {
+                                const fSt = String(fh.status || 'pending').toLowerCase()
+                                const isDone = fSt === 'done' || fSt === 'completed'
+                                const isChained = Boolean(fh.parentFollowupId)
+                                return (
+                                  <div
+                                    key={fh.id || fIdx}
+                                    className={`flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10.5px] py-0.5 px-2 bg-surface2/60 border border-theme-subtle/60 ${
+                                      isChained ? 'ml-3 border-l-2 border-l-rex-500/60' : ''
+                                    }`}
+                                  >
+                                    <span className="font-mono text-[9.5px] text-muted">
+                                      {isChained ? '↳ Next' : `#${fIdx + 1}`}
+                                    </span>
+                                    <span
+                                      className={`px-1.5 py-0.2 text-[9.5px] font-bold uppercase border ${
+                                        isDone
+                                          ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
+                                          : 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30'
+                                      }`}
+                                    >
+                                      {isDone ? 'Done' : fh.status || 'Pending'}
+                                    </span>
+                                    <span className="font-semibold text-primary truncate max-w-[260px]">
+                                      {fh.subject || 'Follow-up'}
+                                    </span>
+                                    {fh.dueDate && (
+                                      <span className="text-muted font-mono">
+                                        Due: {formatDate(fh.dueDate)}
+                                      </span>
+                                    )}
+                                    {fh.assignedTo && (
+                                      <span className="text-secondary">• {fh.assignedTo}</span>
+                                    )}
+                                    {fh.outcome && (
+                                      <span className="text-emerald-600 dark:text-emerald-400 italic truncate max-w-[300px]">
+                                        — &quot;{fh.outcome}&quot;
+                                      </span>
+                                    )}
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          )}
                         </div>
                       ))}
                     </div>
