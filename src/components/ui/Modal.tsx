@@ -63,7 +63,7 @@ export const Modal: React.FC<ModalProps> = ({
 
   if (isFullscreen) {
     return createPortal(
-      <div className="fixed inset-0 z-[100] flex flex-col bg-surface animate-fade-in">
+      <div className={cn('fixed inset-0 z-[100] flex flex-col bg-surface animate-fade-in', containerClassName)}>
         {/* Fullscreen header */}
         <div className="flex items-center justify-between px-6 py-3 border-b border-theme-subtle flex-shrink-0 bg-surface">
           <h2 className="text-sm font-bold text-primary tracking-wide uppercase">{title}</h2>

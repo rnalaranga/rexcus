@@ -1803,6 +1803,27 @@ export const extractVatCertificate = async (data: {
   return json;
 };
 
+export const syncCustomerVatDetails = async (
+  customerId: string,
+  payload: {
+    company?: string;
+    address?: string;
+    vat?: string;
+    svat?: string;
+    vatCertificate?: any;
+    quotationId?: string;
+  }
+) => {
+  const res = await fetch(`${API_URL}/customers/${customerId}/sync-vat-details`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(json.error || 'Failed to sync VAT details');
+  return json;
+};
+
 export const fetchWorkOrderMaterialReservations = async (excludeWoId?: string) => {
   const url = excludeWoId
     ? `${API_URL}/production/material-reservations?excludeWoId=${encodeURIComponent(excludeWoId)}`

@@ -2,6 +2,7 @@ import React from 'react'
 import { Download, FileText, ShieldCheck } from 'lucide-react'
 import { Modal } from '@/components/ui/Modal'
 import { Button } from '@/components/ui/Button'
+import { resolveFileUrl } from '@/lib/utils'
 
 export interface VatCertificateData {
   name?: string
@@ -47,10 +48,12 @@ export const VatCertificateViewerModal: React.FC<VatCertificateViewerModalProps>
 }) => {
   if (!isOpen || !certificate?.dataUrl) return null
 
+  const resolvedUrl = resolveFileUrl(certificate.dataUrl) || certificate.dataUrl
   const isPdf =
     String(certificate.type || '').toLowerCase().includes('pdf') ||
-    String(certificate.dataUrl || '').startsWith('data:application/pdf') ||
-    String(certificate.name || '').toLowerCase().endsWith('.pdf')
+    String(resolvedUrl).startsWith('data:application/pdf') ||
+    String(certificate.name || '').toLowerCase().endsWith('.pdf') ||
+    String(resolvedUrl).toLowerCase().split('?')[0].endsWith('.pdf')
 
   return (
     <Modal
@@ -58,6 +61,7 @@ export const VatCertificateViewerModal: React.FC<VatCertificateViewerModalProps>
       onClose={onClose}
       title={`VAT Certificate${customerName ? ` — ${customerName}` : ''}`}
       size="xl"
+      containerClassName="z-[220]"
     >
       <div className="space-y-3 p-1">
         <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-surface2/60 border border-theme-subtle text-xs">
@@ -73,7 +77,9 @@ export const VatCertificateViewerModal: React.FC<VatCertificateViewerModalProps>
             )}
           </div>
           <a
-            href={certificate.dataUrl}
+            href={resolvedUrl}
+            target="_blank"
+            rel="noopener noreferrer"
             download={certificate.name || 'vat-certificate'}
             className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-rex-600 hover:bg-rex-700 text-white text-[11px] font-semibold transition-colors"
           >
@@ -85,13 +91,13 @@ export const VatCertificateViewerModal: React.FC<VatCertificateViewerModalProps>
         <div className="border border-theme-subtle bg-surface2/30 min-h-[420px] max-h-[72vh] overflow-auto flex items-center justify-center">
           {isPdf ? (
             <iframe
-              src={certificate.dataUrl}
+              src={resolvedUrl}
               title={certificate.name || 'VAT Certificate PDF'}
               className="w-full h-[68vh] border-0"
             />
           ) : (
             <img
-              src={certificate.dataUrl}
+              src={resolvedUrl}
               alt={certificate.name || 'VAT Certificate'}
               className="max-w-full max-h-[68vh] object-contain mx-auto"
             />

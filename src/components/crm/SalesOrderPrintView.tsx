@@ -210,6 +210,9 @@ export const SalesOrderPrintView: React.FC<SalesOrderPrintViewProps> = ({ order,
     }
   }
 
+  const rawOrderStatus = String(order?.status || '').trim().toLowerCase();
+  const isNotApproved = rawOrderStatus === 'pending approval' || rawOrderStatus === 'pending advance approval';
+
   return (
     <>
       <style>{`
@@ -241,6 +244,28 @@ export const SalesOrderPrintView: React.FC<SalesOrderPrintViewProps> = ({ order,
         #sales-order-print-section .bg-gray-100 { background-color: #f3f4f6 !important; }
         #sales-order-print-section .bg-gray-50 { background-color: #f9fafb !important; }
         #sales-order-print-section .print-no-break { page-break-inside: avoid !important; break-inside: avoid !important; }
+        #sales-order-print-section .not-approved-watermark {
+          position: absolute;
+          inset: 0;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          pointer-events: none;
+          z-index: 40;
+          overflow: hidden;
+        }
+        #sales-order-print-section .not-approved-watermark-text {
+          transform: rotate(-32deg);
+          font-family: 'Arial Black', Impact, sans-serif;
+          font-size: 64px;
+          font-weight: 900;
+          letter-spacing: 0.1em;
+          color: rgba(220, 38, 38, 0.22);
+          border: 5px solid rgba(220, 38, 38, 0.22);
+          padding: 10px 28px;
+          text-transform: uppercase;
+          white-space: nowrap;
+        }
         @media print {
           @page { size: A4 portrait; margin: 6mm 8mm; }
           html, body {
@@ -280,9 +305,19 @@ export const SalesOrderPrintView: React.FC<SalesOrderPrintViewProps> = ({ order,
       `}</style>
       <div 
         id="sales-order-print-section"
-        className="bg-white mx-auto border border-black flex flex-col text-black shadow-sm print:shadow-none print:min-h-0 print:h-auto"
+        className="relative bg-white mx-auto border border-black flex flex-col text-black shadow-sm print:shadow-none print:min-h-0 print:h-auto"
         style={{ width: '100%', maxWidth: '794px', minHeight: '1050px', color: '#000', fontFamily: 'Arial, Helvetica, sans-serif', fontSize: '11px', boxSizing: 'border-box' }}
       >
+        {isNotApproved && (
+          <>
+            <div className="bg-red-50 border-b border-red-600 px-3 py-1.5 text-center text-[10px] font-black uppercase tracking-widest text-red-700">
+              NOT APPROVED — PENDING FINANCE CONFIRMATION (NOT VALID FOR PRODUCTION / DISPATCH)
+            </div>
+            <div className="not-approved-watermark">
+              <div className="not-approved-watermark-text">NOT APPROVED</div>
+            </div>
+          </>
+        )}
         {/* Top Letterhead Header (matching QuotationPrintView) */}
         <div className="flex border-b border-black items-center p-3 print-no-break">
           <div className="w-[30%] flex items-center justify-center p-2 border-r border-black bg-white">
@@ -542,7 +577,10 @@ export const SalesOrderPrintView: React.FC<SalesOrderPrintViewProps> = ({ order,
                 const rawDesc = item.description || item.productName || item.desc || 'Order Item';
                 const { titleLine, detailLines } = cleanDescLines(rawDesc);
 
-                return (
+                const rawOrderStatus = String(order?.status || '').trim().toLowerCase();
+  const isNotApproved = rawOrderStatus === 'pending approval' || rawOrderStatus === 'pending advance approval';
+
+  return (
                   <tr key={idx} className="border-b border-black text-[11px] leading-snug">
                     <td className="py-2 text-center border-r border-black font-semibold align-top font-mono">
                       {idx + 1}

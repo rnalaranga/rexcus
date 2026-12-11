@@ -8,10 +8,13 @@ import {
   Plus, Edit3, Loader2, FileCheck, Crop
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
-import { formatCurrency, formatDate, openDataUriOrUrl } from '@/lib/utils';
-import { createFinishedGoodsOrder, fetchNextDocumentNumber, uploadFileToStorage, assignCustomerPoFromPool } from '@/lib/api';
+import { formatCurrency, formatDate, openDataUriOrUrl, resolveFileUrl } from '@/lib/utils';
+import { createFinishedGoodsOrder, fetchNextDocumentNumber, uploadFileToStorage, assignCustomerPoFromPool, updateCustomer, syncCustomerVatDetails } from '@/lib/api';
 import { CustomerPoPoolModal } from '@/components/crm/CustomerPoPoolModal';
 import { ImageCropEditorModal } from '@/components/crm/ImageCropEditorModal';
+import { VatScanAnimation } from '@/components/crm/VatScanAnimation';
+import { VatCertificateViewerModal, VatCertificateData, parseVatCertificate } from '@/components/crm/VatCertificateViewerModal';
+import { scanVatCertificateFile } from '@/lib/vatCertificateHelper';
 import { useDialog } from '@/components/ui/DialogProvider';
 import { useCustomers, useLeads, useInvoices, useFinishedGoodsOrders, invalidateDataCache } from '@/hooks/useData';
 import { useAuth } from '@/contexts/AuthContext';
@@ -47,19 +50,50 @@ export const CreateSalesOrderModal: React.FC<CreateSalesOrderModalProps> = ({
   const [withoutPoReason, setWithoutPoReason] = useState('Verbal / Phone Confirmation');
   const [adminOverrideWaiver, setAdminOverrideWaiver] = useState(false);
   const [advanceWaiverReason, setAdvanceWaiverReason] = useState('');
+  const [advanceMode, setAdvanceMode] = useState<'receipt' | 'responsibility'>('receipt');
+  const [advanceReceiptAttachment, setAdvanceReceiptAttachment] = useState('');
+  const [advanceReceiptAttachmentName, setAdvanceReceiptAttachmentName] = useState('');
+  const [advanceReceiptNo, setAdvanceReceiptNo] = useState('');
+  const [advanceAmount, setAdvanceAmount] = useState('');
+  const [isUploadingAdvanceReceipt, setIsUploadingAdvanceReceipt] = useState(false);
+  const [advanceResponsibilityAccepted, setAdvanceResponsibilityAccepted] = useState(false);
   const [showPoPoolPicker, setShowPoPoolPicker] = useState(false);
   const [cropEditorImage, setCropEditorImage] = useState<{ src: string; name: string } | null>(null);
   const [pickedPoolId, setPickedPoolId] = useState<string | null>(null);
+  const [vatCertificate, setVatCertificate] = useState<VatCertificateData | null>(null);
+  const [scanningVat, setScanningVat] = useState(false);
+  const [scanningVatPreview, setScanningVatPreview] = useState<{ name: string; previewUrl?: string } | null>(null);
+  const [vatScanResult, setVatScanResult] = useState<{ vatNumber?: string; svatNumber?: string; companyName?: string; address?: string } | null>(null);
+  const [vatMismatch, setVatMismatch] = useState<{
+    companyChanged: boolean;
+    addressChanged: boolean;
+    vatChanged: boolean;
+    savedCompany: string;
+    savedAddress: string;
+    savedVat: string;
+    certCompany: string;
+    certAddress: string;
+    certVat: string;
+    resolved?: boolean;
+  } | null>(null);
+  const [updatingCustomerFromVat, setUpdatingCustomerFromVat] = useState(false);
+  const [showVatCertViewer, setShowVatCertViewer] = useState(false);
+  const [showInlineVatPreview, setShowInlineVatPreview] = useState(false);
+  const [vatExtractFailed, setVatExtractFailed] = useState(false);
+  const [proceedWithoutVatCert, setProceedWithoutVatCert] = useState(false);
+  const [withoutVatCertReason, setWithoutVatCertReason] = useState('');
+  const [vatEditFields, setVatEditFields] = useState({
+    vatNumber: '',
+    companyName: '',
+    address: '',
+  });
 
-  const isAdminOrManager = Boolean(
-    user?.role === 'admin' || 
-    user?.role === 'manager' || 
-    user?.role === 'sales_head' || 
-    user?.role === 'finance_head' || 
-    user?.role === 'cfo' || 
-    user?.role === 'accountant' || 
-    can?.('approvals.orders') ||
-    can?.('finance.approvals')
+  const isAdminOnly = Boolean(
+    user?.role === 'admin' ||
+    user?.username === 'admin' ||
+    user?.roleName?.toLowerCase() === 'admin' ||
+    user?.roleName?.toLowerCase().includes('administrator') ||
+    user?.permissions?.includes('*')
   );
 
   // Check if an Advance Proforma Invoice or payment exists for this Quotation
@@ -503,7 +537,244 @@ export const CreateSalesOrderModal: React.FC<CreateSalesOrderModalProps> = ({
         setPoMode('received');
       }
     }
+
+    // Initialize existing Customer VAT Certificate if available
+    const existingCustVatCert = parseVatCertificate((cust as any)?.vatCertificate);
+    setVatCertificate(existingCustVatCert);
+    setVatScanResult(cust?.vat ? { vatNumber: cust.vat, companyName: cust.company, address: cust.address } : null);
+    setVatEditFields({
+      vatNumber: String(cust?.vat || (lead as any)?.vat || quoteData.vatNo || '').trim(),
+      companyName: String(cust?.company || resolvedCompany || '').trim(),
+      address: String(cust?.address || (cust as any)?.deliveryAddress || quoteData.customerAddress || '').trim(),
+    });
+    setVatMismatch(null);
+    setVatExtractFailed(false);
+    setShowInlineVatPreview(false);
+    setScanningVat(false);
+    setScanningVatPreview(null);
+    setAdvanceMode('receipt');
+    setAdvanceReceiptAttachment('');
+    setAdvanceReceiptAttachmentName('');
+    setAdvanceReceiptNo('');
+    setAdvanceAmount('');
+    setAdvanceResponsibilityAccepted(false);
+    setAdminOverrideWaiver(false);
+    setAdvanceWaiverReason('');
+    setProceedWithoutVatCert(false);
+    setWithoutVatCertReason('');
   }, [isOpen, quotationData, customers, leads, allOrders]);
+
+  // Check if Quotation uses separate VAT (not absorbed/hidden/export)
+  const isVatSeparateQuotation = useMemo(() => {
+    if (!quotationData) return false;
+    let qd: any = {};
+    try {
+      qd = quotationData.quotation?.parsed || (typeof quotationData.quotation?.data === 'string' ? JSON.parse(quotationData.quotation.data || '{}') : quotationData.quotation?.data) || {};
+    } catch {}
+    const hideVat = Boolean(qd.hideVatSeparately || quotationData.quotation?.hideVatSeparately);
+    if (hideVat) return false;
+    const tp = String(formData.taxProfileId || qd.selectedProfileId || qd.taxProfileId || '').toLowerCase();
+    if (tp.includes('absorbed') || tp === 'tp_export_zero_rated' || tp === 'tp_none') return false;
+    return Boolean(
+      Number(formData.vatAmount || 0) > 0 ||
+      Number(formData.taxAmount || 0) > 0 ||
+      tp.includes('vat') ||
+      tp === 'tp_opt2_sscl_absorbed_vat_sep' ||
+      tp === 'tp_opt3_both_separate' ||
+      tp === 'tp_opt4_sscl_included_vat_sep'
+    );
+  }, [quotationData, formData.taxProfileId, formData.vatAmount, formData.taxAmount]);
+
+  const isMissingVatCert = Boolean(isVatSeparateQuotation && !vatCertificate);
+  const requiresFinanceApproval = Boolean(
+    (isAdvanceMissing && !(isAdminOnly && adminOverrideWaiver && advanceMode === 'responsibility')) ||
+    isMissingVatCert
+  );
+
+  const handleVatCertUpload = async (file: File | null) => {
+    if (!file) return;
+    setScanningVat(true);
+    setVatMismatch(null);
+    setVatExtractFailed(false);
+    setVatScanResult(null);
+
+    // Quick local preview URL for the scanner animation
+    let previewUrl: string | undefined;
+    if (file.type.startsWith('image/')) {
+      previewUrl = await new Promise<string>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => resolve('');
+        reader.readAsDataURL(file);
+      });
+    }
+    setScanningVatPreview({ name: file.name, previewUrl });
+
+    try {
+      const { attachment, extracted: res } = await scanVatCertificateFile(file);
+      const cleanField = (val: any, upper = false) => {
+        const s = String(val || '')
+          .replace(/[|¦│┃║┆┇┌┐└┘├┤┬┴┼■□●•~`\u2018\u2019\u201C\u201D\u201A\u201E\u2032\u2033´^°¬§¨¸¯·]+/g, ' ')
+          .replace(/\s+/g, ' ')
+          .replace(/^[\s\-:;.,/\\*'"[\]{}()<>]+|[\s\-:;,/\\*'"[\]{}<>]+$/g, '')
+          .trim();
+        return upper ? s.toUpperCase() : s;
+      };
+      const certCompany = cleanField(res?.companyName, true);
+      const certVat = String(res?.vatNumber || '').replace(/[|¦│┃\s]+/g, '').trim();
+      const certSvat = cleanField(res?.svatNumber);
+      const certAddress = cleanField(res?.address);
+
+      setVatCertificate(attachment);
+      setProceedWithoutVatCert(false);
+      setWithoutVatCertReason('');
+      setVatScanResult({
+        companyName: certCompany,
+        vatNumber: certVat,
+        svatNumber: certSvat,
+        address: certAddress,
+      });
+
+      const normCmp = (v: any) => String(v || '').trim().replace(/\s+/g, ' ').toLowerCase();
+      const savedCompany = String(matchedCustomer?.company || formData.customerCompany || '').trim();
+      const savedAddress = String(matchedCustomer?.address || formData.deliveryAddress || '').trim();
+      const savedVat = String(matchedCustomer?.vat || '').trim();
+
+      setVatEditFields({
+        vatNumber: certVat || savedVat,
+        companyName: certCompany || savedCompany,
+        address: certAddress || savedAddress,
+      });
+
+      const companyChanged = Boolean(certCompany && (!savedCompany || normCmp(certCompany) !== normCmp(savedCompany)));
+      const addressChanged = Boolean(certAddress && (!savedAddress || normCmp(certAddress) !== normCmp(savedAddress)));
+      const vatChanged = Boolean(certVat && (!savedVat || normCmp(certVat) !== normCmp(savedVat)));
+
+      if (companyChanged || addressChanged || vatChanged) {
+        setVatExtractFailed(false);
+        setVatMismatch({
+          companyChanged,
+          addressChanged,
+          vatChanged,
+          savedCompany,
+          savedAddress,
+          savedVat,
+          certCompany,
+          certAddress,
+          certVat,
+          resolved: false,
+        });
+        toast('VAT Certificate scanned! Review & confirm Company Name, Address & VAT Number.', 'warning');
+      } else if ((res as any)?.extractFailed || (!certVat && !certCompany && !certAddress)) {
+        setVatExtractFailed(true);
+        setVatEditFields({
+          vatNumber: savedVat,
+          companyName: savedCompany,
+          address: savedAddress,
+        });
+        toast("Can't retrieve details from VAT Certificate. Existing details loaded below.", 'warning');
+      } else {
+        setVatExtractFailed(false);
+        toast(
+          certVat
+            ? `VAT Certificate scanned! VAT No: ${certVat}`
+            : 'VAT Certificate uploaded and attached!',
+          'success'
+        );
+      }
+    } catch (err: any) {
+      toast(err?.message || 'Failed to scan VAT certificate', 'error');
+    } finally {
+      setScanningVat(false);
+      setScanningVatPreview(null);
+    }
+  };
+
+  const handleApplyVatMismatchToCustomer = async () => {
+    setUpdatingCustomerFromVat(true);
+    try {
+      const nextCompany = (vatEditFields.companyName || vatMismatch?.certCompany || formData.customerCompany || '').trim().toUpperCase();
+      const nextAddress = (vatEditFields.address || vatMismatch?.certAddress || formData.deliveryAddress || '').trim();
+      const nextVat = (vatEditFields.vatNumber || vatMismatch?.certVat || matchedCustomer?.vat || '').trim();
+
+      const targetCustomerId = matchedCustomer?.id || formData.customerId;
+      if (targetCustomerId) {
+        await syncCustomerVatDetails(targetCustomerId, {
+          company: nextCompany,
+          address: nextAddress,
+          vat: nextVat,
+          svat: vatScanResult?.svatNumber || matchedCustomer?.svat || '',
+          vatCertificate: vatCertificate || matchedCustomer?.vatCertificate,
+          quotationId: quotationData?.quotation?.id,
+        });
+        invalidateDataCache('customers');
+        invalidateDataCache('leads');
+        invalidateDataCache('quotations');
+        invalidateDataCache('fgo');
+        invalidateDataCache('invoices');
+      }
+
+      setVatScanResult(prev => ({
+        ...(prev || {}),
+        companyName: nextCompany,
+        address: nextAddress,
+        vatNumber: nextVat,
+      }));
+      setFormData(prev => ({
+        ...prev,
+        customerCompany: nextCompany,
+        deliveryAddress: nextAddress,
+      }));
+      setVatExtractFailed(false);
+      setVatMismatch(prev => (prev ? { ...prev, resolved: true } : {
+        companyChanged: false,
+        addressChanged: false,
+        vatChanged: false,
+        savedCompany: nextCompany,
+        savedAddress: nextAddress,
+        savedVat: nextVat,
+        certCompany: nextCompany,
+        certAddress: nextAddress,
+        certVat: nextVat,
+        resolved: true,
+      }));
+      toast('Saved! Customer, Quotation, Sales Order & Invoices updated.', 'success');
+    } catch (err: any) {
+      toast(err?.message || 'Failed to update customer details', 'error');
+    } finally {
+      setUpdatingCustomerFromVat(false);
+    }
+  };
+
+  const handleAdvanceReceiptUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > 25 * 1024 * 1024) {
+      toast('File size exceeds 25MB limit', 'error');
+      return;
+    }
+    setIsUploadingAdvanceReceipt(true);
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        const rawDataUri = String(reader.result || '');
+        const uploaded = await uploadFileToStorage(rawDataUri, file.name, 'advance_receipts');
+        setAdvanceReceiptAttachment(uploaded?.url || rawDataUri);
+        setAdvanceReceiptAttachmentName(file.name);
+        toast('Advance payment receipt attached! Finance confirmation will be required after saving.', 'success');
+      } catch (err: any) {
+        toast(err?.message || 'Failed to upload advance payment receipt', 'error');
+      } finally {
+        setIsUploadingAdvanceReceipt(false);
+      }
+    };
+    reader.onerror = () => {
+      setIsUploadingAdvanceReceipt(false);
+      toast('Failed to read receipt file', 'error');
+    };
+    reader.readAsDataURL(file);
+  };
 
   // All existing sales orders linked to this quotation
   const existingQuoteOrders = useMemo(() => {
@@ -841,6 +1112,10 @@ export const CreateSalesOrderModal: React.FC<CreateSalesOrderModalProps> = ({
       toast('Please wait for PO document attachment to finish uploading...', 'warning');
       return;
     }
+    if (scanningVat) {
+      toast('Please wait for VAT Certificate scan to finish...', 'warning');
+      return;
+    }
     if (!formData.orderNo.trim()) {
       toast('Order Number is required', 'error');
       return;
@@ -861,9 +1136,32 @@ export const CreateSalesOrderModal: React.FC<CreateSalesOrderModalProps> = ({
       return;
     }
 
+    if (isVatSeparateQuotation && !vatCertificate && !proceedWithoutVatCert) {
+      toast('This quotation has separate VAT. Please upload the Customer VAT Certificate OR select "Proceed Without VAT Certificate" (requires Finance Approval).', 'error');
+      return;
+    }
+
+    if (isUploadingAdvanceReceipt) {
+      toast('Please wait for Advance Payment Receipt upload to finish...', 'warning');
+      return;
+    }
+
+    if (isAdvanceMissing) {
+      if (advanceMode === 'receipt' && !advanceReceiptAttachment) {
+        toast('Advance Required Customer: Please upload the Advance Payment Receipt or choose "Proceed Without Advance Receipt".', 'error');
+        return;
+      }
+      if (advanceMode === 'responsibility' && !advanceResponsibilityAccepted) {
+        toast('Please tick the payment responsibility checkbox ("I take full responsibility for this customer\'s payments") to proceed without an advance receipt.', 'error');
+        return;
+      }
+    }
+
     setSubmitting(true);
     try {
-      const orderStatus = (isAdvanceMissing && !adminOverrideWaiver) ? 'Pending Approval' : 'Confirmed';
+      const orderStatus = requiresFinanceApproval
+        ? 'Pending Approval'
+        : 'Confirmed';
 
       let finalCustomerPoNo = formData.customerPoNo.trim();
       if (!finalCustomerPoNo && hasPoAttachment) {
@@ -875,20 +1173,27 @@ export const CreateSalesOrderModal: React.FC<CreateSalesOrderModalProps> = ({
         finalCustomerPoNo = 'WITHOUT PO';
       }
 
-      const effectiveWaiverReason = advanceWaiverReason.trim() || 'Commercial credit / direct order authorization';
+      const effectiveWaiverReason = advanceWaiverReason.trim() || 'Payment responsibility confirmed by Sales Order creator';
+      const creatorDisplay = user?.name || user?.username || 'Sales Executive';
 
       let waiverNote = '';
       if (isAdvanceMissing) {
-        if (adminOverrideWaiver) {
-          waiverNote = `\n[Advance Waived by Admin ${user?.name || user?.username || 'Authorized Approver'}: ${effectiveWaiverReason}]`;
+        if (advanceMode === 'receipt') {
+          waiverNote = `\n[Advance Receipt Uploaded by ${creatorDisplay}${advanceReceiptNo ? ` (Ref: ${advanceReceiptNo})` : ''}${advanceAmount ? ` | Amt: ${advanceAmount}` : ''} — Awaiting Finance Confirmation]`;
+        } else if (isAdminOnly && adminOverrideWaiver) {
+          waiverNote = `\n[Direct Admin Override by ${creatorDisplay}: ${effectiveWaiverReason}]`;
         } else {
-          waiverNote = `\n[Advance Waiver Requested: ${effectiveWaiverReason}]`;
+          waiverNote = `\n[Payment Responsibility Accepted by ${creatorDisplay}: I take full responsibility for this customer's payments | Reason: ${effectiveWaiverReason} — Awaiting Finance Approval]`;
         }
       } else if (!isAdvanceRequiredByCustomer) {
         waiverNote = `\n[Terms: Direct Order - No Advance Required as per Customer Registration Conditions]`;
       } else if (linkedProforma) {
         waiverNote = `\n[Advance Proforma: ${linkedProforma.invoiceNo || linkedProforma.id}]`;
       }
+
+      const vatCertNote = isMissingVatCert
+        ? `\n[VAT Certificate Missing (${creatorDisplay}): Proceeded without VAT Certificate${withoutVatCertReason.trim() ? ` | Note: ${withoutVatCertReason.trim()}` : ''} — Awaiting Finance Approval]`
+        : '';
 
       const cleanOrderNo = (formData.orderNo || '')
         .trim()
@@ -901,7 +1206,21 @@ export const CreateSalesOrderModal: React.FC<CreateSalesOrderModalProps> = ({
       const matchedCust = customers.find((c: any) => c.id === formData.customerId) ||
                           customers.find((c: any) => leads.some((l: any) => l.id === formData.customerId && l.customerId === c.id));
       const matchedLead = leads.find((l: any) => l.id === formData.customerId || l.customerId === formData.customerId);
-      const resolvedCustVat = matchedCust?.vat || matchedLead?.vat || '';
+      const resolvedCustVat = vatEditFields.vatNumber || vatScanResult?.vatNumber || matchedCust?.vat || matchedLead?.vat || '';
+
+      // Save newly uploaded VAT certificate / VAT number onto Customer profile automatically
+      if (vatCertificate && matchedCust?.id) {
+        try {
+          await updateCustomer(matchedCust.id, {
+            vatCertificate,
+            vat: resolvedCustVat || matchedCust.vat || '',
+            svat: vatScanResult?.svatNumber || matchedCust.svat || '',
+          });
+          invalidateDataCache('customers');
+        } catch (e) {
+          console.warn('Could not sync VAT certificate to customer:', e);
+        }
+      }
 
       const payload = {
         ...formData,
@@ -927,8 +1246,16 @@ export const CreateSalesOrderModal: React.FC<CreateSalesOrderModalProps> = ({
         customerPoNo: finalCustomerPoNo || null,
         customerPoDate: formData.customerPoDate || null,
         customerPoAttachment: formData.customerPoAttachment || null,
+        advanceReceiptAttachment: (isAdvanceMissing && advanceMode === 'receipt' && advanceReceiptAttachment) ? advanceReceiptAttachment : null,
+        advanceReceiptAttachmentName: (isAdvanceMissing && advanceMode === 'receipt' && advanceReceiptAttachmentName) ? advanceReceiptAttachmentName : null,
+        advanceReceiptNo: (isAdvanceMissing && advanceMode === 'receipt' && advanceReceiptNo.trim()) ? advanceReceiptNo.trim() : null,
+        advanceAmount: (isAdvanceMissing && advanceMode === 'receipt' && advanceAmount) ? Number(advanceAmount) : 0,
+        advanceResponsibilityAccepted: (isAdvanceMissing && advanceMode === 'responsibility' && advanceResponsibilityAccepted) ? 1 : 0,
+        advanceResponsibilityBy: (isAdvanceMissing && advanceMode === 'responsibility' && advanceResponsibilityAccepted) ? creatorDisplay : null,
+        vatCertMissing: isMissingVatCert ? 1 : 0,
+        withoutVatCertReason: isMissingVatCert ? (withoutVatCertReason.trim() || 'Proceeded without VAT Certificate') : null,
         items: formData.items,
-        notes: `${formData.notes || ''}${waiverNote}${poMode === 'pending' ? ' [PO Pending]' : poMode === 'without_po' ? ` [Without PO: ${withoutPoReason}]` : ''}`.trim()
+        notes: `${formData.notes || ''}${waiverNote}${vatCertNote}${poMode === 'pending' ? ' [PO Pending]' : poMode === 'without_po' ? ` [Without PO: ${withoutPoReason}]` : ''}`.trim()
       };
 
       const res = await createFinishedGoodsOrder(payload);
@@ -970,7 +1297,7 @@ export const CreateSalesOrderModal: React.FC<CreateSalesOrderModalProps> = ({
       }
 
       if (orderStatus === 'Pending Approval') {
-        toast(`Sales Order ${formData.orderNo} submitted! Awaiting Admin Approval in Central Approval Hub.`, 'info');
+        toast(`Sales Order ${formData.orderNo} saved as Pending Approval! Finance Department confirmation is required before production.`, 'info');
       } else {
         toast(`Sales Order ${formData.orderNo} created successfully!`, 'success');
       }
@@ -1294,116 +1621,196 @@ export const CreateSalesOrderModal: React.FC<CreateSalesOrderModalProps> = ({
                 Advance Paid OK
               </span>
             </div>
-          ) : linkedProforma ? (
-            <div className="p-3.5 bg-amber-500/10 border border-amber-500/30 text-xs space-y-2.5">
-              <div className="flex items-start gap-2.5">
-                <div className="p-1.5 bg-amber-500/20 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5">
-                  <AlertTriangle size={16} />
-                </div>
-                <div className="flex-1">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-amber-800 dark:text-amber-300 block">
-                      Advance Payment Record Pending in Finance (Receivables)
-                    </span>
-                    <span className="text-[10px] font-bold px-2 py-0.5 bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30 uppercase font-mono">
-                      Finance Approval Required
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-0.5">
-                    Advance Proforma <strong>{linkedProforma.invoiceNo || linkedProforma.id}</strong> ({formatCurrency(proformaTotal)}) exists, but <strong>no payment record has been entered under Finance &gt; Receivables</strong> yet (Paid: {formatCurrency(proformaPaid)}).
-                  </p>
-                  <p className="text-[11px] text-muted mt-1">
-                    Customer <strong>{matchedCustomer?.company || matchedCustomer?.name || formData.customerName}</strong> registration is set to <strong>"Requires Advance Payment"</strong>. To confirm directly, please record payment in <strong>Finance &gt; Receivables &gt; Proformas</strong>. Otherwise, enter reason below for Finance Approval.
-                  </p>
-                </div>
-              </div>
-
-              <div className="pt-2 border-t border-amber-500/20 space-y-2">
-                <p className="text-[11px] text-secondary">
-                  If proceeding without recording advance payment in Finance, an <strong>Advance Waiver Approval Request</strong> will be routed to the <strong>Finance & Management Approval Hub</strong>.
-                </p>
-
-                <div>
-                  <label className="block text-[11px] font-bold uppercase text-muted mb-1">
-                    Reason for Bypassing Advance Payment / Requesting Finance Approval *
-                  </label>
-                  <input
-                    type="text"
-                    value={advanceWaiverReason}
-                    onChange={(e) => setAdvanceWaiverReason(e.target.value)}
-                    placeholder="e.g. Cheque received awaiting deposit, or corporate credit authorized by Finance Manager"
-                    className="w-full h-8 px-2.5 text-xs bg-surface border border-amber-500/40 text-primary focus:outline-none focus:border-amber-600 font-medium"
-                  />
-                </div>
-
-                {isAdminOrManager && (
-                  <label className="flex items-center gap-2 pt-1 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={adminOverrideWaiver}
-                      onChange={(e) => setAdminOverrideWaiver(e.target.checked)}
-                      className="rounded-none text-rex-600 focus:ring-0"
-                    />
-                    <span className="text-xs font-semibold text-primary">
-                      Direct Finance / Admin Override: Waive customer advance condition and Confirm order immediately
-                    </span>
-                  </label>
-                )}
-              </div>
-            </div>
           ) : (
-            <div className="p-3.5 bg-amber-500/10 border border-amber-500/30 text-xs space-y-2.5">
+            <div className="p-3.5 bg-amber-500/10 border border-amber-500/35 text-xs space-y-3">
               <div className="flex items-start gap-2.5">
                 <div className="p-1.5 bg-amber-500/20 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5">
                   <AlertTriangle size={16} />
                 </div>
                 <div className="flex-1">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between flex-wrap gap-1.5">
                     <span className="font-bold text-amber-800 dark:text-amber-300 block">
-                      Advance Payment Required (Customer Registration Mandate)
+                      Advance Payment Required — Finance Confirmation Mandatory
                     </span>
                     <span className="text-[10px] font-bold px-2 py-0.5 bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30 uppercase font-mono">
-                      Finance Approval Needed
+                      Pending Finance Approval
                     </span>
                   </div>
                   <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-0.5">
-                    Customer <strong>{matchedCustomer?.company || matchedCustomer?.name || formData.customerName}</strong> registration is set to <strong>"Requires Advance Payment"</strong>. No advance proforma invoice or payment was found for quotation <strong>{formData.quotationNo}</strong>.
+                    Customer <strong>{matchedCustomer?.company || matchedCustomer?.name || formData.customerName}</strong> requires an advance payment.
+                    {linkedProforma
+                      ? ` Linked Proforma ${linkedProforma.invoiceNo || linkedProforma.id} has Paid: ${formatCurrency(proformaPaid)}.`
+                      : ' Upload the Advance Payment Receipt below, OR accept personal payment responsibility.'}
+                    {' '}<strong>Finance Department must confirm/approve this Sales Order before production can begin.</strong>
                   </p>
                 </div>
               </div>
 
-              <div className="pt-2 border-t border-amber-500/20 space-y-2">
-                <p className="text-[11px] text-secondary">
-                  To proceed without an advance deposit, an <strong>Advance Waiver Approval Request</strong> will be routed to the <strong>Finance & Management Approval Hub</strong>.
-                </p>
+              {/* Mode Selector */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAdvanceMode('receipt')}
+                  className={`p-2.5 text-left border transition-all cursor-pointer ${
+                    advanceMode === 'receipt'
+                      ? 'bg-emerald-500/15 border-emerald-500 text-primary font-bold'
+                      : 'bg-surface/60 border-theme-subtle text-secondary hover:text-primary'
+                  }`}
+                >
+                  <div className="text-xs flex items-center gap-1.5">
+                    <UploadCloud size={14} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span>1. Upload Advance Payment Receipt</span>
+                  </div>
+                  <div className="text-[10px] text-muted font-normal mt-0.5">
+                    Attach bank slip / advance receipt &amp; submit for Finance confirmation
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAdvanceMode('responsibility')}
+                  className={`p-2.5 text-left border transition-all cursor-pointer ${
+                    advanceMode === 'responsibility'
+                      ? 'bg-amber-500/20 border-amber-500 text-primary font-bold'
+                      : 'bg-surface/60 border-theme-subtle text-secondary hover:text-primary'
+                  }`}
+                >
+                  <div className="text-xs flex items-center gap-1.5">
+                    <ShieldCheck size={14} className="text-amber-600 dark:text-amber-400 shrink-0" />
+                    <span>2. Without Receipt (Take Responsibility)</span>
+                  </div>
+                  <div className="text-[10px] text-muted font-normal mt-0.5">
+                    Accept payment responsibility &amp; route for Finance Approval
+                  </div>
+                </button>
+              </div>
 
-                <div>
-                  <label className="block text-[11px] font-bold uppercase text-muted mb-1">
-                    Reason for Bypassing Customer Advance Requirement *
-                  </label>
-                  <input
-                    type="text"
-                    value={advanceWaiverReason}
-                    onChange={(e) => setAdvanceWaiverReason(e.target.value)}
-                    placeholder="e.g. Corporate PO credit term approved by Director, urgent production dispatch"
-                    className="w-full h-8 px-2.5 text-xs bg-surface border border-amber-500/40 text-primary focus:outline-none focus:border-amber-600 font-medium"
-                  />
+              {advanceMode === 'receipt' ? (
+                <div className="p-3 bg-surface/80 border border-emerald-500/35 space-y-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[10.5px] font-bold uppercase text-muted mb-1">
+                        Receipt / Transfer Ref #
+                      </label>
+                      <input
+                        type="text"
+                        value={advanceReceiptNo}
+                        onChange={(e) => setAdvanceReceiptNo(e.target.value)}
+                        placeholder="e.g. SLIPS-4892 / REC-102"
+                        className="w-full input-base text-xs font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10.5px] font-bold uppercase text-muted mb-1">
+                        Advance Amount ({formData.currency})
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={advanceAmount}
+                        onChange={(e) => setAdvanceAmount(e.target.value)}
+                        placeholder="0.00"
+                        className="w-full input-base text-xs font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  {isUploadingAdvanceReceipt ? (
+                    <div className="flex items-center justify-center gap-2 p-3 border border-theme-subtle bg-surface2/50 text-xs text-muted">
+                      <Loader2 size={15} className="animate-spin text-emerald-500" />
+                      <span>Uploading Advance Payment Receipt...</span>
+                    </div>
+                  ) : advanceReceiptAttachment ? (
+                    <div className="flex items-center justify-between gap-2 p-2.5 bg-surface border border-emerald-500/40 text-xs">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <FileCheck size={15} className="text-emerald-600 shrink-0" />
+                        <div className="min-w-0">
+                          <div className="font-bold text-primary truncate">{advanceReceiptAttachmentName || 'Advance_Payment_Receipt'}</div>
+                          <div className="text-[10px] text-emerald-600 dark:text-emerald-400">
+                            Receipt uploaded • Pending Finance Department confirmation
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => openDataUriOrUrl(resolveFileUrl(advanceReceiptAttachment) || advanceReceiptAttachment, 'Advance Payment Receipt')}
+                          className="h-7 px-2 text-[11px] text-blue-600"
+                        >
+                          <Eye size={13} className="mr-1" /> View
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            setAdvanceReceiptAttachment('');
+                            setAdvanceReceiptAttachmentName('');
+                          }}
+                          className="h-7 px-2 text-[11px] text-rose-600"
+                        >
+                          <Trash2 size={13} className="mr-1" /> Remove
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (
+                    <label className="flex flex-col items-center justify-center p-3 border border-dashed border-emerald-500/50 hover:border-emerald-500 bg-emerald-500/5 cursor-pointer transition-colors text-center">
+                      <UploadCloud size={18} className="text-emerald-600 dark:text-emerald-400 mb-1" />
+                      <span className="text-xs font-bold text-primary">Upload Advance Payment Receipt (PDF / Image) *</span>
+                      <span className="text-[10px] text-muted mt-0.5">Required to save Sales Order with Advance Receipt</span>
+                      <input
+                        type="file"
+                        accept="image/*,application/pdf"
+                        className="hidden"
+                        onChange={handleAdvanceReceiptUpload}
+                      />
+                    </label>
+                  )}
                 </div>
-
-                {isAdminOrManager && (
-                  <label className="flex items-center gap-2 pt-1 cursor-pointer">
+              ) : (
+                <div className="p-3 bg-surface/80 border border-amber-500/40 space-y-2.5">
+                  <label className="flex items-start gap-2.5 p-2.5 bg-amber-500/15 border border-amber-500/40 cursor-pointer select-none">
                     <input
                       type="checkbox"
-                      checked={adminOverrideWaiver}
-                      onChange={(e) => setAdminOverrideWaiver(e.target.checked)}
-                      className="rounded-none text-rex-600 focus:ring-0"
+                      checked={advanceResponsibilityAccepted}
+                      onChange={(e) => setAdvanceResponsibilityAccepted(e.target.checked)}
+                      className="mt-0.5 w-4 h-4 accent-amber-600 cursor-pointer shrink-0"
                     />
-                    <span className="text-xs font-semibold text-primary">
-                      Direct Finance / Admin Override: Waive customer advance condition and Confirm order immediately
+                    <span className="text-xs font-bold text-amber-900 dark:text-amber-200 leading-snug">
+                      මෙම customer ගේ advance හා payments වල සම්පූර්ණ වගකීම මම බාරගන්නවා — I take full personal responsibility for collecting this customer&apos;s advance &amp; payments. *
                     </span>
                   </label>
-                )}
-              </div>
+
+                  <div>
+                    <label className="block text-[10.5px] font-bold uppercase text-muted mb-1">
+                      Remarks / Justification for Finance Approval
+                    </label>
+                    <input
+                      type="text"
+                      value={advanceWaiverReason}
+                      onChange={(e) => setAdvanceWaiverReason(e.target.value)}
+                      placeholder="e.g. Regular client, cheque / transfer expected on delivery"
+                      className="w-full h-8 px-2.5 text-xs bg-surface border border-amber-500/40 text-primary focus:outline-none focus:border-amber-600 font-medium"
+                    />
+                  </div>
+
+                  {isAdminOnly && (
+                    <label className="flex items-center gap-2 pt-1 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={adminOverrideWaiver}
+                        onChange={(e) => setAdminOverrideWaiver(e.target.checked)}
+                        className="rounded-none text-rex-600 focus:ring-0"
+                      />
+                      <span className="text-[11px] font-semibold text-primary">
+                        Direct Admin Override: Confirm order immediately without waiting for Finance Approval Hub
+                      </span>
+                    </label>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -1678,7 +2085,7 @@ export const CreateSalesOrderModal: React.FC<CreateSalesOrderModalProps> = ({
             )}
 
             {poMode === 'without_po' && (
-              <div className="space-y-2 p-3 bg-blue-500/10 border border-blue-500/30 text-xs text-blue-800 dark:text-blue-300 animate-fade-in">
+                <div className="space-y-2 p-3 bg-blue-500/10 border border-blue-500/30 text-xs text-blue-800 dark:text-blue-300 animate-fade-in">
                 <strong className="block font-bold">Proceeding Without Customer PO:</strong>
                 <div>
                   <label className="block text-[11px] font-semibold text-secondary mb-1">
@@ -1696,6 +2103,320 @@ export const CreateSalesOrderModal: React.FC<CreateSalesOrderModalProps> = ({
                     <option value="Contractual / Tender Agreement">Contractual / Tender Agreement</option>
                   </select>
                 </div>
+              </div>
+            )}
+
+            {/* VAT Certificate Upload & Scan (Required for VAT-Separate Quotations) */}
+            {isVatSeparateQuotation && (
+              <div className="mt-3 p-3 border border-dashed border-emerald-500/45 bg-emerald-500/5 space-y-2.5 animate-fade-in">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold text-primary flex items-center gap-1.5">
+                      <ShieldCheck size={14} className="text-emerald-600 dark:text-emerald-400" />
+                      <span>Customer VAT Certificate</span>
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 uppercase">
+                        VAT Separate Quotation {poMode === 'received' ? '• Required' : ''}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-muted mt-0.5">
+                      Upload VAT certificate (PDF / Image) — automatically scans VAT No, Company Name &amp; Address and checks for mismatches.
+                    </p>
+                  </div>
+
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer transition-colors shrink-0">
+                    <UploadCloud size={13} />
+                    <span>{scanningVat ? 'Scanning...' : vatCertificate ? 'Replace VAT Cert' : 'Upload VAT Certificate'}</span>
+                    <input
+                      type="file"
+                      accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/*"
+                      disabled={scanningVat}
+                      className="hidden"
+                      onChange={e => {
+                        const f = e.target.files?.[0] || null;
+                        e.target.value = '';
+                        handleVatCertUpload(f);
+                      }}
+                    />
+                  </label>
+                </div>
+
+                {scanningVat && (
+                  <VatScanAnimation
+                    fileName={scanningVatPreview?.name}
+                    previewUrl={scanningVatPreview?.previewUrl}
+                  />
+                )}
+
+                {!scanningVat && !vatCertificate && (
+                  <div className="p-2.5 bg-surface/80 border border-amber-500/40 space-y-2">
+                    <label className="flex items-start gap-2 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={proceedWithoutVatCert}
+                        onChange={(e) => setProceedWithoutVatCert(e.target.checked)}
+                        className="mt-0.5 w-4 h-4 accent-amber-600 cursor-pointer shrink-0"
+                      />
+                      <div className="text-xs leading-snug">
+                        <span className="font-bold text-amber-800 dark:text-amber-300 block">
+                          Proceed Without VAT Certificate (Requires Finance Approval)
+                        </span>
+                        <span className="text-[10.5px] text-amber-700 dark:text-amber-400">
+                          VAT certificate nathuwa order eka save karoth <strong>Finance Approval Hub</strong> ekata yawanawa &amp; approve karanakam SO/WO grayed out / NOT APPROVED lesa penwanawa.
+                        </span>
+                      </div>
+                    </label>
+
+                    {proceedWithoutVatCert && (
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase text-muted mb-1">
+                          Remarks / Reason for Finance Approval (Optional)
+                        </label>
+                        <input
+                          type="text"
+                          value={withoutVatCertReason}
+                          onChange={(e) => setWithoutVatCertReason(e.target.value)}
+                          placeholder="e.g. VAT certificate requested from customer / will submit before invoicing"
+                          className="w-full h-8 px-2.5 text-xs bg-surface border border-amber-500/40 text-primary focus:outline-none focus:border-amber-600"
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {!scanningVat && vatCertificate && (
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 bg-surface border border-emerald-500/35 text-xs">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => setShowInlineVatPreview(v => !v)}
+                          className="w-9 h-9 bg-emerald-500/10 text-emerald-600 flex items-center justify-center shrink-0 border border-emerald-500/25 overflow-hidden hover:border-emerald-500 cursor-pointer"
+                          title="Click to preview VAT Certificate"
+                        >
+                          {(() => {
+                            const previewSrc = resolveFileUrl(vatCertificate.dataUrl || '') || vatCertificate.dataUrl || '';
+                            const isImg = previewSrc.startsWith('data:image/') || /\.(png|jpe?g|webp|gif|bmp)($|\?)/i.test(previewSrc);
+                            return isImg ? (
+                              <img src={previewSrc} alt="VAT Cert" className="w-full h-full object-cover" />
+                            ) : (
+                              <FileCheck size={16} />
+                            );
+                          })()}
+                        </button>
+                        <div className="min-w-0">
+                          <div className="font-bold text-primary truncate">{vatCertificate.name || 'VAT Certificate'}</div>
+                          <div className="text-[10.5px] text-muted flex flex-wrap items-center gap-2">
+                            {(vatEditFields.vatNumber || vatScanResult?.vatNumber) && (
+                              <span className="font-mono text-emerald-600 dark:text-emerald-400 font-bold">
+                                VAT No: {vatEditFields.vatNumber || vatScanResult?.vatNumber}
+                              </span>
+                            )}
+                            {(vatEditFields.companyName || vatScanResult?.companyName) && (
+                              <span className="truncate max-w-[260px]">{vatEditFields.companyName || vatScanResult?.companyName}</span>
+                            )}
+                            {vatCertificate.dataUrl && !vatCertificate.dataUrl.startsWith('data:') && (
+                              <span className="text-[9.5px] px-1.5 py-0.2 bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/25 font-mono">
+                                R2 Stored
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setShowInlineVatPreview(v => !v)}
+                          className="h-7 px-2 text-[11px] text-emerald-600 border-emerald-500/30 hover:bg-emerald-500/10"
+                        >
+                          <Eye size={13} className="mr-1" /> {showInlineVatPreview ? 'Hide Preview' : 'Preview'}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setShowVatCertViewer(true)}
+                          className="h-7 px-2 text-[11px] text-blue-600 hover:text-blue-700"
+                        >
+                          Full View
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            setVatCertificate(null);
+                            setVatMismatch(null);
+                            setVatExtractFailed(false);
+                            setShowInlineVatPreview(false);
+                          }}
+                          className="h-7 px-2 text-[11px] text-rose-600 hover:text-rose-700"
+                        >
+                          <Trash2 size={13} className="mr-1" /> Remove
+                        </Button>
+                      </div>
+                    </div>
+
+                    {showInlineVatPreview && vatCertificate.dataUrl && (() => {
+                      const previewSrc = resolveFileUrl(vatCertificate.dataUrl) || vatCertificate.dataUrl;
+                      const isPdfCert =
+                        String(vatCertificate.type || '').toLowerCase().includes('pdf') ||
+                        previewSrc.startsWith('data:application/pdf') ||
+                        String(vatCertificate.name || '').toLowerCase().endsWith('.pdf') ||
+                        previewSrc.toLowerCase().split('?')[0].endsWith('.pdf');
+                      return (
+                        <div className="border border-emerald-500/35 bg-surface2/40 p-2">
+                          {isPdfCert ? (
+                            <iframe
+                              src={previewSrc}
+                              title={vatCertificate.name || 'VAT Certificate Preview'}
+                              className="w-full h-72 border-0 bg-white"
+                            />
+                          ) : (
+                            <img
+                              src={previewSrc}
+                              alt={vatCertificate.name || 'VAT Certificate Preview'}
+                              className="max-h-72 mx-auto object-contain"
+                            />
+                          )}
+                        </div>
+                      );
+                    })()}
+
+                    {/* Editable VAT Details (Edit & Save across Customer, Quotation, SO & Invoices) */}
+                    <div className="p-2.5 bg-surface/90 border border-theme-subtle space-y-2 text-xs">
+                      {vatExtractFailed && (
+                        <div className="p-2 bg-rose-500/10 border border-rose-500/40 text-rose-700 dark:text-rose-300 text-[11px] flex items-start gap-2">
+                          <AlertCircle size={15} className="shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+                          <div>
+                            <strong className="font-bold block">Can&apos;t retrieve details from VAT Certificate</strong>
+                            <span>
+                              Already saved customer details (Company Name, Address &amp; VAT Number) are loaded below. You can edit if needed and save.
+                            </span>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10.5px] font-bold uppercase tracking-wider text-secondary">
+                          VAT Details (Editable — Save to Update Everywhere)
+                        </span>
+                        {vatMismatch && !vatMismatch.resolved && (
+                          <span className="text-[10px] font-bold px-1.5 py-0.5 bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                            Mismatch Detected
+                          </span>
+                        )}
+                      </div>
+
+                      {vatMismatch && !vatMismatch.resolved && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[10.5px] bg-amber-500/10 p-2 border border-amber-500/35">
+                          {vatMismatch.vatChanged && (
+                            <>
+                              <div>
+                                <span className="text-muted font-semibold">Saved VAT No: </span>
+                                <span className="font-mono text-rose-600 dark:text-rose-400 font-bold">{vatMismatch.savedVat || 'Not Set'}</span>
+                              </div>
+                              <div>
+                                <span className="text-muted font-semibold">VAT Cert VAT No: </span>
+                                <span className="font-mono text-emerald-600 dark:text-emerald-400 font-bold">{vatMismatch.certVat}</span>
+                              </div>
+                            </>
+                          )}
+                          {vatMismatch.companyChanged && (
+                            <>
+                              <div>
+                                <span className="text-muted font-semibold">Saved Company: </span>
+                                <span className="text-rose-600 dark:text-rose-400 font-semibold">{vatMismatch.savedCompany || 'Not Set'}</span>
+                              </div>
+                              <div>
+                                <span className="text-muted font-semibold">VAT Cert Company: </span>
+                                <span className="text-emerald-600 dark:text-emerald-400 font-bold">{vatMismatch.certCompany}</span>
+                              </div>
+                            </>
+                          )}
+                          {vatMismatch.addressChanged && (
+                            <>
+                              <div>
+                                <span className="text-muted font-semibold">Saved Address: </span>
+                                <span className="text-rose-600 dark:text-rose-400 font-semibold">{vatMismatch.savedAddress || 'Not Set'}</span>
+                              </div>
+                              <div>
+                                <span className="text-muted font-semibold">VAT Cert Address: </span>
+                                <span className="text-emerald-600 dark:text-emerald-400 font-bold">{vatMismatch.certAddress}</span>
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <div>
+                          <label className="block text-[10px] font-semibold uppercase text-muted mb-0.5">VAT Number</label>
+                          <input
+                            type="text"
+                            value={vatEditFields.vatNumber}
+                            onChange={e => setVatEditFields(prev => ({ ...prev, vatNumber: e.target.value }))}
+                            placeholder="e.g. 114106470-7000"
+                            className="w-full input-base text-xs font-mono"
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label className="block text-[10px] font-semibold uppercase text-muted mb-0.5">Registered Company Name</label>
+                          <input
+                            type="text"
+                            value={vatEditFields.companyName}
+                            onChange={e => setVatEditFields(prev => ({ ...prev, companyName: e.target.value }))}
+                            placeholder="Company name on VAT certificate"
+                            className="w-full input-base text-xs"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-semibold uppercase text-muted mb-0.5">Registered Address</label>
+                        <input
+                          type="text"
+                          value={vatEditFields.address}
+                          onChange={e => setVatEditFields(prev => ({ ...prev, address: e.target.value }))}
+                          placeholder="Address on VAT certificate"
+                          className="w-full input-base text-xs"
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                        {vatMismatch && !vatMismatch.resolved && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setVatMismatch(null)}
+                            disabled={updatingCustomerFromVat}
+                            className="h-7 text-[11px]"
+                          >
+                            Keep Existing
+                          </Button>
+                        )}
+                        <Button
+                          type="button"
+                          variant="primary"
+                          size="sm"
+                          onClick={handleApplyVatMismatchToCustomer}
+                          disabled={updatingCustomerFromVat}
+                          className="h-7 text-[11px] bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+                        >
+                          {updatingCustomerFromVat ? 'Saving Everywhere...' : 'Save & Update Everywhere'}
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {!scanningVat && vatMismatch?.resolved && (
+                  <div className="px-3 py-2 bg-emerald-500/15 border border-emerald-500/40 text-[11px] text-emerald-700 dark:text-emerald-300 font-semibold flex items-center gap-2">
+                    <CheckCircle2 size={14} />
+                    <span>Saved across Customer Profile, Quotation, Sales Order &amp; Invoices!</span>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -1792,17 +2513,17 @@ export const CreateSalesOrderModal: React.FC<CreateSalesOrderModalProps> = ({
             <Button
               type="submit"
               variant="primary"
-              disabled={submitting || isUploading}
+              disabled={submitting || isUploading || isUploadingAdvanceReceipt}
               className={`font-bold px-5 ${
-                (isAdvanceMissing && !adminOverrideWaiver)
+                requiresFinanceApproval
                   ? 'bg-amber-600 hover:bg-amber-500 text-white'
                   : 'bg-blue-600 hover:bg-blue-700 text-white'
               }`}
             >
               {submitting
                 ? 'Processing...'
-                : (isAdvanceMissing && !adminOverrideWaiver)
-                  ? 'Submit for Finance Approval'
+                : requiresFinanceApproval
+                  ? 'Submit for Finance Confirmation'
                   : 'Confirm & Create Sales Order'}
             </Button>
           </div>
@@ -1844,6 +2565,15 @@ export const CreateSalesOrderModal: React.FC<CreateSalesOrderModalProps> = ({
           onSave={handleSaveCroppedImage}
         />
       )}
+
+      {/* VAT CERTIFICATE VIEWER MODAL */}
+      <VatCertificateViewerModal
+        isOpen={showVatCertViewer}
+        onClose={() => setShowVatCertViewer(false)}
+        certificate={vatCertificate}
+        customerName={formData.customerCompany || formData.customerName}
+        vatNumber={vatScanResult?.vatNumber || matchedCustomer?.vat}
+      />
     </div>,
     document.body
   );

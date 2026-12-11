@@ -58,7 +58,8 @@ import {
   fetchAllCustomerGRNs,
   fetchNextDocumentNumber,
   changeSalesOrderNumber,
-  uploadFileToStorage
+  uploadFileToStorage,
+  approveOrderAdvanceWaiver
 } from '@/lib/api'
 
 interface FinishedGoodsOrdersViewProps {
@@ -92,6 +93,17 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
     user?.roleName?.toLowerCase().includes('administrator') ||
     user?.permissions?.includes('*') ||
     user?.permissions?.includes('admin')
+  )
+  const canFinanceApproveOrder = Boolean(
+    isAdmin ||
+    user?.role === 'finance_manager' ||
+    user?.role === 'finance_head' ||
+    user?.role === 'accountant' ||
+    user?.role === 'cfo' ||
+    user?.role === 'manager' ||
+    user?.roleName?.toLowerCase().includes('finance') ||
+    can?.('finance.approvals') ||
+    can?.('approvals.orders')
   )
   const canCreateSalesOrder = Boolean(
     !isFinanceView && (
@@ -2716,10 +2728,16 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
       }
     }
 
+    const isUnapproved = ['pending approval', 'pending advance approval'].includes(String(order.status || '').trim().toLowerCase());
+
     if (isStoreRole) {
       return (
         <div className="flex items-center justify-end gap-1.5">
-          {remainingToDispatch > 0 && !order.isDispatched ? (
+          {isUnapproved ? (
+            <span className="text-[10px] font-mono font-bold px-2 py-0.5 bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+              Awaiting Finance Approval
+            </span>
+          ) : remainingToDispatch > 0 && !order.isDispatched ? (
             <Button
               variant="primary"
               size="sm"
@@ -2745,17 +2763,49 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
     }
 
     return (
-      <div className="flex items-center justify-end gap-1.5">
-        {/* Quick Contextual Action */}
-        {remainingToDispatch > 0 && !order.isDispatched ? (
+      <div className="flex items-center justify-end gap-1 whitespace-nowrap">
+        {/* Quick Contextual Action — Uniform w-[104px] x h-7 slot across every row */}
+        {isUnapproved ? (
+          canFinanceApproveOrder ? (
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={async () => {
+                try {
+                  await approveOrderAdvanceWaiver(order.id, user?.name || user?.username || 'Finance', 'Finance confirmed Sales Order');
+                  toast(`Sales Order ${order.orderNo} confirmed by Finance!`, 'success');
+                  invalidateDataCache('fgo');
+                  refetch();
+                } catch (err: any) {
+                  toast(err?.message || 'Failed to confirm order', 'error');
+                }
+              }}
+              className="h-7 w-[104px] px-2 justify-center text-[11px] bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-none whitespace-nowrap"
+              title="Finance Confirm & Approve Sales Order (Print available in Actions)"
+            >
+              <CheckCircle2 size={11} className="mr-1 shrink-0" /> Confirm
+            </Button>
+          ) : (
+            <Button
+              variant="ghost"
+              size="sm"
+              icon={Printer}
+              onClick={() => setPrintOrder(order)}
+              className="h-7 w-[104px] px-2 justify-center text-muted hover:text-primary border border-theme-subtle rounded-none text-[11px] whitespace-nowrap"
+              title="Print Sales Order (NOT APPROVED Watermark)"
+            >
+              Print
+            </Button>
+          )
+        ) : remainingToDispatch > 0 && !order.isDispatched ? (
           <Button
             variant="primary"
             size="sm"
             onClick={() => handleOpenDispatchModal(order)}
-            className="h-7 text-xs px-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-none"
+            className="h-7 w-[104px] px-2 justify-center text-[11px] bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-none whitespace-nowrap"
             title="Quick Dispatch Remaining Goods & Generate Gate Pass"
           >
-            <Truck size={12} className="mr-1" /> Dispatch ({remainingToDispatch})
+            <Truck size={11} className="mr-1 shrink-0" /> Dispatch ({remainingToDispatch})
           </Button>
         ) : (
           <Button
@@ -2763,14 +2813,14 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
             size="sm"
             icon={Printer}
             onClick={() => setPrintOrder(order)}
-            className="h-7 px-2 text-muted hover:text-primary border border-theme-subtle rounded-none text-xs"
+            className="h-7 w-[104px] px-2 justify-center text-muted hover:text-primary border border-theme-subtle rounded-none text-[11px] whitespace-nowrap"
             title="Print Sales Order PDF"
           >
             Print
           </Button>
         )}
 
-        {/* Dropdown Menu Trigger */}
+        {/* Dropdown Menu Trigger — Uniform w-[70px] x h-7 */}
         <button
           type="button"
           onClick={(e) => {
@@ -2794,7 +2844,7 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
               })
             }
           }}
-          className={`order-action-trigger-btn h-7 px-2.5 text-xs font-semibold border flex items-center gap-1 transition-colors rounded-none cursor-pointer ${
+          className={`order-action-trigger-btn h-7 w-[70px] justify-center px-1.5 text-[11px] font-semibold border flex items-center gap-0.5 transition-colors rounded-none cursor-pointer whitespace-nowrap ${
             isOpen
               ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
               : 'bg-surface hover:bg-surface2 text-primary border-theme-subtle'
@@ -4141,12 +4191,12 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
           </div>
         ) : (
         <div className="overflow-x-auto min-h-[380px] pb-28 custom-scrollbar">
-          <table className="w-full text-left min-w-[980px]">
-            <thead className="bg-surface2/60 border-b border-theme-subtle text-xs font-semibold text-muted uppercase tracking-wider select-none">
+          <table className="w-full text-left">
+            <thead className="bg-surface2/60 border-b border-theme-subtle text-[11px] font-semibold text-muted uppercase tracking-wider select-none">
               <tr>
                 <th 
                   onClick={() => handleToggleOrderSort('orderNo')}
-                  className="px-3 py-2 cursor-pointer hover:bg-surface2 hover:text-primary transition-colors"
+                  className="px-2 py-2 cursor-pointer hover:bg-surface2 hover:text-primary transition-colors"
                 >
                   <div className="flex items-center">
                     <span>Order # & Date</span>
@@ -4155,7 +4205,7 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
                 </th>
                 <th 
                   onClick={() => handleToggleOrderSort('customer')}
-                  className="px-3 py-2 cursor-pointer hover:bg-surface2 hover:text-primary transition-colors"
+                  className="px-2 py-2 cursor-pointer hover:bg-surface2 hover:text-primary transition-colors"
                 >
                   <div className="flex items-center">
                     <span>Customer</span>
@@ -4164,7 +4214,7 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
                 </th>
                 <th 
                   onClick={() => handleToggleOrderSort('product')}
-                  className="px-3 py-2 cursor-pointer hover:bg-surface2 hover:text-primary transition-colors"
+                  className="px-2 py-2 cursor-pointer hover:bg-surface2 hover:text-primary transition-colors"
                 >
                   <div className="flex items-center">
                     <span>Product Ordered</span>
@@ -4173,35 +4223,35 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
                 </th>
                 <th 
                   onClick={() => handleToggleOrderSort('qty')}
-                  className="px-2.5 py-2 text-center cursor-pointer hover:bg-surface2 hover:text-primary transition-colors"
+                  className="px-1.5 py-2 text-center cursor-pointer hover:bg-surface2 hover:text-primary transition-colors"
                 >
                   <div className="flex items-center justify-center">
-                    <span>Qty & Stock</span>
+                    <span>Qty</span>
                     {renderOrderSortIndicator('qty')}
                   </div>
                 </th>
                 {!isStoreRole && (
                   <th 
                     onClick={() => handleToggleOrderSort('value')}
-                    className="px-3 py-2 text-right cursor-pointer hover:bg-surface2 hover:text-primary transition-colors"
+                    className="px-2 py-2 text-right cursor-pointer hover:bg-surface2 hover:text-primary transition-colors"
                   >
                     <div className="flex items-center justify-end">
-                      <span>Value & Advance</span>
+                      <span>Value</span>
                       {renderOrderSortIndicator('value')}
                     </div>
                   </th>
                 )}
-                <th className="px-2 py-2 text-center">Traceability</th>
+                <th className="px-1.5 py-2 text-center">Traceability</th>
                 <th 
                   onClick={() => handleToggleOrderSort('status')}
-                  className="px-2.5 py-2 text-center cursor-pointer hover:bg-surface2 hover:text-primary transition-colors"
+                  className="px-1.5 py-2 text-center cursor-pointer hover:bg-surface2 hover:text-primary transition-colors"
                 >
                   <div className="flex items-center justify-center">
                     <span>Status</span>
                     {renderOrderSortIndicator('status')}
                   </div>
                 </th>
-                <th className="px-3 py-2 text-right">Actions</th>
+                <th className="px-2 py-2 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-theme-subtle/30 text-xs">
@@ -4268,11 +4318,19 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
                   linkedCust?.isForeign
                 );
                 const orderCurrency = isOrderUSD ? 'USD' : (order.currency || 'LKR');
+                const isUnapprovedOrder = ['pending approval', 'pending advance approval'].includes(String(order.status || '').trim().toLowerCase());
 
                 return (
-                  <tr key={order.id} className={`hover:bg-surface2/40 transition-colors ${openActionOrderId === order.id ? 'relative z-50 bg-surface2/60' : 'relative z-0'}`}>
+                  <tr
+                    key={order.id}
+                    className={`h-[60px] transition-colors ${
+                      isUnapprovedOrder
+                        ? 'opacity-65 grayscale-[45%] bg-surface2/60 border-l-4 border-l-amber-500 hover:opacity-85 row-approval-pending-watermark'
+                        : 'hover:bg-surface2/40'
+                    } ${openActionOrderId === order.id ? 'relative z-50 bg-surface2/60' : 'relative z-0'}`}
+                  >
                     {/* Order No & Dates */}
-                    <td className="px-3 py-1.5">
+                    <td className="px-2 py-1">
                       <div className="flex flex-col">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           {isOrderUSD && (
@@ -4302,8 +4360,8 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
                           </button>
                         </div>
                         {(order.reworkReason || /\[Rework Reason:/i.test(String(order.notes || ''))) && (
-                          <div className="text-[10px] text-rex-600 dark:text-rex-400 font-medium truncate max-w-[210px] mt-0.5" title={order.reworkReason || order.notes}>
-                            Reason: {order.reworkReason || (String(order.notes || '').match(/\[Rework Reason:\s*([^\]]+)\]/i)?.[1] || '')}
+                          <div className="text-[9.5px] text-rex-600 dark:text-rex-400 font-medium truncate max-w-[175px] leading-tight" title={order.reworkReason || order.notes}>
+                            {order.reworkReason || (String(order.notes || '').match(/\[Rework Reason:\s*([^\]]+)\]/i)?.[1] || '')}
                           </div>
                         )}
                         {(() => {
@@ -4461,8 +4519,8 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
                             </div>
                           );
                         })()}
-                        <div className="text-[10px] text-muted flex items-center gap-1 font-mono mt-0.5">
-                          <Calendar size={10} className="shrink-0" />
+                        <div className="text-[9.5px] text-muted flex items-center gap-1 font-mono mt-0.5 whitespace-nowrap">
+                          <Calendar size={9} className="shrink-0" />
                           <span>{formatDate(order.orderDate)}</span>
                           {order.targetDeliveryDate && (
                             <span className="text-secondary font-medium">• Due {formatDate(order.targetDeliveryDate)}</span>
@@ -4472,7 +4530,7 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
                     </td>
 
                     {/* Customer & Company */}
-                    <td className="px-3 py-1.5 max-w-[200px]">
+                    <td className="px-2 py-1 max-w-[155px]">
                       <div className="flex flex-col min-w-0">
                         <span className="font-semibold text-xs text-primary truncate leading-tight" title={order.customerCompany || order.customerName}>
                           {order.customerCompany || order.customerName}
@@ -4496,18 +4554,18 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
                     </td>
 
                     {/* Product & Line Items */}
-                    <td className="px-3 py-1.5">
-                      <div className="flex items-center gap-2">
-                        <div className="w-6 h-6 rounded-none bg-blue-500/10 text-blue-500 border border-blue-500/20 flex items-center justify-center shrink-0">
+                    <td className="px-2 py-1 max-w-[165px]">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <div className="w-5 h-5 rounded-none bg-blue-500/10 text-blue-500 border border-blue-500/20 flex items-center justify-center shrink-0">
                           {prod?.imageUrl ? (
                             <img src={prod.imageUrl} alt="" className="w-full h-full object-cover rounded-none" />
                           ) : (
-                            <Package size={12} />
+                            <Package size={11} />
                           )}
                         </div>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="font-semibold text-xs text-primary truncate max-w-[180px] leading-tight" title={order.productName}>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1 flex-nowrap">
+                            <span className="font-semibold text-xs text-primary truncate max-w-[130px] leading-tight" title={order.productName}>
                               {order.productName || (orderItems.length > 0 ? orderItems[0].description : 'Finished Goods')}
                             </span>
                             {orderItems.length > 1 && (
@@ -4524,7 +4582,7 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
                     </td>
 
                     {/* Qty & Incremental Dispatch Progress */}
-                    <td className="px-2.5 py-1.5 text-center">
+                    <td className="px-1.5 py-1 text-center">
                       {(() => {
                         const totalQty = Math.max(1, Number(order.qty || 1));
                         const dispatchedQty = Number(order.dispatchedQty || (order.isDispatched ? totalQty : 0));
@@ -4534,17 +4592,17 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
 
                         return (
                           <div className="flex flex-col items-center gap-0.5">
-                            <span className="font-mono font-bold text-xs text-primary leading-tight">
+                            <span className="font-mono font-bold text-xs text-primary leading-tight whitespace-nowrap">
                               {order.qty} pcs
                             </span>
-                            <div className="w-16 h-1 bg-surface2 border border-theme-subtle overflow-hidden my-0.5">
+                            <div className="w-16 h-1 bg-surface2 border border-theme-subtle overflow-hidden">
                               <div
                                 className={`h-full transition-all duration-300 ${isComplete ? 'bg-emerald-500' : (isPartial ? 'bg-amber-500' : 'bg-slate-300 dark:bg-slate-700')}`}
                                 style={{ width: `${pct}%` }}
                               />
                             </div>
-                            <span className="text-[9.5px] font-mono text-muted leading-tight">
-                              {dispatchedQty} / {totalQty} dispatched
+                            <span className="text-[9px] font-mono text-muted leading-tight whitespace-nowrap">
+                              {dispatchedQty}/{totalQty} disp.
                             </span>
                             {(() => {
                               const ordReturns = orderReturnsMap.get(String(order.id)) || orderReturnsMap.get(String(order.orderNo)) || [];
@@ -4592,7 +4650,7 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
 
                     {/* Value & Advance Proforma */}
                     {!isStoreRole && (
-                      <td className="px-3 py-1.5 text-right">
+                      <td className="px-2 py-1 text-right">
                         <div className="flex flex-col items-end gap-0.5">
                           {(() => {
                             const isReworkRow = Boolean(order.isRework) || /^SO-RE-/i.test(String(order.orderNo || ''));
@@ -4644,7 +4702,7 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
 
                             return (
                               <>
-                                <span className="font-mono font-bold text-xs text-primary">
+                                <span className="font-mono font-bold text-xs text-primary whitespace-nowrap">
                                   {formatCurrency(order.totalPrice, false, orderCurrency)}
                                 </span>
                                 <UsdLkrHint amount={order.totalPrice} currency={orderCurrency} />
@@ -4688,14 +4746,14 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
                             if (vat > 0 || sscl > 0) {
                               return (
                                 <div className="flex flex-col items-end gap-0.5 mt-0.5">
-                                  <div className="flex items-center gap-1 text-[9.5px] font-mono font-medium">
+                                  <div className="flex items-center gap-1 text-[9px] font-mono font-medium whitespace-nowrap">
                                     {sscl > 0 && (
-                                      <span className="text-amber-700 dark:text-amber-300 bg-amber-500/10 px-1 py-0.5 rounded border border-amber-500/20" title="Social Security Contribution Levy (2.5%)">
+                                      <span className="text-amber-700 dark:text-amber-300 bg-amber-500/10 px-1 py-0 rounded border border-amber-500/20 whitespace-nowrap" title="Social Security Contribution Levy (2.5%)">
                                         SSCL: {formatCurrency(sscl, false, orderCurrency)}
                                       </span>
                                     )}
                                     {vat > 0 && (
-                                      <span className="text-indigo-700 dark:text-indigo-300 bg-indigo-500/10 px-1 py-0.5 rounded border border-indigo-500/20" title="Value Added Tax (18%)">
+                                      <span className="text-indigo-700 dark:text-indigo-300 bg-indigo-500/10 px-1 py-0 rounded border border-indigo-500/20 whitespace-nowrap" title="Value Added Tax (18%)">
                                         VAT: {formatCurrency(vat, false, orderCurrency)}
                                       </span>
                                     )}
@@ -4739,7 +4797,7 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
                     )}
 
                     {/* Traceability Dropdown with Glowing Lamp */}
-                    <td className="px-2 py-1.5 text-center">
+                    <td className="px-1.5 py-1 text-center">
                       <TraceabilityDropdown
                         title={`Order #${order.orderNo}`}
                         traces={(() => {
@@ -4923,24 +4981,25 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
                     </td>
 
                     {/* Status */}
-                    <td className="px-2.5 py-1.5 text-center">
-                      <Badge
-                        variant={
-                          order.status === 'Cancelled' ? 'error' :
-                          order.status === 'Dispatched' ? 'success' :
-                          order.status === 'In Production' ? 'warning' :
-                          (order.status === 'Pending Approval' || order.status === 'Pending Advance Approval') ? 'warning' :
-                          order.status === 'Ready to Dispatch' ? 'info' : 'default'
-                        }
-                        size="sm"
-                      >
-                        {order.status}
-                      </Badge>
-                      {(order.materialStatus || existingWO?.materialStatus) && (
-                        <div className="mt-0.5">
+                    <td className="px-1.5 py-1 text-center">
+                      <div className="flex items-center justify-center gap-1 whitespace-nowrap">
+                        <Badge
+                          variant={
+                            order.status === 'Cancelled' ? 'error' :
+                            order.status === 'Dispatched' ? 'success' :
+                            order.status === 'In Production' ? 'warning' :
+                            (order.status === 'Pending Approval' || order.status === 'Pending Advance Approval') ? 'warning' :
+                            order.status === 'Ready to Dispatch' ? 'info' : 'default'
+                          }
+                          size="sm"
+                          className="whitespace-nowrap px-1.5"
+                        >
+                          {order.status === 'Pending Approval' ? 'Pending Appr.' : order.status}
+                        </Badge>
+                        {(order.materialStatus || existingWO?.materialStatus) && (
                           <span
                             title={order.materialAlert || existingWO?.materialAlert || 'Material status notice'}
-                            className={`inline-flex items-center gap-1 text-[8.5px] font-bold px-1 py-0 border ${
+                            className={`inline-flex items-center gap-0.5 text-[8.5px] font-bold px-1 py-0 border whitespace-nowrap ${
                               (order.materialStatus || existingWO?.materialStatus || '').includes('Shortage') || (order.materialStatus || existingWO?.materialStatus || '').includes('Pending')
                                 ? 'bg-amber-500/10 text-amber-600 border-amber-500/30'
                                 : (order.materialStatus || existingWO?.materialStatus || '').includes('MR')
@@ -4950,12 +5009,48 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
                           >
                             ⚠️ {order.materialStatus || existingWO?.materialStatus}
                           </span>
+                        )}
+                      </div>
+                      {isUnapprovedOrder && (
+                        <div className="mt-0.5 flex items-center justify-center gap-1 whitespace-nowrap">
+                          <span
+                            title={[
+                              'NOT APPROVED • Awaiting Finance Confirmation',
+                              Boolean(order.advanceResponsibilityAccepted) ? `Resp: ${order.advanceResponsibilityBy || 'Creator'}` : '',
+                              (Boolean(order.vatCertMissing) || String(order.notes || '').includes('VAT Certificate Missing')) ? 'VAT Certificate Missing' : ''
+                            ].filter(Boolean).join(' · ')}
+                            className="text-[8px] font-mono font-bold px-1 py-0 bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/35 uppercase whitespace-nowrap"
+                          >
+                            NOT APPROVED
+                            {(Boolean(order.vatCertMissing) || String(order.notes || '').includes('VAT Certificate Missing')) ? ' · NO VAT' : ''}
+                          </span>
+                          {order.advanceReceiptAttachment && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openDataUriOrUrl(resolveFileUrl(order.advanceReceiptAttachment) || order.advanceReceiptAttachment, `Advance_Receipt_${order.orderNo}`);
+                              }}
+                              className="text-[8.5px] underline text-blue-600 dark:text-blue-400 font-semibold cursor-pointer whitespace-nowrap"
+                              title="View Uploaded Advance Receipt"
+                            >
+                              Receipt
+                            </button>
+                          )}
+                          {!order.advanceReceiptAttachment && Boolean(order.advanceResponsibilityAccepted) && (
+                            <span
+                              className="text-[8px] text-amber-700 dark:text-amber-300 font-semibold truncate max-w-[55px]"
+                              title={`Payment Responsibility Accepted by ${order.advanceResponsibilityBy || 'Creator'}`}
+                            >
+                              {order.advanceResponsibilityBy || 'Resp'}
+                            </span>
+                          )}
                         </div>
                       )}
                     </td>
 
                     {/* Compact Dropdown Actions */}
-                    <td className="px-3 py-1.5 text-right">
+                    <td className="px-2 py-1 text-right">
                       <div className="flex items-center justify-end gap-1">
                         {isAdmin && (
                           <button

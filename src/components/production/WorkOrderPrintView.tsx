@@ -49,6 +49,9 @@ export const WorkOrderPrintView: React.FC<WorkOrderPrintViewProps> = ({ workOrde
     workOrder.quoteId && o.quoteId && String(o.quoteId) === String(workOrder.quoteId) && (!workOrder.salesOrderNo || workOrder.salesOrderNo === o.orderNo)
   );
 
+  const linkedSoStatus = String(workOrder?.salesOrderStatus || linkedOrder?.status || '').trim().toLowerCase();
+  const isNotApproved = linkedSoStatus === 'pending approval' || linkedSoStatus === 'pending advance approval';
+
   // Find linked quotation
   const linkedQuote = (allQuotations || []).find((q: any) => {
     const qIdStr = String(q.id || '').trim().toLowerCase();
@@ -274,11 +277,33 @@ export const WorkOrderPrintView: React.FC<WorkOrderPrintViewProps> = ({ workOrde
             height: auto !important;
           }
         }
+        #work-order-print-section .not-approved-watermark {
+          position: absolute;
+          inset: 0;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          pointer-events: none;
+          z-index: 40;
+          overflow: hidden;
+        }
+        #work-order-print-section .not-approved-watermark-text {
+          transform: rotate(-32deg);
+          font-family: 'Arial Black', Impact, sans-serif;
+          font-size: 64px;
+          font-weight: 900;
+          letter-spacing: 0.1em;
+          color: rgba(220, 38, 38, 0.22);
+          border: 5px solid rgba(220, 38, 38, 0.22);
+          padding: 10px 28px;
+          text-transform: uppercase;
+          white-space: nowrap;
+        }
       `}</style>
 
       <div
         id="work-order-print-section"
-        className="bg-white mx-auto flex flex-col text-black shadow-sm text-xs leading-normal"
+        className="relative bg-white mx-auto flex flex-col text-black shadow-sm text-xs leading-normal"
         style={{
           width: '100%',
           maxWidth: '794px',
@@ -287,6 +312,16 @@ export const WorkOrderPrintView: React.FC<WorkOrderPrintViewProps> = ({ workOrde
           fontFamily: 'Arial, Helvetica, sans-serif'
         }}
       >
+        {isNotApproved && (
+          <>
+            <div className="bg-red-50 border-b border-red-600 px-3 py-1.5 text-center text-[10px] font-black uppercase tracking-widest text-red-700">
+              NOT APPROVED — LINKED SALES ORDER AWAITING FINANCE CONFIRMATION
+            </div>
+            <div className="not-approved-watermark">
+              <div className="not-approved-watermark-text">NOT APPROVED</div>
+            </div>
+          </>
+        )}
         {/* ── 1. HEADER (Signature Rex Industries standard format) ── */}
         <div className="flex p-3 border-b border-black items-center">
           {/* Logo (Left 32%) */}

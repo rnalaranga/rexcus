@@ -4436,8 +4436,19 @@ app.post('/api/customers', async (req, res) => {
       }
     }
 
-    if (data.vatCertificate !== undefined && typeof data.vatCertificate === 'object' && data.vatCertificate !== null) {
-      data.vatCertificate = JSON.stringify(data.vatCertificate);
+    if (data.vatCertificate !== undefined && data.vatCertificate !== null) {
+      let vcObj: any = data.vatCertificate;
+      if (typeof vcObj === 'string') {
+        try { vcObj = JSON.parse(vcObj); } catch {}
+      }
+      if (vcObj && typeof vcObj === 'object' && typeof vcObj.dataUrl === 'string' && vcObj.dataUrl.startsWith('data:')) {
+        vcObj.dataUrl = await saveBase64Attachment(vcObj.dataUrl, vcObj.name || 'vat_certificate', 'vat_certificates');
+        data.vatCertificate = JSON.stringify(vcObj);
+      } else if (typeof data.vatCertificate === 'string' && data.vatCertificate.startsWith('data:')) {
+        data.vatCertificate = await saveBase64Attachment(data.vatCertificate, 'vat_certificate', 'vat_certificates');
+      } else if (typeof data.vatCertificate === 'object') {
+        data.vatCertificate = JSON.stringify(data.vatCertificate);
+      }
     }
 
     data.creditLimitStatus = isPending ? 'pending' : 'approved';
@@ -4481,10 +4492,28 @@ app.post('/api/crm/extract-vat-certificate', async (req, res) => {
     const base64Data = match ? match[2] : dataUrl;
     const isPdf = resolvedMime.includes('pdf') || String(fileName || '').toLowerCase().endsWith('.pdf');
 
+    // Helper: clean OCR border/pipe & stray quote artifacts ("| REX INDUSTRIES PVT LTD", "NEGOMBO ‘", etc.)
+    const cleanOcrNoise = (val: string, uppercase = false): string => {
+      let s = String(val || '')
+        .replace(/[|¦│┃║┆┇┌┐└┘├┤┬┴┼■□●•~`\u2018\u2019\u201C\u201D\u201A\u201E\u2032\u2033´^°¬§¨¸¯·]+/g, ' ')
+        .replace(/[_=]{2,}/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      s = s.replace(/^[\s\-:;.,/\\*'"[\]{}()<>]+/, '');
+      s = s.replace(/[\s\-:;,/\\*'"[\]{}<>]+$/, '');
+      // Remove orphan 1-char punctuation/letter prefixes caused by table borders like "I REX..." or "l REX..."
+      s = s.replace(/^(?:[Il1!]\s+)(?=[A-Z]{2,})/, '');
+      s = s.replace(/\s+/g, ' ').trim();
+      return uppercase ? s.toUpperCase() : s;
+    };
+
     // Helper: parse Sri Lanka IRD VAT Certificate text
     const parseVatText = (rawText: string) => {
       const text = String(rawText || '').replace(/\r/g, '\n');
-      const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
+      const lines = text
+        .split('\n')
+        .map(l => cleanOcrNoise(l))
+        .filter(Boolean);
 
       // 1. VAT Registration Number (e.g. "114106470 - 7000" or "114106470-7000")
       let vatNumber = '';
@@ -4548,7 +4577,13 @@ app.post('/api/crm/extract-vat-certificate', async (req, res) => {
         }
       }
 
-      return { companyName, vatNumber, tinNumber, svatNumber, address };
+      return {
+        companyName: cleanOcrNoise(companyName, true),
+        vatNumber: String(vatNumber || '').replace(/[|¦│┃\s]+/g, '').trim(),
+        tinNumber: cleanOcrNoise(tinNumber),
+        svatNumber: cleanOcrNoise(svatNumber),
+        address: cleanOcrNoise(address),
+      };
     };
 
     // Step 1: Try AI Vision (Gemini or OpenAI) if configured in settings
@@ -4598,11 +4633,11 @@ app.post('/api/crm/extract-vat-certificate', async (req, res) => {
               return res.json({
                 success: true,
                 source: 'gemini',
-                companyName: String(parsed.companyName || '').trim().toUpperCase(),
-                vatNumber: String(parsed.vatNumber || '').replace(/\s+/g, ''),
-                tinNumber: String(parsed.tinNumber || '').trim(),
-                svatNumber: String(parsed.svatNumber || '').trim(),
-                address: String(parsed.address || '').trim(),
+                companyName: cleanOcrNoise(parsed.companyName || '', true),
+                vatNumber: String(parsed.vatNumber || '').replace(/[|¦│┃\s]+/g, '').trim(),
+                tinNumber: cleanOcrNoise(parsed.tinNumber || ''),
+                svatNumber: cleanOcrNoise(parsed.svatNumber || ''),
+                address: cleanOcrNoise(parsed.address || ''),
               });
             }
           }
@@ -4641,11 +4676,11 @@ app.post('/api/crm/extract-vat-certificate', async (req, res) => {
               return res.json({
                 success: true,
                 source: 'openai',
-                companyName: String(parsed.companyName || '').trim().toUpperCase(),
-                vatNumber: String(parsed.vatNumber || '').replace(/\s+/g, ''),
-                tinNumber: String(parsed.tinNumber || '').trim(),
-                svatNumber: String(parsed.svatNumber || '').trim(),
-                address: String(parsed.address || '').trim(),
+                companyName: cleanOcrNoise(parsed.companyName || '', true),
+                vatNumber: String(parsed.vatNumber || '').replace(/[|¦│┃\s]+/g, '').trim(),
+                tinNumber: cleanOcrNoise(parsed.tinNumber || ''),
+                svatNumber: cleanOcrNoise(parsed.svatNumber || ''),
+                address: cleanOcrNoise(parsed.address || ''),
               });
             }
           }
@@ -4771,8 +4806,19 @@ app.put('/api/customers/:id', async (req, res) => {
        }
     }
 
-    if (data.vatCertificate !== undefined && typeof data.vatCertificate === 'object' && data.vatCertificate !== null) {
-      data.vatCertificate = JSON.stringify(data.vatCertificate);
+    if (data.vatCertificate !== undefined && data.vatCertificate !== null) {
+      let vcObj: any = data.vatCertificate;
+      if (typeof vcObj === 'string') {
+        try { vcObj = JSON.parse(vcObj); } catch {}
+      }
+      if (vcObj && typeof vcObj === 'object' && typeof vcObj.dataUrl === 'string' && vcObj.dataUrl.startsWith('data:')) {
+        vcObj.dataUrl = await saveBase64Attachment(vcObj.dataUrl, vcObj.name || 'vat_certificate', 'vat_certificates');
+        data.vatCertificate = JSON.stringify(vcObj);
+      } else if (typeof data.vatCertificate === 'string' && data.vatCertificate.startsWith('data:')) {
+        data.vatCertificate = await saveBase64Attachment(data.vatCertificate, 'vat_certificate', 'vat_certificates');
+      } else if (typeof data.vatCertificate === 'object') {
+        data.vatCertificate = JSON.stringify(data.vatCertificate);
+      }
     }
 
     const [custCols]: any = await db.query('SHOW COLUMNS FROM customers');
@@ -4787,6 +4833,92 @@ app.put('/api/customers/:id', async (req, res) => {
   } catch (error) {
     console.error(error);
     res.status(500).json({ error: error.message || 'Internal Server Error', details: error.sqlMessage });
+  }
+});
+
+app.post('/api/customers/:id/sync-vat-details', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { company, address, vat, svat, vatCertificate, quotationId } = req.body || {};
+
+    const cleanCompany = company !== undefined ? String(company || '').trim().toUpperCase() : undefined;
+    const cleanAddress = address !== undefined ? String(address || '').trim() : undefined;
+    const cleanVat = vat !== undefined ? String(vat || '').trim() : undefined;
+    const cleanSvat = svat !== undefined ? String(svat || '').trim() : undefined;
+
+    const custPatch: any = {};
+    if (cleanCompany) custPatch.company = cleanCompany;
+    if (cleanAddress) custPatch.address = cleanAddress;
+    if (cleanVat !== undefined) custPatch.vat = cleanVat;
+    if (cleanSvat !== undefined && cleanSvat !== '') custPatch.svat = cleanSvat;
+    if (vatCertificate !== undefined && vatCertificate !== null) {
+      let vcObj: any = vatCertificate;
+      if (typeof vcObj === 'string') {
+        try { vcObj = JSON.parse(vcObj); } catch {}
+      }
+      if (vcObj && typeof vcObj === 'object' && typeof vcObj.dataUrl === 'string' && vcObj.dataUrl.startsWith('data:')) {
+        vcObj.dataUrl = await saveBase64Attachment(vcObj.dataUrl, vcObj.name || 'vat_certificate', 'vat_certificates');
+        custPatch.vatCertificate = JSON.stringify(vcObj);
+      } else if (typeof vatCertificate === 'string' && vatCertificate.startsWith('data:')) {
+        custPatch.vatCertificate = await saveBase64Attachment(vatCertificate, 'vat_certificate', 'vat_certificates');
+      } else {
+        custPatch.vatCertificate = typeof vatCertificate === 'object' ? JSON.stringify(vatCertificate) : vatCertificate;
+      }
+    }
+
+    if (Object.keys(custPatch).length > 0) {
+      await db.query('UPDATE customers SET ? WHERE id = ?', [custPatch, id]);
+    }
+
+    // Sync linked leads
+    const leadPatch: any = {};
+    if (cleanCompany) leadPatch.company = cleanCompany;
+    if (cleanAddress) leadPatch.address = cleanAddress;
+    if (cleanVat !== undefined) leadPatch.vat = cleanVat;
+    if (Object.keys(leadPatch).length > 0) {
+      await db.query('UPDATE leads SET ? WHERE customerId = ?', [leadPatch, id]).catch(() => {});
+    }
+
+    // Sync linked quotations JSON (and target quotationId if passed)
+    if (cleanCompany || cleanAddress || cleanVat) {
+      const [qRows]: any = await db.query(
+        `SELECT id, data FROM quotations
+         WHERE customerId = ? OR leadId = ? OR leadId IN (SELECT id FROM leads WHERE customerId = ?) OR id = ?`,
+        [id, id, id, quotationId || '']
+      );
+      for (const qr of (qRows || [])) {
+        try {
+          const parsed = typeof qr.data === 'string' ? JSON.parse(qr.data || '{}') : (qr.data || {});
+          if (cleanCompany) {
+            parsed.customerCompany = cleanCompany;
+            parsed.customerName = cleanCompany;
+          }
+          if (cleanAddress) parsed.customerAddress = cleanAddress;
+          if (cleanVat) parsed.vatNo = cleanVat;
+          await db.query('UPDATE quotations SET data = ? WHERE id = ?', [JSON.stringify(parsed), qr.id]);
+        } catch {}
+      }
+    }
+
+    // Sync Sales Orders & Invoices for this customer
+    if (cleanCompany || cleanAddress) {
+      const fgoPatch: any = {};
+      if (cleanCompany) fgoPatch.customerCompany = cleanCompany;
+      if (cleanAddress) fgoPatch.deliveryAddress = cleanAddress;
+      await db.query('UPDATE finished_goods_orders SET ? WHERE customerId = ?', [fgoPatch, id]).catch(() => {});
+    }
+    if (cleanCompany || cleanAddress || cleanVat) {
+      const invPatch: any = {};
+      if (cleanCompany) invPatch.customerCompany = cleanCompany;
+      if (cleanAddress) invPatch.customerAddress = cleanAddress;
+      if (cleanVat) invPatch.customerVat = cleanVat;
+      await db.query('UPDATE invoices SET ? WHERE customerId = ?', [invPatch, id]).catch(() => {});
+    }
+
+    res.json({ success: true, id, company: cleanCompany, address: cleanAddress, vat: cleanVat });
+  } catch (error: any) {
+    console.error('Sync VAT details error:', error);
+    res.status(500).json({ error: error.message || 'Internal Server Error' });
   }
 });
 
@@ -8502,6 +8634,9 @@ app.post('/api/finished-goods-orders', async (req, res) => {
     if (data.customerPoAttachment && typeof data.customerPoAttachment === 'string' && data.customerPoAttachment.startsWith('data:')) {
       data.customerPoAttachment = await saveBase64Attachment(data.customerPoAttachment, data.customerPoAttachmentName || 'customer_po', 'customer_po');
     }
+    if (data.advanceReceiptAttachment && typeof data.advanceReceiptAttachment === 'string' && data.advanceReceiptAttachment.startsWith('data:')) {
+      data.advanceReceiptAttachment = await saveBase64Attachment(data.advanceReceiptAttachment, data.advanceReceiptAttachmentName || 'advance_receipt', 'advance_receipts');
+    }
 
     // Parse items if provided
     let itemsList: any[] = [];
@@ -8615,6 +8750,14 @@ app.post('/api/finished-goods-orders', async (req, res) => {
       customerPoDate: data.customerPoDate || null,
       customerPoAttachment: data.customerPoAttachment ? (typeof data.customerPoAttachment === 'object' ? JSON.stringify(data.customerPoAttachment) : String(data.customerPoAttachment)) : null,
       customerPoAttachmentName: data.customerPoAttachmentName || null,
+      advanceReceiptAttachment: data.advanceReceiptAttachment ? String(data.advanceReceiptAttachment) : null,
+      advanceReceiptAttachmentName: data.advanceReceiptAttachmentName || null,
+      advanceReceiptNo: data.advanceReceiptNo || null,
+      advanceAmount: Number(data.advanceAmount || 0),
+      advanceResponsibilityAccepted: data.advanceResponsibilityAccepted ? 1 : 0,
+      advanceResponsibilityBy: data.advanceResponsibilityBy || null,
+      vatCertMissing: data.vatCertMissing ? 1 : 0,
+      withoutVatCertReason: data.withoutVatCertReason || null,
       isRework: isReworkOrder ? 1 : 0,
       parentOrderId: data.parentOrderId || null,
       parentOrderNo: data.parentOrderNo || null,
@@ -8655,6 +8798,14 @@ app.post('/api/finished-goods-orders', async (req, res) => {
         { col: 'customerPoDate', sql: 'ALTER TABLE finished_goods_orders ADD COLUMN customerPoDate VARCHAR(50) DEFAULT NULL' },
         { col: 'customerPoAttachment', sql: 'ALTER TABLE finished_goods_orders ADD COLUMN customerPoAttachment LONGTEXT DEFAULT NULL' },
         { col: 'customerPoAttachmentName', sql: 'ALTER TABLE finished_goods_orders ADD COLUMN customerPoAttachmentName VARCHAR(255) DEFAULT NULL' },
+        { col: 'advanceReceiptAttachment', sql: 'ALTER TABLE finished_goods_orders ADD COLUMN advanceReceiptAttachment LONGTEXT DEFAULT NULL' },
+        { col: 'advanceReceiptAttachmentName', sql: 'ALTER TABLE finished_goods_orders ADD COLUMN advanceReceiptAttachmentName VARCHAR(255) DEFAULT NULL' },
+        { col: 'advanceReceiptNo', sql: 'ALTER TABLE finished_goods_orders ADD COLUMN advanceReceiptNo VARCHAR(100) DEFAULT NULL' },
+        { col: 'advanceAmount', sql: 'ALTER TABLE finished_goods_orders ADD COLUMN advanceAmount DECIMAL(15,2) DEFAULT 0.00' },
+        { col: 'advanceResponsibilityAccepted', sql: 'ALTER TABLE finished_goods_orders ADD COLUMN advanceResponsibilityAccepted TINYINT(1) DEFAULT 0' },
+        { col: 'advanceResponsibilityBy', sql: 'ALTER TABLE finished_goods_orders ADD COLUMN advanceResponsibilityBy VARCHAR(150) DEFAULT NULL' },
+        { col: 'vatCertMissing', sql: 'ALTER TABLE finished_goods_orders ADD COLUMN vatCertMissing TINYINT(1) DEFAULT 0' },
+        { col: 'withoutVatCertReason', sql: 'ALTER TABLE finished_goods_orders ADD COLUMN withoutVatCertReason TEXT DEFAULT NULL' },
         { col: 'discount', sql: 'ALTER TABLE finished_goods_orders ADD COLUMN discount DECIMAL(15,2) DEFAULT 0.00' },
         { col: 'discountType', sql: 'ALTER TABLE finished_goods_orders ADD COLUMN discountType VARCHAR(20) DEFAULT \'percent\'' },
         { col: 'discountAmount', sql: 'ALTER TABLE finished_goods_orders ADD COLUMN discountAmount DECIMAL(15,2) DEFAULT 0.00' },
@@ -8752,8 +8903,22 @@ app.post('/api/finished-goods-orders', async (req, res) => {
       } catch (vErr) {}
     }
 
-    // Server-side enforcement: If customer requires advance, order cannot be Confirmed without payment recorded in Finance (or authorized waiver)
+    // Server-side enforcement: Only Admin callers may use Direct Admin Override; otherwise advance-required & missing-VAT-cert orders stay Pending Approval for Finance
+    const isAdminCaller = checkIsAdminUser(req);
+    const hasAdminOverrideNote = Boolean(
+      safeOrder.notes && (
+        safeOrder.notes.includes('Advance Waived by Admin') ||
+        safeOrder.notes.includes('Direct Admin Override') ||
+        safeOrder.notes.includes('Direct Finance / Admin Override')
+      )
+    );
+    const hasValidAdminOverride = isAdminCaller && hasAdminOverrideNote;
+
     if (safeOrder.status === 'Confirmed') {
+      if (Boolean(safeOrder.vatCertMissing) || String(safeOrder.notes || '').includes('VAT Certificate Missing')) {
+        safeOrder.status = 'Pending Approval';
+      }
+
       let requiresAdvance = false;
       let custName = safeOrder.customerName || '';
       if (safeOrder.customerId) {
@@ -8767,38 +8932,30 @@ app.post('/api/finished-goods-orders', async (req, res) => {
         }
       }
 
-      if (requiresAdvance) {
-        const hasAdminWaiver = safeOrder.notes && (
-          safeOrder.notes.includes('Advance Waived by Admin') || 
-          safeOrder.notes.includes('Direct Admin Override') ||
-          safeOrder.notes.includes('Direct Finance / Admin Override')
+      if (requiresAdvance && !hasValidAdminOverride) {
+        const [paidProforma]: any = await db.query(
+          `SELECT id, invoiceNo, paidAmount, status FROM invoices 
+           WHERE (isProforma = 1 OR invoiceType = 'proforma' OR invoiceNo LIKE 'PI-%' OR id LIKE 'PI-%')
+             AND (paidAmount > 0 OR status IN ('paid', 'partially_paid'))
+             AND (
+               (quotationId IS NOT NULL AND quotationId != '' AND quotationId = ?) OR
+               (quotationNo IS NOT NULL AND quotationNo != '' AND (quotationNo = ? OR quotationNo = ?)) OR
+               (orderNo IS NOT NULL AND orderNo != '' AND (orderNo = ? OR orderNo = ?)) OR
+               (customerId IS NOT NULL AND customerId != '' AND customerId = ?)
+             )
+           LIMIT 1`,
+          [
+            safeOrder.quoteId || '',
+            safeOrder.quotationNo || '',
+            safeOrder.orderNo || '',
+            safeOrder.quotationNo || '',
+            safeOrder.orderNo || '',
+            safeOrder.customerId || ''
+          ]
         );
 
-        if (!hasAdminWaiver) {
-          const [paidProforma]: any = await db.query(
-            `SELECT id, invoiceNo, paidAmount, status FROM invoices 
-             WHERE (isProforma = 1 OR invoiceType = 'proforma' OR invoiceNo LIKE 'PI-%' OR id LIKE 'PI-%')
-               AND (paidAmount > 0 OR status IN ('paid', 'partially_paid'))
-               AND (
-                 (quotationId IS NOT NULL AND quotationId != '' AND quotationId = ?) OR
-                 (quotationNo IS NOT NULL AND quotationNo != '' AND (quotationNo = ? OR quotationNo = ?)) OR
-                 (orderNo IS NOT NULL AND orderNo != '' AND (orderNo = ? OR orderNo = ?)) OR
-                 (customerId IS NOT NULL AND customerId != '' AND customerId = ?)
-               )
-             LIMIT 1`,
-            [
-              safeOrder.quoteId || '',
-              safeOrder.quotationNo || '',
-              safeOrder.orderNo || '',
-              safeOrder.quotationNo || '',
-              safeOrder.orderNo || '',
-              safeOrder.customerId || ''
-            ]
-          );
-
-          if (!paidProforma || paidProforma.length === 0) {
-            safeOrder.status = 'Pending Approval';
-          }
+        if (!paidProforma || paidProforma.length === 0) {
+          safeOrder.status = 'Pending Approval';
         }
       }
     }
@@ -21248,18 +21405,21 @@ app.get('/api/production/work-orders', async (req, res) => {
     let soCompanyMap: Record<string, string> = {};
     let soCustomerMap: Record<string, string> = {};
     let soPoMap: Record<string, string> = {};
+    let soStatusMap: Record<string, string> = {};
     try {
-      const [soList]: any = await db.query('SELECT orderNo, id, customerCompany, customerName, customerPoNo FROM finished_goods_orders');
+      const [soList]: any = await db.query('SELECT orderNo, id, customerCompany, customerName, customerPoNo, status FROM finished_goods_orders');
       soList.forEach((so: any) => {
         if (so.orderNo) {
           if (so.customerCompany) soCompanyMap[so.orderNo] = so.customerCompany;
           if (so.customerName) soCustomerMap[so.orderNo] = so.customerName;
           if (so.customerPoNo) soPoMap[so.orderNo] = so.customerPoNo;
+          if (so.status) soStatusMap[so.orderNo] = so.status;
         }
         if (so.id) {
           if (so.customerCompany && !soCompanyMap[so.id]) soCompanyMap[so.id] = so.customerCompany;
           if (so.customerName && !soCustomerMap[so.id]) soCustomerMap[so.id] = so.customerName;
           if (so.customerPoNo && !soPoMap[so.id]) soPoMap[so.id] = so.customerPoNo;
+          if (so.status && !soStatusMap[so.id]) soStatusMap[so.id] = so.status;
         }
       });
     } catch(e) {}
@@ -21393,8 +21553,15 @@ app.get('/api/production/work-orders', async (req, res) => {
       const matPlanned = Boolean(wo.materialPlanned === 1 || wo.materialPlanned === true || wo.bomSubmitted === 1 || wo.bomSubmitted === true);
       const wfPlanned = Boolean(wo.workflowPlanned === 1 || wo.workflowPlanned === true || wo.bomSubmitted === 1 || wo.bomSubmitted === true);
       const drwUploaded = Boolean(wo.drawingsUploaded === 1 || wo.drawingsUploaded === true);
+      const resolvedSalesOrderStatus =
+        (wo.salesOrderNo && soStatusMap[wo.salesOrderNo]) ||
+        (wo.orderNo && soStatusMap[wo.orderNo]) ||
+        (wo.salesOrderNo && soStatusMap[wo.salesOrderNo.replace(/^WO-/i, '')]) ||
+        null;
+
       return {
         ...wo,
+        salesOrderStatus: resolvedSalesOrderStatus,
         routingType: inferredRoutingType,
         materialPlanned: matPlanned,
         materialPlannedAt: wo.materialPlannedAt || null,

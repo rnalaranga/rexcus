@@ -1,6 +1,6 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerCode from 'pdfjs-dist/build/pdf.worker.min.mjs?raw';
-import { extractVatCertificate } from '@/lib/api';
+import { extractVatCertificate, uploadFileToStorage } from '@/lib/api';
 
 // Create a Blob URL with explicit application/javascript MIME type so Nginx servers
 // that lack .mjs in mime.types (serving application/octet-stream) never block the worker.
@@ -75,17 +75,42 @@ export const scanVatCertificateFile = async (file: File) => {
     scanMimeType = 'image/jpeg';
   }
 
-  const extracted = await extractVatCertificate({
-    fileName: isPdf && scanMimeType === 'image/jpeg' ? `${file.name}.jpg` : file.name,
-    mimeType: scanMimeType,
-    dataUrl: scanDataUrl,
-  });
+  let extracted: any = {
+    companyName: '',
+    vatNumber: '',
+    tinNumber: '',
+    svatNumber: '',
+    address: '',
+    source: 'manual',
+    extractFailed: false,
+  };
+
+  try {
+    extracted = await extractVatCertificate({
+      fileName: isPdf && scanMimeType === 'image/jpeg' ? `${file.name}.jpg` : file.name,
+      mimeType: scanMimeType,
+      dataUrl: scanDataUrl,
+    });
+  } catch (err) {
+    console.warn('VAT certificate auto-extract failed, falling back to manual entry:', err);
+    extracted.extractFailed = true;
+  }
+
+  let storedUrl = originalDataUrl;
+  try {
+    const uploaded = await uploadFileToStorage(originalDataUrl, file.name, 'vat_certificates');
+    if (uploaded?.url) {
+      storedUrl = uploaded.url;
+    }
+  } catch (upErr) {
+    console.warn('R2 VAT certificate upload fallback to dataUrl:', upErr);
+  }
 
   return {
     attachment: {
       name: file.name,
       type: file.type || (isPdf ? 'application/pdf' : 'image/jpeg'),
-      dataUrl: originalDataUrl,
+      dataUrl: storedUrl,
     },
     extracted,
   };

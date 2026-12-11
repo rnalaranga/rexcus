@@ -4,6 +4,7 @@ import { Modal } from '@/components/ui/Modal'
 import { Button } from '@/components/ui/Button'
 import { createCustomer } from '@/lib/api'
 import { scanVatCertificateFile } from '@/lib/vatCertificateHelper'
+import { VatScanAnimation } from '@/components/crm/VatScanAnimation'
 import { toMySQLDate } from '@/lib/utils'
 import { useCustomers } from '@/hooks/useData'
 import { useDialog } from '@/components/ui/DialogProvider'
@@ -243,7 +244,9 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({ isOpen, onClose, o
               </label>
             </div>
 
-            {formData.vatCertificate && (
+            {extractingVat && <VatScanAnimation />}
+
+            {!extractingVat && formData.vatCertificate && (
               <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-surface border border-theme-subtle text-xs">
                 <div className="flex items-center gap-2 min-w-0">
                   <FileText size={14} className="text-emerald-600 shrink-0" />

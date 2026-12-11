@@ -15,7 +15,7 @@ import {
   fetchApprovalLogs, fetchSubstituteRequests, approveMaterialSubstitute, 
   rejectMaterialSubstitute, createMRForShortage 
 } from '@/lib/api'
-import { formatCurrency, formatDate, openDataUriOrUrl } from '@/lib/utils'
+import { formatCurrency, formatDate, openDataUriOrUrl, resolveFileUrl } from '@/lib/utils'
 import { useAuth } from '@/contexts/AuthContext'
 import { useDialog } from '@/components/ui/DialogProvider'
 import { QuotationPrintView } from '@/components/QuotationPrintView'
@@ -747,6 +747,44 @@ export default function Approvals() {
                           </div>
                         )}
 
+                        {ord.advanceReceiptAttachment && (
+                          <div className="flex items-center gap-2 text-xs text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-1.5 font-mono">
+                            <ShieldCheck size={14} className="shrink-0" />
+                            <span>
+                              Advance Receipt Uploaded
+                              {ord.advanceReceiptNo ? ` (Ref: ${ord.advanceReceiptNo})` : ''}
+                              {Number(ord.advanceAmount || 0) > 0 ? ` • Amt: ${formatCurrency(Number(ord.advanceAmount))}` : ''}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => openDataUriOrUrl(resolveFileUrl(ord.advanceReceiptAttachment) || ord.advanceReceiptAttachment, `Advance_Receipt_${ord.orderNo}`)}
+                              className="underline text-blue-600 dark:text-blue-400 font-bold ml-1 cursor-pointer"
+                            >
+                              View Receipt
+                            </button>
+                          </div>
+                        )}
+
+                        {Boolean(ord.advanceResponsibilityAccepted) && (
+                          <div className="flex items-center gap-2 text-xs text-amber-800 dark:text-amber-300 bg-amber-500/15 border border-amber-500/35 px-2.5 py-1.5 font-semibold">
+                            <AlertTriangle size={14} className="shrink-0 text-amber-600 dark:text-amber-400" />
+                            <span>
+                              Payment Responsibility Guarantee Accepted by{' '}
+                              <strong>{ord.advanceResponsibilityBy || ord.createdBy || 'Sales Executive'}</strong>
+                            </span>
+                          </div>
+                        )}
+
+                        {(Boolean(ord.vatCertMissing) || String(ord.notes || '').includes('VAT Certificate Missing')) && (
+                          <div className="flex items-center gap-2 text-xs text-rose-700 dark:text-rose-300 bg-rose-500/10 border border-rose-500/35 px-2.5 py-1.5 font-semibold">
+                            <AlertTriangle size={14} className="shrink-0 text-rose-600 dark:text-rose-400" />
+                            <span>
+                              VAT Certificate Missing (VAT-Separate Order — Finance Confirmation Required)
+                              {ord.withoutVatCertReason ? ` · Reason: ${ord.withoutVatCertReason}` : ''}
+                            </span>
+                          </div>
+                        )}
+
                         {ord.notes && (
                           <div className="p-2 bg-amber-500/10 border border-amber-500/20 text-xs text-amber-800 dark:text-amber-300 font-mono">
                             <strong>Waiver Note / Remarks:</strong> {ord.notes}
@@ -784,9 +822,9 @@ export default function Approvals() {
                                 onClick={() => handleApproveOrderAdvanceWaiver(ord)}
                                 disabled={processing === ord.id}
                                 className="bg-emerald-600 hover:bg-emerald-500 text-white font-medium flex items-center gap-1 rounded-none text-xs"
-                                title="Approve Sales Order without Advance Payment"
+                                title="Confirm & Approve Sales Order"
                               >
-                                <Check size={14} /> Approve (Waive Advance)
+                                <Check size={14} /> {(ord.advanceReceiptAttachment || ord.vatCertMissing) ? 'Finance Confirm & Approve' : 'Approve (Waive Advance)'}
                               </Button>
                             </>
                           ) : (

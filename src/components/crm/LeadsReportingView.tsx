@@ -3,7 +3,7 @@ import {
   BarChart3, Calendar, CheckCircle2, Clock, Download, Filter,
   Flame, Printer, Trophy, Users, XCircle, Eye, RefreshCw,
   TrendingUp, AlertTriangle, Layers, Target, Search, FileText, BellPlus,
-  Building2, ChevronDown, ChevronRight
+  Building2, ChevronDown, ChevronRight, RotateCw, MessageSquare
 } from 'lucide-react'
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid,
@@ -16,11 +16,12 @@ import { Modal } from '@/components/ui/Modal'
 import { Pagination } from '@/components/ui/Pagination'
 import { UsdLkrHint } from '@/components/ui/UsdLkrHint'
 import { formatCurrency, formatDate } from '@/lib/utils'
-import { createFollowup, getUsers } from '@/lib/api'
+import { createFollowup, updateFollowup, getUsers } from '@/lib/api'
 import { useDialog } from '@/components/ui/DialogProvider'
-import { useQuotations, useFinishedGoodsOrders, useFollowups } from '@/hooks/useData'
+import { useQuotations, useFinishedGoodsOrders, useFollowups, invalidateDataCache } from '@/hooks/useData'
 import { QuotationPrintView } from '@/components/QuotationPrintView'
 import { useSettings } from '@/contexts/SettingsContext'
+import { useAuth } from '@/contexts/AuthContext'
 import * as XLSX from 'xlsx'
 
 interface LeadsReportingViewProps {
@@ -86,13 +87,16 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
 }) => {
   const now = useMemo(() => new Date(), [])
   const { toast } = useDialog()
+  const { user } = useAuth()
   const { settings } = useSettings()
   const { data: allQuotations = [] } = useQuotations()
   const { data: allSalesOrders = [] } = useFinishedGoodsOrders()
   const { data: allFollowups = [], refetch: refetchFollowups } = useFollowups()
   const [quoteAgingFilter, setQuoteAgingFilter] = useState<AgingBucket>('all')
   const [companyUserFilter, setCompanyUserFilter] = useState<string>('all')
-  const [companyFollowupFilter, setCompanyFollowupFilter] = useState<'all' | 'followed_up' | 'not_followed_up'>('all')
+  const [companyFollowupFilter, setCompanyFollowupFilter] = useState<
+    'all' | 'followed_up' | 'not_followed_up' | 'pending_only' | 'round_1' | 'round_2' | 'round_3' | 'round_3_plus'
+  >('all')
   const [companySearch, setCompanySearch] = useState<string>('')
   const [companySortKey, setCompanySortKey] = useState<'aging' | 'value' | 'company' | 'quotes'>('aging')
   const [companySortDir, setCompanySortDir] = useState<'asc' | 'desc'>('desc')
@@ -140,6 +144,7 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
     customerId?: string
     company?: string
     assignedTo?: string
+    activePendingFollowup?: any
   } | null>(null)
   const [followupForm, setFollowupForm] = useState({
     title: '',
@@ -147,7 +152,15 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
     dueDate: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
     priority: 'medium',
     assignedTo: '',
-    notes: ''
+    notes: '',
+    outcome: '',
+    scheduleNext: true,
+    nextTitle: '',
+    nextType: 'Call',
+    nextDueDate: new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10),
+    nextPriority: 'medium',
+    nextAssignedTo: '',
+    nextNotes: '',
   })
   const [savingFollowup, setSavingFollowup] = useState(false)
   const [datePreset, setDatePreset] = useState<DatePreset>('this_month')
@@ -349,8 +362,18 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
         })
         .sort((a: any, b: any) => new Date(a.createdAt || a.dueDate || 0).getTime() - new Date(b.createdAt || b.dueDate || 0).getTime())
 
-      if (companyFollowupFilter === 'followed_up' && matchedFollowups.length === 0) return
-      if (companyFollowupFilter === 'not_followed_up' && matchedFollowups.length > 0) return
+      const roundCount = matchedFollowups.length
+      const doneRoundCount = matchedFollowups.filter((f: any) => {
+        const fst = String(f.status || '').toLowerCase()
+        return fst === 'done' || fst === 'completed'
+      }).length
+      if (companyFollowupFilter === 'followed_up' && roundCount === 0) return
+      if (companyFollowupFilter === 'not_followed_up' && roundCount > 0) return
+      if (companyFollowupFilter === 'pending_only' && (roundCount === 0 || doneRoundCount > 0)) return
+      if (companyFollowupFilter === 'round_1' && doneRoundCount !== 1) return
+      if (companyFollowupFilter === 'round_2' && doneRoundCount !== 2) return
+      if (companyFollowupFilter === 'round_3' && doneRoundCount !== 3) return
+      if (companyFollowupFilter === 'round_3_plus' && doneRoundCount < 4) return
 
       const fuCount = matchedFollowups.filter((f: any) => {
         const fst = String(f.status || 'Pending').toLowerCase()
@@ -1308,15 +1331,20 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
             <select
               value={companyFollowupFilter}
               onChange={(e) => {
-                setCompanyFollowupFilter(e.target.value as 'all' | 'followed_up' | 'not_followed_up')
+                setCompanyFollowupFilter(e.target.value as any)
                 setCompanyPage(1)
               }}
               className="bg-surface2 border border-theme-subtle px-2.5 py-1 text-xs text-primary rounded-none outline-none"
-              title="Filter by Follow-up Status"
+              title="Filter by Follow-up Status / Round"
             >
               <option value="all">All Follow-up Status</option>
               <option value="followed_up">Followed-up Only</option>
               <option value="not_followed_up">Not Followed-up</option>
+              <option value="pending_only">Scheduled Only (0 Contacted)</option>
+              <option value="round_1">1st Round Follow-up (1 Contacted)</option>
+              <option value="round_2">2nd Round Follow-up (2 Contacted)</option>
+              <option value="round_3">3rd Round Follow-up (3 Contacted)</option>
+              <option value="round_3_plus">3rd+ Round Follow-up (4+ Contacted)</option>
             </select>
           </div>
         </div>
@@ -1451,7 +1479,7 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
                         onClick={() => {
                           const targetLeadId = primaryQuote?.leadId;
                           const targetCustId = group.customerId || primaryQuote?.customerId;
-                          const defaultOwner = group.ownersList[0] || '';
+                          const defaultOwner = group.ownersList[0] || user?.name || '';
                           setUserSearch(defaultOwner);
                           setShowUserDropdown(false);
                           setFollowupTarget({
@@ -1470,6 +1498,14 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
                             priority: group.maxAgeDays > 30 ? 'high' : 'medium',
                             assignedTo: defaultOwner,
                             notes: `Company: ${group.company} | Owners: ${group.ownersList.join(', ')} | Quoted, No Sales Order yet`,
+                            outcome: '',
+                            scheduleNext: true,
+                            nextTitle: `Next Follow-up: ${group.company}`,
+                            nextType: 'Call',
+                            nextDueDate: new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10),
+                            nextPriority: group.maxAgeDays > 30 ? 'high' : 'medium',
+                            nextAssignedTo: defaultOwner,
+                            nextNotes: '',
                           });
                         }}
                       >
@@ -1546,11 +1582,16 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
                               </Button>
                               <Button
                                 size="sm"
-                                variant="ghost"
-                                icon={BellPlus}
-                                className="h-6 text-[10.5px] px-2 text-amber-600 dark:text-amber-400 hover:bg-amber-500/10"
+                                variant="outline"
+                                icon={MessageSquare}
+                                className="h-6 text-[10.5px] px-2 text-amber-600 dark:text-amber-400 border-amber-500/35 hover:bg-amber-500/10 font-semibold"
                                 onClick={() => {
-                                  setUserSearch(q.owner || '');
+                                  const activePending = (q.followupsHistory || []).find((f: any) => {
+                                    const fst = String(f.status || 'pending').toLowerCase();
+                                    return fst !== 'done' && fst !== 'completed' && fst !== 'cancelled';
+                                  });
+                                  const defaultUser = activePending?.assignedTo ? resolveUserName(activePending.assignedTo) : (q.owner || user?.name || '');
+                                  setUserSearch(defaultUser);
                                   setShowUserDropdown(false);
                                   setFollowupTarget({
                                     label: `${q.quoNo} (${group.company})`,
@@ -1559,69 +1600,153 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
                                     leadId: q.leadId || undefined,
                                     customerId: q.customerId || undefined,
                                     company: group.company,
-                                    assignedTo: q.owner,
+                                    assignedTo: defaultUser,
+                                    activePendingFollowup: activePending || undefined,
                                   });
                                   setFollowupForm({
-                                    title: `Follow up: ${q.quoNo} (${group.company})`,
-                                    type: 'Call',
-                                    dueDate: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
+                                    title: activePending?.subject || `Follow up: ${q.quoNo} (${group.company})`,
+                                    type: activePending?.type || 'Call',
+                                    dueDate: new Date().toISOString().slice(0, 10),
                                     priority: q.ageDays > 30 ? 'high' : 'medium',
-                                    assignedTo: q.owner,
+                                    assignedTo: defaultUser,
                                     notes: `Quotation ${q.quoNo} without SO (${q.ageDays} days old) - ${formatCurrency(q.amt, false, q.quoteCurrency)}`,
+                                    outcome: '',
+                                    scheduleNext: true,
+                                    nextTitle: `Next Follow-up: ${q.quoNo} (${group.company})`,
+                                    nextType: 'Call',
+                                    nextDueDate: new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10),
+                                    nextPriority: q.ageDays > 30 ? 'high' : 'medium',
+                                    nextAssignedTo: defaultUser,
+                                    nextNotes: '',
                                   });
                                 }}
                               >
-                                Schedule
+                                Follow-up
                               </Button>
                             </div>
                           </div>
 
-                          {q.followupsHistory && q.followupsHistory.length > 0 && (
-                            <div className="mt-2 ml-3 pl-3 border-l-2 border-emerald-500/35 space-y-1">
-                              {q.followupsHistory.map((fh: any, fIdx: number) => {
-                                const fSt = String(fh.status || 'pending').toLowerCase()
-                                const isDone = fSt === 'done' || fSt === 'completed'
-                                const isChained = Boolean(fh.parentFollowupId)
-                                return (
+                          {q.followupsHistory && q.followupsHistory.length > 0 && (() => {
+                            const fList = q.followupsHistory as any[];
+                            const idSet = new Set(fList.map((f: any) => String(f.id)));
+                            const childrenMap = new Map<string, any[]>();
+                            fList.forEach((f: any) => {
+                              const pId = f.parentFollowupId ? String(f.parentFollowupId) : '';
+                              if (pId && idSet.has(pId)) {
+                                if (!childrenMap.has(pId)) childrenMap.set(pId, []);
+                                childrenMap.get(pId)!.push(f);
+                              }
+                            });
+                            const rootNodes = fList.filter((f: any) => !f.parentFollowupId || !idSet.has(String(f.parentFollowupId)));
+
+                            const renderFollowupFlowNode = (fh: any, depth = 0, stepNum = 1): React.ReactNode => {
+                              const fSt = String(fh.status || 'pending').toLowerCase();
+                              const isDone = fSt === 'done' || fSt === 'completed';
+                              const dueStr = String(fh.dueDate || '').slice(0, 10);
+                              const isOverdue = !isDone && fSt !== 'cancelled' && dueStr && dueStr < toLocalISO(new Date());
+                              const childNodes = childrenMap.get(String(fh.id)) || [];
+
+                              return (
+                                <div
+                                  key={fh.id || `${depth}-${stepNum}`}
+                                  className={depth > 0 ? 'ml-5 pl-3 border-l-2 border-rex-500/45 mt-1' : 'mt-1 first:mt-0'}
+                                >
                                   <div
-                                    key={fh.id || fIdx}
-                                    className={`flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10.5px] py-0.5 px-2 bg-surface2/60 border border-theme-subtle/60 ${
-                                      isChained ? 'ml-3 border-l-2 border-l-rex-500/60' : ''
+                                    className={`flex flex-wrap items-center justify-between gap-2 text-[10.5px] py-1 px-2 border ${
+                                      isOverdue
+                                        ? 'bg-rose-500/5 border-rose-500/35'
+                                        : isDone
+                                        ? 'bg-emerald-500/5 border-emerald-500/25'
+                                        : 'bg-surface2/60 border-theme-subtle/60'
                                     }`}
                                   >
-                                    <span className="font-mono text-[9.5px] text-muted">
-                                      {isChained ? '↳ Next' : `#${fIdx + 1}`}
-                                    </span>
-                                    <span
-                                      className={`px-1.5 py-0.2 text-[9.5px] font-bold uppercase border ${
-                                        isDone
-                                          ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
-                                          : 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30'
-                                      }`}
-                                    >
-                                      {isDone ? 'Done' : fh.status || 'Pending'}
-                                    </span>
-                                    <span className="font-semibold text-primary truncate max-w-[260px]">
-                                      {fh.subject || 'Follow-up'}
-                                    </span>
-                                    {fh.dueDate && (
-                                      <span className="text-muted font-mono">
-                                        Due: {formatDate(fh.dueDate)}
+                                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0 flex-1">
+                                      <span className="font-mono text-[9.5px] font-bold text-muted">
+                                        {depth > 0 ? `↳ Next #${depth + 1}` : `Step #${stepNum}`}
                                       </span>
-                                    )}
-                                    {fh.assignedTo && (
-                                      <span className="text-secondary">• {resolveUserName(fh.assignedTo)}</span>
-                                    )}
-                                    {fh.outcome && (
-                                      <span className="text-emerald-600 dark:text-emerald-400 italic truncate max-w-[300px]">
-                                        — &quot;{fh.outcome}&quot;
+                                      <span
+                                        className={`px-1.5 py-0.2 text-[9.5px] font-bold uppercase border ${
+                                          isDone
+                                            ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
+                                            : isOverdue
+                                            ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30'
+                                            : 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30'
+                                        }`}
+                                      >
+                                        {isDone ? 'Done' : isOverdue ? 'Overdue' : fh.status || 'Pending'}
                                       </span>
+                                      <span className="font-semibold text-primary truncate max-w-[260px]">
+                                        {fh.subject || 'Follow-up'}
+                                      </span>
+                                      {fh.dueDate && (
+                                        <span className="text-muted font-mono">
+                                          Due: {formatDate(fh.dueDate)}
+                                        </span>
+                                      )}
+                                      {fh.assignedTo && (
+                                        <span className="text-secondary">• {resolveUserName(fh.assignedTo)}</span>
+                                      )}
+                                      {fh.outcome && (
+                                        <span className="text-emerald-700 dark:text-emerald-300 font-medium bg-emerald-500/10 px-1.5 py-0.2 border border-emerald-500/20">
+                                          Result: {fh.outcome}
+                                        </span>
+                                      )}
+                                    </div>
+                                    {!isDone && fSt !== 'cancelled' && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const defaultUser = fh.assignedTo ? resolveUserName(fh.assignedTo) : (q.owner || user?.name || '');
+                                          setUserSearch(defaultUser);
+                                          setShowUserDropdown(false);
+                                          setFollowupTarget({
+                                            label: `${q.quoNo} (${group.company})`,
+                                            relatedType: 'Quotation',
+                                            relatedId: q.id,
+                                            leadId: q.leadId || undefined,
+                                            customerId: q.customerId || undefined,
+                                            company: group.company,
+                                            assignedTo: defaultUser,
+                                            activePendingFollowup: fh,
+                                          });
+                                          setFollowupForm({
+                                            title: fh.subject || `Follow up: ${q.quoNo} (${group.company})`,
+                                            type: fh.type || 'Call',
+                                            dueDate: new Date().toISOString().slice(0, 10),
+                                            priority: q.ageDays > 30 ? 'high' : 'medium',
+                                            assignedTo: defaultUser,
+                                            notes: fh.notes || '',
+                                            outcome: '',
+                                            scheduleNext: true,
+                                            nextTitle: `Next Follow-up: ${q.quoNo} (${group.company})`,
+                                            nextType: fh.type || 'Call',
+                                            nextDueDate: new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10),
+                                            nextPriority: fh.priority || (q.ageDays > 30 ? 'high' : 'medium'),
+                                            nextAssignedTo: defaultUser,
+                                            nextNotes: '',
+                                          });
+                                        }}
+                                        className="text-[10px] font-bold px-2 py-0.5 bg-emerald-600 hover:bg-emerald-700 text-white shrink-0 cursor-pointer"
+                                      >
+                                        + Result / Next
+                                      </button>
                                     )}
                                   </div>
-                                )
-                              })}
-                            </div>
-                          )}
+                                  {childNodes.length > 0 && (
+                                    <div>
+                                      {childNodes.map((c: any) => renderFollowupFlowNode(c, depth + 1, stepNum + 1))}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            };
+
+                            return (
+                              <div className="mt-2 ml-3 pl-3 border-l-2 border-emerald-500/35 space-y-1">
+                                {rootNodes.map((fh: any, fIdx: number) => renderFollowupFlowNode(fh, 0, fIdx + 1))}
+                              </div>
+                            );
+                          })()}
                         </div>
                       ))}
                     </div>
@@ -1682,27 +1807,43 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
                   icon={BellPlus}
                   onClick={() => {
                     const companyName = previewQuote.customerDisplay || matchedLead?.company || parsed.customerCompany || 'Customer'
-                    const owner = previewQuote.owner || matchedLead?.assignedTo || ''
+                    const owner = previewQuote.owner || matchedLead?.assignedTo || user?.name || ''
+                    const activePending = (previewQuote.followupsHistory || []).find((f: any) => {
+                      const fst = String(f.status || 'pending').toLowerCase()
+                      return fst !== 'done' && fst !== 'completed' && fst !== 'cancelled'
+                    })
+                    const defaultUser = activePending?.assignedTo ? resolveUserName(activePending.assignedTo) : owner
+                    setUserSearch(defaultUser)
+                    setShowUserDropdown(false)
                     setFollowupTarget({
                       label: `${qNo} (${companyName})`,
-                      relatedType: previewQuote.leadId ? 'Lead' : 'Quotation',
-                      relatedId: previewQuote.leadId || previewQuote.id,
+                      relatedType: 'Quotation',
+                      relatedId: previewQuote.id,
                       leadId: previewQuote.leadId || undefined,
                       customerId: previewQuote.customerId || undefined,
                       company: companyName,
-                      assignedTo: owner,
+                      assignedTo: defaultUser,
+                      activePendingFollowup: activePending || undefined,
                     })
                     setFollowupForm({
-                      title: `Follow up: ${qNo} (${companyName})`,
-                      type: 'Call',
-                      dueDate: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
+                      title: activePending?.subject || `Follow up: ${qNo} (${companyName})`,
+                      type: activePending?.type || 'Call',
+                      dueDate: new Date().toISOString().slice(0, 10),
                       priority: (previewQuote.ageDays || 0) > 30 ? 'high' : 'medium',
-                      assignedTo: owner,
+                      assignedTo: defaultUser,
                       notes: `Quotation ${qNo} (${previewQuote.ageDays || 0} days old)`,
+                      outcome: '',
+                      scheduleNext: true,
+                      nextTitle: `Next Follow-up: ${qNo} (${companyName})`,
+                      nextType: 'Call',
+                      nextDueDate: new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10),
+                      nextPriority: (previewQuote.ageDays || 0) > 30 ? 'high' : 'medium',
+                      nextAssignedTo: defaultUser,
+                      nextNotes: '',
                     })
                   }}
                 >
-                  Schedule Follow-up
+                  Follow-up
                 </Button>
               </div>
               <div className="max-h-[75vh] overflow-y-auto bg-white text-black p-4 rounded border border-theme-subtle">
@@ -1718,7 +1859,7 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
         )
       })()}
 
-      {/* Quick Follow-up Modal */}
+      {/* Follow-up Result & Next Schedule Modal */}
       {followupTarget && (
         <Modal
           isOpen={Boolean(followupTarget)}
@@ -1726,165 +1867,286 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
             setFollowupTarget(null)
             setShowUserDropdown(false)
           }}
-          title={`Schedule Follow-up — ${followupTarget.label}`}
+          title={`Follow-up & Result — ${followupTarget.label}`}
           size="xl"
         >
           <form
             onSubmit={async (e) => {
               e.preventDefault()
+              const hasOutcome = Boolean(followupForm.outcome.trim())
+              if (!hasOutcome && !followupForm.scheduleNext) {
+                toast('Please enter a Follow-up Result or enable Schedule Next Follow-up.', 'warning')
+                return
+              }
               setSavingFollowup(true)
               try {
-                await createFollowup({
-                  id: `FU-${Date.now().toString().slice(-6)}`,
-                  subject: followupForm.title,
-                  relatedName: followupTarget.label,
-                  type: followupForm.type,
-                  dueDate: followupForm.dueDate,
-                  priority: followupForm.priority,
-                  assignedTo: followupForm.assignedTo || followupTarget.assignedTo || undefined,
-                  notes: followupForm.notes,
-                  status: 'Pending',
-                  relatedType: followupTarget.relatedType,
-                  relatedId: followupTarget.relatedId,
-                  customerId: followupTarget.customerId || undefined,
-                  leadId: followupTarget.leadId || undefined
-                })
+                let parentId: string | undefined = followupTarget.activePendingFollowup?.id
+                const nowIso = new Date().toISOString().slice(0, 19).replace('T', ' ')
+
+                if (followupTarget.activePendingFollowup && (hasOutcome || !followupForm.scheduleNext)) {
+                  await updateFollowup(followupTarget.activePendingFollowup.id, {
+                    status: 'done',
+                    outcome: followupForm.outcome.trim() || 'Follow-up completed',
+                    completedAt: nowIso,
+                    assignedTo: followupForm.assignedTo || followupTarget.assignedTo || undefined,
+                  })
+                } else if (!followupTarget.activePendingFollowup && hasOutcome) {
+                  const doneId = `FU-${Date.now().toString().slice(-6)}`
+                  await createFollowup({
+                    id: doneId,
+                    subject: followupForm.title || `Follow up: ${followupTarget.label}`,
+                    relatedName: followupTarget.label,
+                    type: followupForm.type,
+                    dueDate: followupForm.dueDate || toLocalISO(new Date()),
+                    priority: followupForm.priority,
+                    assignedTo: followupForm.assignedTo || followupTarget.assignedTo || undefined,
+                    notes: followupForm.notes,
+                    outcome: followupForm.outcome.trim(),
+                    completedAt: nowIso,
+                    status: 'done',
+                    relatedType: followupTarget.relatedType,
+                    relatedId: followupTarget.relatedId,
+                    customerId: followupTarget.customerId || undefined,
+                    leadId: followupTarget.leadId || undefined,
+                  })
+                  parentId = doneId
+                }
+
+                if (followupForm.scheduleNext) {
+                  const nextId = `FU-${(Date.now() + 1).toString().slice(-6)}`
+                  await createFollowup({
+                    id: nextId,
+                    subject: followupForm.nextTitle.trim() || `Next Follow-up: ${followupTarget.label}`,
+                    relatedName: followupTarget.label,
+                    type: followupForm.nextType || followupForm.type,
+                    dueDate: followupForm.nextDueDate,
+                    priority: followupForm.nextPriority || followupForm.priority,
+                    assignedTo: followupForm.assignedTo || followupForm.nextAssignedTo || followupTarget.assignedTo || undefined,
+                    notes: followupForm.nextNotes.trim()
+                      || (hasOutcome ? `Previous result: ${followupForm.outcome.trim()}` : followupForm.notes),
+                    status: 'Pending',
+                    relatedType: followupTarget.relatedType,
+                    relatedId: followupTarget.relatedId,
+                    customerId: followupTarget.customerId || undefined,
+                    leadId: followupTarget.leadId || undefined,
+                    parentFollowupId: parentId || undefined,
+                  })
+                }
+
+                invalidateDataCache('followups')
                 refetchFollowups?.()
-                toast(`Follow-up scheduled for ${followupTarget.label}!`, 'success')
+                toast(
+                  hasOutcome && followupForm.scheduleNext
+                    ? 'Follow-up result saved & next follow-up scheduled!'
+                    : hasOutcome
+                    ? 'Follow-up result recorded!'
+                    : `Next follow-up scheduled for ${followupTarget.label}!`,
+                  'success'
+                )
                 setFollowupTarget(null)
               } catch (err: any) {
-                toast(err?.message || 'Failed to create follow-up', 'error')
+                toast(err?.message || 'Failed to save follow-up', 'error')
               } finally {
                 setSavingFollowup(false)
               }
             }}
-            className="space-y-4 p-2 text-xs min-h-[340px]"
+            className="space-y-4 p-2 text-xs"
           >
-            <div>
-              <label className="block font-semibold text-secondary mb-1.5">Title *</label>
-              <input
-                required
-                value={followupForm.title}
-                onChange={e => setFollowupForm({ ...followupForm, title: e.target.value })}
-                className="w-full input-base py-2"
-              />
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-              <div>
-                <label className="block font-semibold text-secondary mb-1.5">Type</label>
-                <select
-                  value={followupForm.type}
-                  onChange={e => setFollowupForm({ ...followupForm, type: e.target.value })}
-                  className="w-full input-base py-2"
-                >
-                  <option value="Call">Call</option>
-                  <option value="WhatsApp">WhatsApp</option>
-                  <option value="Email">Email</option>
-                  <option value="Meeting">Meeting</option>
-                </select>
+            {/* Section 1: Record Follow-up Result */}
+            <div className="p-3 bg-emerald-500/5 border border-emerald-500/30 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-bold text-emerald-700 dark:text-emerald-300 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
+                  <CheckCircle2 size={14} />
+                  <span>
+                    {followupTarget.activePendingFollowup
+                      ? `Complete Pending Follow-up & Record Result`
+                      : `Record Follow-up Result / Interaction`}
+                  </span>
+                </div>
+                {followupTarget.activePendingFollowup && (
+                  <span className="text-[10.5px] font-mono px-2 py-0.5 bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                    Active: {followupTarget.activePendingFollowup.subject} (Due {formatDate(followupTarget.activePendingFollowup.dueDate)})
+                  </span>
+                )}
               </div>
-              <div>
-                <label className="block font-semibold text-secondary mb-1.5">Due Date *</label>
-                <input
-                  type="date"
-                  required
-                  value={followupForm.dueDate}
-                  onChange={e => setFollowupForm({ ...followupForm, dueDate: e.target.value })}
-                  className="w-full input-base py-2"
-                />
-              </div>
-              <div>
-                <label className="block font-semibold text-secondary mb-1.5">Priority</label>
-                <select
-                  value={followupForm.priority}
-                  onChange={e => setFollowupForm({ ...followupForm, priority: e.target.value })}
-                  className="w-full input-base py-2"
-                >
-                  <option value="low">Low</option>
-                  <option value="medium">Medium</option>
-                  <option value="high">High</option>
-                </select>
-              </div>
-              <div className="relative">
-                <label className="block font-semibold text-secondary mb-1.5">Assigned To (User)</label>
-                <div className="relative">
-                  <input
-                    type="text"
-                    value={userSearch}
-                    onFocus={() => setShowUserDropdown(true)}
-                    onBlur={() => setTimeout(() => setShowUserDropdown(false), 180)}
-                    onChange={(e) => {
-                      const val = e.target.value
-                      setUserSearch(val)
-                      setFollowupForm({ ...followupForm, assignedTo: val })
-                      setShowUserDropdown(true)
-                    }}
-                    placeholder="Type user name..."
-                    className="w-full input-base py-2 pr-7"
-                    autoComplete="off"
-                  />
-                  {userSearch && (
-                    <button
-                      type="button"
-                      onMouseDown={(e) => {
-                        e.preventDefault()
-                        setUserSearch('')
-                        setFollowupForm({ ...followupForm, assignedTo: '' })
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold text-secondary mb-1">Contact Method</label>
+                  <select
+                    value={followupForm.type}
+                    onChange={e => setFollowupForm({ ...followupForm, type: e.target.value })}
+                    className="w-full input-base py-1.5"
+                  >
+                    <option value="Call">Call</option>
+                    <option value="WhatsApp">WhatsApp</option>
+                    <option value="Email">Email</option>
+                    <option value="Meeting">Meeting</option>
+                  </select>
+                </div>
+                <div className="sm:col-span-2 relative">
+                  <label className="block font-semibold text-secondary mb-1">Handled / Assigned User (Autocomplete)</label>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      value={userSearch}
+                      onFocus={() => setShowUserDropdown(true)}
+                      onBlur={() => setTimeout(() => setShowUserDropdown(false), 180)}
+                      onChange={(e) => {
+                        const val = e.target.value
+                        setUserSearch(val)
+                        setFollowupForm({ ...followupForm, assignedTo: val, nextAssignedTo: val })
                         setShowUserDropdown(true)
                       }}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-muted hover:text-primary text-xs px-1"
-                      title="Clear user"
-                    >
-                      ✕
-                    </button>
-                  )}
+                      placeholder="Type user name..."
+                      className="w-full input-base py-1.5 pr-7"
+                      autoComplete="off"
+                    />
+                    {userSearch && (
+                      <button
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault()
+                          setUserSearch('')
+                          setFollowupForm({ ...followupForm, assignedTo: '', nextAssignedTo: '' })
+                          setShowUserDropdown(true)
+                        }}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-muted hover:text-primary text-xs px-1"
+                        title="Clear user"
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
+                  {showUserDropdown && (() => {
+                    const q = userSearch.trim().toLowerCase()
+                    const matches = crmSalesUsers.filter((u) =>
+                      !q || u.name.toLowerCase().includes(q) || (u.roleLabel || '').toLowerCase().includes(q)
+                    )
+                    return (
+                      <div className="absolute left-0 right-0 top-full mt-1 z-50 bg-surface border border-theme-subtle shadow-lg max-h-48 overflow-y-auto divide-y divide-theme-subtle/50">
+                        {matches.length === 0 ? (
+                          <div className="px-3 py-2 text-[11px] text-muted">No matching user</div>
+                        ) : (
+                          matches.map((u) => (
+                            <button
+                              key={u.name}
+                              type="button"
+                              onMouseDown={(e) => {
+                                e.preventDefault()
+                                setUserSearch(u.name)
+                                setFollowupForm({ ...followupForm, assignedTo: u.name, nextAssignedTo: u.name })
+                                setShowUserDropdown(false)
+                              }}
+                              className={`w-full text-left px-3 py-2 hover:bg-surface2 flex items-center justify-between gap-2 text-xs ${
+                                followupForm.assignedTo === u.name ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400 font-semibold' : 'text-primary'
+                              }`}
+                            >
+                              <span className="truncate">{u.name}</span>
+                              {u.roleLabel && (
+                                <span className="text-[10px] text-muted shrink-0">{u.roleLabel}</span>
+                              )}
+                            </button>
+                          ))
+                        )}
+                      </div>
+                    )
+                  })()}
                 </div>
-                {showUserDropdown && (() => {
-                  const q = userSearch.trim().toLowerCase()
-                  const matches = crmSalesUsers.filter((u) =>
-                    !q || u.name.toLowerCase().includes(q) || (u.roleLabel || '').toLowerCase().includes(q)
-                  )
-                  return (
-                    <div className="absolute left-0 right-0 top-full mt-1 z-50 bg-surface border border-theme-subtle shadow-lg max-h-48 overflow-y-auto divide-y divide-theme-subtle/50">
-                      {matches.length === 0 ? (
-                        <div className="px-3 py-2 text-[11px] text-muted">No matching user</div>
-                      ) : (
-                        matches.map((u) => (
-                          <button
-                            key={u.name}
-                            type="button"
-                            onMouseDown={(e) => {
-                              e.preventDefault()
-                              setUserSearch(u.name)
-                              setFollowupForm({ ...followupForm, assignedTo: u.name })
-                              setShowUserDropdown(false)
-                            }}
-                            className={`w-full text-left px-3 py-2 hover:bg-surface2 flex items-center justify-between gap-2 text-xs ${
-                              followupForm.assignedTo === u.name ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400 font-semibold' : 'text-primary'
-                            }`}
-                          >
-                            <span className="truncate">{u.name}</span>
-                            {u.roleLabel && (
-                              <span className="text-[10px] text-muted shrink-0">{u.roleLabel}</span>
-                            )}
-                          </button>
-                        ))
-                      )}
-                    </div>
-                  )
-                })()}
+              </div>
+
+              <div>
+                <label className="block font-semibold text-secondary mb-1">
+                  Follow-up Result / Outcome
+                </label>
+                <textarea
+                  rows={2}
+                  value={followupForm.outcome}
+                  onChange={e => setFollowupForm({ ...followupForm, outcome: e.target.value })}
+                  placeholder="e.g. Spoke with Mr. Kamal — requested revised price / will confirm PO on Monday..."
+                  className="w-full input-base"
+                />
               </div>
             </div>
-            <div>
-              <label className="block font-semibold text-secondary mb-1.5">Notes</label>
-              <textarea
-                rows={4}
-                value={followupForm.notes}
-                onChange={e => setFollowupForm({ ...followupForm, notes: e.target.value })}
-                className="w-full input-base"
-              />
+
+            {/* Section 2: Schedule Next Follow-up */}
+            <div className="p-3 bg-surface2/40 border border-theme-subtle space-y-3">
+              <label className="flex items-center gap-2 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={followupForm.scheduleNext}
+                  onChange={e => setFollowupForm({ ...followupForm, scheduleNext: e.target.checked })}
+                  className="w-4 h-4 accent-rex-600 cursor-pointer"
+                />
+                <span className="font-bold text-primary uppercase tracking-wider text-[11px] flex items-center gap-1.5">
+                  <RotateCw size={13} className="text-amber-500" />
+                  Schedule Next Follow-up (Chained in Flow)
+                </span>
+              </label>
+
+              {followupForm.scheduleNext && (
+                <div className="space-y-3 pt-1">
+                  <div>
+                    <label className="block font-semibold text-secondary mb-1">Next Follow-up Title *</label>
+                    <input
+                      required={followupForm.scheduleNext}
+                      value={followupForm.nextTitle}
+                      onChange={e => setFollowupForm({ ...followupForm, nextTitle: e.target.value })}
+                      className="w-full input-base py-1.5"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block font-semibold text-secondary mb-1">Next Method</label>
+                      <select
+                        value={followupForm.nextType}
+                        onChange={e => setFollowupForm({ ...followupForm, nextType: e.target.value })}
+                        className="w-full input-base py-1.5"
+                      >
+                        <option value="Call">Call</option>
+                        <option value="WhatsApp">WhatsApp</option>
+                        <option value="Email">Email</option>
+                        <option value="Meeting">Meeting</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-secondary mb-1">Next Due Date *</label>
+                      <input
+                        type="date"
+                        required={followupForm.scheduleNext}
+                        value={followupForm.nextDueDate}
+                        onChange={e => setFollowupForm({ ...followupForm, nextDueDate: e.target.value })}
+                        className="w-full input-base py-1.5"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-secondary mb-1">Priority</label>
+                      <select
+                        value={followupForm.nextPriority}
+                        onChange={e => setFollowupForm({ ...followupForm, nextPriority: e.target.value })}
+                        className="w-full input-base py-1.5"
+                      >
+                        <option value="low">Low</option>
+                        <option value="medium">Medium</option>
+                        <option value="high">High</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-secondary mb-1">Next Action Notes</label>
+                    <textarea
+                      rows={2}
+                      value={followupForm.nextNotes}
+                      onChange={e => setFollowupForm({ ...followupForm, nextNotes: e.target.value })}
+                      placeholder="Optional instructions for the next follow-up..."
+                      className="w-full input-base"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
-            <div className="flex justify-end gap-2 pt-3 border-t border-theme-subtle">
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-theme-subtle">
               <Button
                 variant="ghost"
                 type="button"
@@ -1897,7 +2159,13 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
                 Cancel
               </Button>
               <Button variant="primary" type="submit" disabled={savingFollowup}>
-                {savingFollowup ? 'Saving...' : 'Save Follow-up'}
+                {savingFollowup
+                  ? 'Saving...'
+                  : followupForm.outcome.trim() && followupForm.scheduleNext
+                  ? 'Save Result & Schedule Next'
+                  : followupForm.outcome.trim()
+                  ? 'Save Result'
+                  : 'Schedule Follow-up'}
               </Button>
             </div>
           </form>

@@ -279,6 +279,17 @@ export const WorkOrders: React.FC = () => {
     return dQty >= jQty
   }
 
+  const isWoPendingFinanceApproval = (wo: any): boolean => {
+    const directSt = String(wo?.salesOrderStatus || '').trim().toLowerCase()
+    if (directSt === 'pending approval' || directSt === 'pending advance approval') return true
+    const linkedOrd = orders.find((o: any) =>
+      (wo?.salesOrderNo && String(o.orderNo || '').toLowerCase() === String(wo.salesOrderNo).toLowerCase()) ||
+      (wo?.orderNo && `WO-${o.orderNo}`.toLowerCase() === String(wo.orderNo).toLowerCase())
+    )
+    const linkedSt = String(linkedOrd?.status || '').trim().toLowerCase()
+    return linkedSt === 'pending approval' || linkedSt === 'pending advance approval'
+  }
+
   // Filtered Work Orders (hide dispatched work orders by default)
   const filteredWorkOrders = useMemo(() => {
     return workOrders.filter(wo => {
@@ -509,6 +520,11 @@ export const WorkOrders: React.FC = () => {
                 Flow ✓
               </span>
             )}
+            {isWoPendingFinanceApproval(row) && (
+              <span className="text-[9px] font-mono font-bold px-1.5 py-0.2 bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/35 uppercase">
+                NOT APPROVED (FINANCE)
+              </span>
+            )}
           </div>
           <p className="text-xs font-semibold text-secondary truncate max-w-[200px]" title={row.title}>
             {row.title || 'Precision Machining Job'}
@@ -725,19 +741,26 @@ export const WorkOrders: React.FC = () => {
         return (
           <div className="flex items-center justify-end gap-1.5 relative" onClick={e => e.stopPropagation()}>
             {/* Clean Segmented Plan Controls */}
+            {(() => {
+              const isLockedByFinance = isWoPendingFinanceApproval(row)
+              return (
             <div className="inline-flex items-center rounded-md border border-theme-subtle bg-surface overflow-hidden shadow-2xs">
               <button
                 type="button"
+                disabled={isLockedByFinance}
                 onClick={() => {
+                  if (isLockedByFinance) return
                   setOpenActionWoId(null)
                   navigate(`/production/work-orders/${row.id}/material-plan`)
                 }}
-                className={`h-7 px-2.5 text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer border-r border-theme-subtle ${
-                  row.materialPlanned
-                    ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20'
-                    : 'text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10'
+                className={`h-7 px-2.5 text-[11px] font-bold flex items-center gap-1 transition-colors border-r border-theme-subtle ${
+                  isLockedByFinance
+                    ? 'opacity-45 cursor-not-allowed text-muted'
+                    : row.materialPlanned
+                    ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 cursor-pointer'
+                    : 'text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 cursor-pointer'
                 }`}
-                title="Material Planning (BOM, Stock, Reserved & Inline MR)"
+                title={isLockedByFinance ? 'Locked until Finance approves Sales Order' : 'Material Planning (BOM, Stock, Reserved & Inline MR)'}
               >
                 <Layers size={12} />
                 <span>Material</span>
@@ -745,22 +768,28 @@ export const WorkOrders: React.FC = () => {
               </button>
               <button
                 type="button"
+                disabled={isLockedByFinance}
                 onClick={() => {
+                  if (isLockedByFinance) return
                   setOpenActionWoId(null)
                   navigate(`/production/work-orders/${row.id}/workflow-plan`)
                 }}
-                className={`h-7 px-2.5 text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer ${
-                  row.workflowPlanned
-                    ? 'bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/20'
-                    : 'text-indigo-600 dark:text-indigo-400 hover:bg-indigo-500/10'
+                className={`h-7 px-2.5 text-[11px] font-bold flex items-center gap-1 transition-colors ${
+                  isLockedByFinance
+                    ? 'opacity-45 cursor-not-allowed text-muted'
+                    : row.workflowPlanned
+                    ? 'bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/20 cursor-pointer'
+                    : 'text-indigo-600 dark:text-indigo-400 hover:bg-indigo-500/10 cursor-pointer'
                 }`}
-                title="Workflow Planning (MS Project Gantt Schedule)"
+                title={isLockedByFinance ? 'Locked until Finance approves Sales Order' : 'Workflow Planning (MS Project Gantt Schedule)'}
               >
                 <GitBranch size={12} />
                 <span>Workflow</span>
                 {row.workflowPlanned && <CheckCircle2 size={11} className="text-indigo-500" />}
               </button>
             </div>
+              )
+            })()}
 
             {/* Actions Dropdown (All Secondary, QC, Assign, Media & Print Actions) */}
             <div className="relative">
@@ -1127,6 +1156,7 @@ export const WorkOrders: React.FC = () => {
               data={filteredWorkOrders}
               columns={columns}
               keyExtractor={(row: any) => row.id}
+              rowClassName={(row: any) => isWoPendingFinanceApproval(row) ? 'opacity-65 grayscale-[45%] bg-surface2/60 border-l-4 border-l-amber-500 row-approval-pending-watermark' : ''}
               emptyMessage="No work orders matching your filters. Click '+ Create Work Order' to begin a new job."
               pagination
               itemsPerPage={25}
@@ -1163,12 +1193,21 @@ export const WorkOrders: React.FC = () => {
                       return (
                         <GlassCard
                           key={wo.id}
-                          className="p-4 border-theme-subtle hover:border-theme hover:shadow-md transition-all space-y-3 rounded-none"
+                          className={`p-4 border-theme-subtle hover:border-theme hover:shadow-md transition-all space-y-3 rounded-none ${
+                            isWoPendingFinanceApproval(wo) ? 'opacity-65 grayscale-[45%] bg-surface2/60 border-l-4 border-l-amber-500 row-approval-pending-watermark' : ''
+                          }`}
                         >
                           <div className="flex items-start justify-between gap-2">
-                            <span className="font-mono text-xs font-bold text-primary">
-                              {wo.orderNo || wo.id}
-                            </span>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-mono text-xs font-bold text-primary">
+                                {wo.orderNo || wo.id}
+                              </span>
+                              {isWoPendingFinanceApproval(wo) && (
+                                <span className="text-[9px] font-mono font-bold px-1 py-0.2 bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/35 uppercase">
+                                  NOT APPROVED
+                                </span>
+                              )}
+                            </div>
                             <Badge 
                               value={wo.priority || 'Normal'} 
                               variant={wo.priority === 'Urgent' ? 'error' : wo.priority === 'High' ? 'warning' : 'default'} 

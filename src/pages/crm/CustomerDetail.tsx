@@ -9,6 +9,7 @@ import { useCustomers, useDeals, useFollowups, useLeads, useQuotations } from '@
 import { updateCustomer, fetchCustomer, fetchAllCustomerGRNs, addInvoicePayment, deleteInvoice } from '@/lib/api'
 import { scanVatCertificateFile } from '@/lib/vatCertificateHelper'
 import { VatCertificateViewerModal, parseVatCertificate } from '@/components/crm/VatCertificateViewerModal'
+import { VatScanAnimation } from '@/components/crm/VatScanAnimation'
 import { formatCurrency, formatDate, relativeTime, openDataUriOrUrl } from '@/lib/utils'
 import { UsdLkrHint } from '@/components/ui/UsdLkrHint'
 import { useAccounts } from '@/hooks/useFinance'
@@ -1794,7 +1795,9 @@ export const CustomerDetail: React.FC = () => {
                 </label>
               </div>
 
-              {formData.vatCertificate && (
+              {extractingVat && <VatScanAnimation />}
+
+              {!extractingVat && formData.vatCertificate && (
                 <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-surface border border-theme-subtle text-xs">
                   <div className="flex items-center gap-2 min-w-0">
                     <FileText size={14} className="text-emerald-600 shrink-0" />
