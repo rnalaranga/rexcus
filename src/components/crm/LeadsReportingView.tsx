@@ -13,6 +13,7 @@ import { GlassCard } from '@/components/ui/GlassCard'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Modal } from '@/components/ui/Modal'
+import { Pagination } from '@/components/ui/Pagination'
 import { UsdLkrHint } from '@/components/ui/UsdLkrHint'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import { createFollowup, getUsers } from '@/lib/api'
@@ -95,6 +96,8 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
   const [companySortKey, setCompanySortKey] = useState<'aging' | 'value' | 'company' | 'quotes'>('aging')
   const [companySortDir, setCompanySortDir] = useState<'asc' | 'desc'>('desc')
   const [expandedCompanies, setExpandedCompanies] = useState<Record<string, boolean>>({})
+  const [companyPage, setCompanyPage] = useState<number>(1)
+  const [companyPageSize, setCompanyPageSize] = useState<number>(15)
   const [previewQuote, setPreviewQuote] = useState<any>(null)
   const [apiUsers, setApiUsers] = useState<any[]>([])
   const [userSearch, setUserSearch] = useState<string>('')
@@ -836,10 +839,7 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
 
           <select
             value={companyUserFilter !== 'all' ? companyUserFilter : selectedUser}
-            onChange={(e) => {
-              setSelectedUser(e.target.value)
-              setCompanyUserFilter(e.target.value)
-            }}
+            onChange={(e) => { setSelectedUser(e.target.value); setCompanyUserFilter(e.target.value); setCompanyPage(1); }}
             className="bg-surface2 border border-theme-subtle px-2.5 py-1 text-xs text-primary rounded-none outline-none"
           >
             <option value="all">All Users</option>
@@ -850,14 +850,67 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
             ))}
           </select>
 
-          {(selectedUser !== 'all' || companyUserFilter !== 'all' || searchQuery || companySearch || datePreset !== 'all') && (
+          <select
+            value={selectedStage}
+            onChange={(e) => setSelectedStage(e.target.value)}
+            className="bg-surface2 border border-theme-subtle px-2.5 py-1 text-xs text-primary rounded-none outline-none"
+          >
+            <option value="all">All Stages</option>
+            {STAGES.map((s) => (
+              <option key={s} value={s}>
+                {STAGE_LABELS[s]}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={selectedSource}
+            onChange={(e) => setSelectedSource(e.target.value)}
+            className="bg-surface2 border border-theme-subtle px-2.5 py-1 text-xs text-primary rounded-none outline-none"
+          >
+            <option value="all">All Sources</option>
+            {uniqueSources.map((src) => (
+              <option key={src} value={src}>
+                {src}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={selectedPriority}
+            onChange={(e) => setSelectedPriority(e.target.value)}
+            className="bg-surface2 border border-theme-subtle px-2.5 py-1 text-xs text-primary rounded-none outline-none"
+          >
+            <option value="all">All Priorities</option>
+            <option value="urgent">Urgent</option>
+            <option value="high">High</option>
+            <option value="medium">Medium</option>
+            <option value="low">Low</option>
+          </select>
+
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
+            className="bg-surface2 border border-theme-subtle px-2.5 py-1 text-xs text-primary rounded-none outline-none"
+          >
+            <option value="all">All Status ({kpis.totalCount})</option>
+            <option value="won">Won ({kpis.wonCount})</option>
+            <option value="pending">Pending ({kpis.pendingCount})</option>
+            <option value="lost">Lost ({kpis.lostCount})</option>
+          </select>
+
+          {hasActiveFilters && (
             <button
               onClick={() => {
                 setSelectedUser('all')
                 setCompanyUserFilter('all')
+                setCompanyPage(1)
+                setSelectedStage('all')
+                setSelectedSource('all')
+                setSelectedPriority('all')
+                setStatusFilter('all')
+                setAgingFilter('all')
                 setSearchQuery('')
-                setCompanySearch('')
-                handlePresetChange('all')
               }}
               className="text-xs text-blue-500 hover:underline flex items-center gap-1 cursor-pointer ml-auto"
             >
@@ -866,6 +919,301 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
           )}
         </div>
       </GlassCard>
+
+      {/* KPI Cards */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+        <GlassCard className="p-4 border-l-4 border-l-blue-500">
+          <div className="flex items-center justify-between text-xs text-muted">
+            <span>Total Leads</span>
+            <BarChart3 size={15} className="text-blue-500" />
+          </div>
+          <div className="text-2xl font-bold text-primary mt-1">{kpis.totalCount}</div>
+          <div className="text-[11px] text-muted mt-1">Conv: {kpis.overallConversion}% overall</div>
+        </GlassCard>
+
+        <GlassCard
+          className="p-4 border-l-4 border-l-emerald-500 cursor-pointer hover:bg-surface2/50 transition-colors"
+          onClick={() => setStatusFilter(statusFilter === 'won' ? 'all' : 'won')}
+        >
+          <div className="flex items-center justify-between text-xs text-muted">
+            <span>Won Leads</span>
+            <Trophy size={15} className="text-emerald-500" />
+          </div>
+          <div className="text-2xl font-bold text-emerald-500 mt-1">{kpis.wonCount}</div>
+          <div className="text-[11px] font-mono text-secondary mt-1">
+            {formatCurrency(kpis.wonValue, false, currency)}
+          </div>
+        </GlassCard>
+
+        <GlassCard
+          className="p-4 border-l-4 border-l-amber-500 cursor-pointer hover:bg-surface2/50 transition-colors"
+          onClick={() => setStatusFilter(statusFilter === 'pending' ? 'all' : 'pending')}
+        >
+          <div className="flex items-center justify-between text-xs text-muted">
+            <span>Pending / Active</span>
+            <Clock size={15} className="text-amber-500" />
+          </div>
+          <div className="text-2xl font-bold text-amber-500 mt-1">{kpis.pendingCount}</div>
+          <div className="text-[11px] font-mono text-secondary mt-1">
+            {formatCurrency(kpis.pendingValue, false, currency)}
+          </div>
+        </GlassCard>
+
+        <GlassCard
+          className="p-4 border-l-4 border-l-rose-500 cursor-pointer hover:bg-surface2/50 transition-colors"
+          onClick={() => setStatusFilter(statusFilter === 'lost' ? 'all' : 'lost')}
+        >
+          <div className="flex items-center justify-between text-xs text-muted">
+            <span>Lost Leads</span>
+            <XCircle size={15} className="text-rose-500" />
+          </div>
+          <div className="text-2xl font-bold text-rose-500 mt-1">{kpis.lostCount}</div>
+          <div className="text-[11px] font-mono text-secondary mt-1">
+            Win Rate: {kpis.winRate}%
+          </div>
+        </GlassCard>
+
+        <GlassCard className="p-4 border-l-4 border-l-indigo-500">
+          <div className="flex items-center justify-between text-xs text-muted">
+            <span>Avg Won Deal</span>
+            <Target size={15} className="text-indigo-500" />
+          </div>
+          <div className="text-lg font-bold font-mono text-primary mt-1">
+            {formatCurrency(kpis.avgWonDeal, true, currency)}
+          </div>
+          <div className="text-[11px] text-muted mt-1">Per won lead</div>
+        </GlassCard>
+
+        <GlassCard
+          className="p-4 border-l-4 border-l-orange-500 cursor-pointer hover:bg-surface2/50 transition-colors"
+          onClick={() => setAgingFilter(agingFilter === '15-30' ? 'all' : '15-30')}
+        >
+          <div className="flex items-center justify-between text-xs text-muted">
+            <span>Stale (&gt;14d)</span>
+            <AlertTriangle size={15} className="text-orange-500" />
+          </div>
+          <div className="text-2xl font-bold text-orange-500 mt-1">{kpis.staleCount}</div>
+          <div className="text-[11px] text-muted mt-1">Avg Age: {kpis.avgAge}d</div>
+        </GlassCard>
+      </div>
+
+      {/* Charts Row: Stage Funnel + Daily Trend + Lead Sources */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        {/* Stage Funnel */}
+        <GlassCard className="p-4">
+          <h3 className="text-sm font-bold text-primary flex items-center gap-2 mb-3">
+            <Layers size={15} className="text-blue-500" />
+            Pipeline Stage Breakdown
+          </h3>
+          <div className="h-[220px]">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={stageChartData} margin={{ top: 5, right: 10, left: -15, bottom: 5 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.15)" />
+                <XAxis dataKey="stage" tick={{ fontSize: 10, fill: '#94a3b8' }} />
+                <YAxis tick={{ fontSize: 10, fill: '#94a3b8' }} allowDecimals={false} />
+                <Tooltip
+                  contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', fontSize: 11 }}
+                  formatter={(value: any, name: any) =>
+                    name === 'value' ? [formatCurrency(Number(value), false, currency), 'Value'] : [value, 'Leads']
+                  }
+                />
+                <Bar dataKey="count" name="Leads" radius={[2, 2, 0, 0]}>
+                  {stageChartData.map((entry) => (
+                    <Cell key={entry.key} fill={entry.fill} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </GlassCard>
+
+        {/* Daily Trend */}
+        <GlassCard className="p-4">
+          <h3 className="text-sm font-bold text-primary flex items-center gap-2 mb-3">
+            <TrendingUp size={15} className="text-emerald-500" />
+            Daily Lead Trend (Created vs Won)
+          </h3>
+          <div className="h-[220px]">
+            {trendChartData.length === 0 ? (
+              <div className="h-full flex items-center justify-center text-xs text-muted">No trend data in range</div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={trendChartData} margin={{ top: 5, right: 10, left: -15, bottom: 5 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.15)" />
+                  <XAxis dataKey="date" tick={{ fontSize: 10, fill: '#94a3b8' }} tickFormatter={(v) => String(v).slice(5)} />
+                  <YAxis tick={{ fontSize: 10, fill: '#94a3b8' }} allowDecimals={false} />
+                  <Tooltip contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', fontSize: 11 }} />
+                  <Legend wrapperStyle={{ fontSize: 10 }} />
+                  <Area type="monotone" dataKey="created" name="Created" stroke="#3b82f6" fill="#3b82f6" fillOpacity={0.2} />
+                  <Area type="monotone" dataKey="won" name="Won" stroke="#10b981" fill="#10b981" fillOpacity={0.3} />
+                </AreaChart>
+              </ResponsiveContainer>
+            )}
+          </div>
+        </GlassCard>
+
+        {/* Source Breakdown */}
+        <GlassCard className="p-4">
+          <h3 className="text-sm font-bold text-primary flex items-center gap-2 mb-3">
+            <Flame size={15} className="text-purple-500" />
+            Lead Sources
+          </h3>
+          <div className="h-[220px] flex items-center">
+            {sourceChartData.length === 0 ? (
+              <div className="w-full text-center text-xs text-muted">No source data</div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={sourceChartData}
+                    dataKey="count"
+                    nameKey="name"
+                    cx="50%"
+                    cy="50%"
+                    innerRadius={45}
+                    outerRadius={75}
+                    paddingAngle={2}
+                  >
+                    {sourceChartData.map((_, idx) => (
+                      <Cell key={idx} fill={PIE_COLORS[idx % PIE_COLORS.length]} />
+                    ))}
+                  </Pie>
+                  <Tooltip contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', fontSize: 11 }} />
+                  <Legend wrapperStyle={{ fontSize: 10 }} />
+                </PieChart>
+              </ResponsiveContainer>
+            )}
+          </div>
+        </GlassCard>
+      </div>
+
+      {/* User-wise Summary & Aging Analysis */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        {/* User-wise Summary */}
+        <GlassCard className="p-4 lg:col-span-2">
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="text-sm font-bold text-primary flex items-center gap-2">
+              <Users size={16} className="text-blue-500" />
+              User-wise Performance Summary
+            </h3>
+            <span className="text-xs text-muted">{userSummary.length} users (click row to filter)</span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b border-theme-subtle text-muted text-left">
+                  <th className="py-2 pr-3 font-semibold">User</th>
+                  <th className="py-2 px-2 text-right font-semibold">Total</th>
+                  <th className="py-2 px-2 text-right font-semibold text-emerald-500">Won</th>
+                  <th className="py-2 px-2 text-right font-semibold text-amber-500">Pending</th>
+                  <th className="py-2 px-2 text-right font-semibold text-rose-500">Lost</th>
+                  <th className="py-2 px-2 text-right font-semibold text-orange-500">Stale</th>
+                  <th className="py-2 px-2 text-right font-semibold">Win %</th>
+                  <th className="py-2 pl-2 text-right font-semibold">Pending Value</th>
+                  <th className="py-2 pl-2 text-right font-semibold">Won Value</th>
+                  <th className="py-2 pl-2 text-right font-semibold">Avg Age</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-theme-subtle/50">
+                {userSummary.length === 0 ? (
+                  <tr>
+                    <td colSpan={10} className="py-6 text-center text-muted">
+                      No leads found for the selected filters.
+                    </td>
+                  </tr>
+                ) : (
+                  userSummary.map((row) => {
+                    const closed = row.won + row.lost
+                    const rate = closed > 0 ? Math.round((row.won / closed) * 100) : 0
+                    const avg = row.total > 0 ? Math.round(row.totalAge / row.total) : 0
+                    return (
+                      <tr
+                        key={row.user}
+                        onClick={() => setSelectedUser(selectedUser === row.user ? 'all' : row.user)}
+                        className={`hover:bg-surface2/60 cursor-pointer transition-colors ${
+                          selectedUser === row.user ? 'bg-blue-500/10' : ''
+                        }`}
+                      >
+                        <td className="py-2 pr-3 font-medium text-primary">{row.user}</td>
+                        <td className="py-2 px-2 text-right font-mono">{row.total}</td>
+                        <td className="py-2 px-2 text-right font-mono text-emerald-500 font-semibold">{row.won}</td>
+                        <td className="py-2 px-2 text-right font-mono text-amber-500 font-semibold">{row.pending}</td>
+                        <td className="py-2 px-2 text-right font-mono text-rose-500">{row.lost}</td>
+                        <td className="py-2 px-2 text-right font-mono text-orange-500">{row.stale}</td>
+                        <td className="py-2 px-2 text-right font-mono">{rate}%</td>
+                        <td className="py-2 pl-2 text-right font-mono text-secondary">
+                          {formatCurrency(row.pendingValue, false, currency)}
+                        </td>
+                        <td className="py-2 pl-2 text-right font-mono font-semibold text-primary">
+                          {formatCurrency(row.wonValue, false, currency)}
+                        </td>
+                        <td className="py-2 pl-2 text-right font-mono text-muted">{avg}d</td>
+                      </tr>
+                    )
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </GlassCard>
+
+        {/* Pending Leads Aging */}
+        <GlassCard className="p-4">
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="text-sm font-bold text-primary flex items-center gap-2">
+              <Clock size={16} className="text-amber-500" />
+              Pending Leads Aging
+            </h3>
+            {agingFilter !== 'all' && (
+              <button
+                onClick={() => setAgingFilter('all')}
+                className="text-[11px] text-blue-500 hover:underline cursor-pointer"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+          <div className="space-y-2.5">
+            {(Object.keys(agingBuckets) as Exclude<AgingBucket, 'all'>[]).map((key) => {
+              const b = agingBuckets[key]
+              const pct = kpis.pendingCount > 0 ? Math.round((b.count / kpis.pendingCount) * 100) : 0
+              const isSelected = agingFilter === key
+              return (
+                <div
+                  key={key}
+                  onClick={() => setAgingFilter(isSelected ? 'all' : key)}
+                  className={`p-2.5 border transition-colors cursor-pointer ${
+                    isSelected
+                      ? 'border-amber-500 bg-amber-500/10'
+                      : 'border-theme-subtle hover:bg-surface2/50'
+                  }`}
+                >
+                  <div className="flex items-center justify-between text-xs mb-1">
+                    <span className="font-semibold text-primary">{b.label}</span>
+                    <span className="font-mono text-secondary">
+                      {b.count} leads ({pct}%) · {formatCurrency(b.value, false, currency)}
+                    </span>
+                  </div>
+                  <div className="w-full h-1.5 bg-surface2 overflow-hidden">
+                    <div
+                      className={`h-full ${
+                        key === '60+'
+                          ? 'bg-rose-500'
+                          : key === '31-60'
+                          ? 'bg-orange-500'
+                          : key === '15-30'
+                          ? 'bg-amber-500'
+                          : 'bg-blue-500'
+                      }`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </GlassCard>
+      </div>
 
       {/* Company-wise Quoted Leads & Quotations (No Sales Order) — CRM Manager Follow-up Hub */}
       <GlassCard className="p-5">
@@ -913,7 +1261,7 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
             No open quotations without a Sales Order match the current filters.
           </div>
         ) : (
-          <div className="space-y-2.5 max-h-[540px] overflow-y-auto pr-1">
+          <div className="space-y-2.5">
             {/* Sortable Column Header */}
             <div className="sticky top-0 z-10 flex items-center justify-between gap-2 px-3.5 py-2 bg-surface border border-theme-subtle rounded-md text-[10px] font-bold uppercase tracking-wider text-muted">
               <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -968,7 +1316,7 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
               </div>
             </div>
 
-            {companyWiseUnconverted.map((group) => {
+            {companyWiseUnconverted.slice((companyPage - 1) * companyPageSize, companyPage * companyPageSize).map((group) => {
               const isExpanded = expandedCompanies[group.key] !== false;
               const primaryQuote = group.quotations[0];
 
@@ -1167,6 +1515,20 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
                 </div>
               );
             })}
+            <div className="pt-3 border-t border-theme-subtle">
+              <Pagination
+                currentPage={companyPage}
+                totalItems={companyWiseUnconverted.length}
+                pageSize={companyPageSize}
+                onPageChange={setCompanyPage}
+                onPageSizeChange={(sz) => {
+                  setCompanyPageSize(sz)
+                  setCompanyPage(1)
+                }}
+                pageSizeOptions={[15, 25, 50, 100]}
+                itemLabel="companies"
+              />
+            </div>
           </div>
         )}
       </GlassCard>
