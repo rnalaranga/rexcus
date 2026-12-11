@@ -585,7 +585,56 @@ export const CreateSalesOrderModal: React.FC<CreateSalesOrderModalProps> = ({
     );
   }, [quotationData, formData.taxProfileId, formData.vatAmount, formData.taxAmount]);
 
-  const isMissingVatCert = Boolean(isVatSeparateQuotation && !vatCertificate);
+  // Existing customer check: if this customer already has at least one prior non-cancelled Sales Order, skip requesting VAT Certificate
+  const hasExistingCustomerSalesOrder = useMemo(() => {
+    if (!allOrders || allOrders.length === 0) return false;
+    const { group, quotation } = quotationData || {};
+    const qLeadId = group?.leadId || quotation?.leadId;
+    const lead = leads.find((l: any) => l.id === qLeadId);
+
+    const idCandidates = new Set(
+      [
+        matchedCustomer?.id,
+        formData.customerId,
+        qLeadId,
+        (lead as any)?.customerId,
+      ]
+        .map((v: any) => String(v || '').trim())
+        .filter(Boolean)
+    );
+
+    const normName = (v: any) => String(v || '').trim().replace(/\s+/g, ' ').toLowerCase();
+    const nameCandidates = new Set(
+      [
+        matchedCustomer?.company,
+        matchedCustomer?.name,
+        formData.customerCompany,
+        formData.customerName,
+        group?.clientCompany,
+        group?.clientName,
+        group?.leadCompany,
+        group?.leadName,
+      ]
+        .map(normName)
+        .filter(Boolean)
+    );
+
+    return allOrders.some((ord: any) => {
+      const st = String(ord.status || '').trim().toLowerCase();
+      if (st === 'cancelled') return false;
+      const ordCustId = String(ord.customerId || '').trim();
+      const ordLeadId = String(ord.leadId || '').trim();
+      if ((ordCustId && idCandidates.has(ordCustId)) || (ordLeadId && idCandidates.has(ordLeadId))) {
+        return true;
+      }
+      const ordComp = normName(ord.customerCompany);
+      const ordName = normName(ord.customerName);
+      return Boolean((ordComp && nameCandidates.has(ordComp)) || (ordName && nameCandidates.has(ordName)));
+    });
+  }, [allOrders, quotationData, leads, matchedCustomer, formData.customerId, formData.customerCompany, formData.customerName]);
+
+  const requiresVatCertificate = Boolean(isVatSeparateQuotation && !hasExistingCustomerSalesOrder);
+  const isMissingVatCert = Boolean(requiresVatCertificate && !vatCertificate);
   const requiresFinanceApproval = Boolean(
     (isAdvanceMissing && !(isAdminOnly && adminOverrideWaiver && advanceMode === 'responsibility')) ||
     isMissingVatCert
@@ -1136,7 +1185,7 @@ export const CreateSalesOrderModal: React.FC<CreateSalesOrderModalProps> = ({
       return;
     }
 
-    if (isVatSeparateQuotation && !vatCertificate && !proceedWithoutVatCert) {
+    if (requiresVatCertificate && !vatCertificate && !proceedWithoutVatCert) {
       toast('This quotation has separate VAT. Please upload the Customer VAT Certificate OR select "Proceed Without VAT Certificate" (requires Finance Approval).', 'error');
       return;
     }
@@ -2106,8 +2155,8 @@ export const CreateSalesOrderModal: React.FC<CreateSalesOrderModalProps> = ({
               </div>
             )}
 
-            {/* VAT Certificate Upload & Scan (Required for VAT-Separate Quotations) */}
-            {isVatSeparateQuotation && (
+            {/* VAT Certificate Upload & Scan (Required only for first-time / no-prior-SO customers on VAT-Separate Quotations) */}
+            {requiresVatCertificate && (
               <div className="mt-3 p-3 border border-dashed border-emerald-500/45 bg-emerald-500/5 space-y-2.5 animate-fade-in">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
