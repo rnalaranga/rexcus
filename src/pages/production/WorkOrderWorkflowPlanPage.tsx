@@ -23,7 +23,8 @@ import {
   Save,
   Rows3,
   Clock,
-  CalendarDays,
+  Timer,
+  Sparkles,
   Info,
   Search,
 } from 'lucide-react';
@@ -31,6 +32,7 @@ import {
   fetchWorkOrderById,
   fetchWorkOrders,
   fetchQuotations,
+  fetchFinishedGoodsOrders,
   adjustWorkOrderFullBom,
 } from '@/lib/api';
 import { useMachiningOperations } from '@/hooks/useData';
@@ -86,12 +88,25 @@ type DisplayRow =
   | { kind: 'summary'; key: string; name: string; start: number; end: number }
   | { kind: 'task'; key: string; task: ScheduledTask };
 
-const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const SHIFT_START = 8;
 const ROW_H = 32;
 const HEADER_H = 56;
 const BAR_H = 16;
+
+const formatJobTime = (hrs: number): string => {
+  const totalMins = Math.max(0, Math.round(hrs * 60));
+  const h = Math.floor(totalMins / 60);
+  const m = totalMins % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+};
+
+const formatDurationReadable = (hrs: number): string => {
+  const totalMins = Math.max(0, Math.round(hrs * 60));
+  const h = Math.floor(totalMins / 60);
+  const m = totalMins % 60;
+  if (h > 0 && m > 0) return `${h}h ${m}m`;
+  if (h > 0) return `${h}h`;
+  return `${m}m`;
+};
 
 const parsePredecessors = (raw: string, currentTaskNo: number): number[] => {
   if (!raw || !raw.trim()) return [];
@@ -256,18 +271,6 @@ const OperationAutocomplete: React.FC<{
   );
 };
 
-/** Convert a working-day index to a calendar date (Sundays are skipped). */
-const dateForWorkDay = (start: Date, workDay: number): Date => {
-  const d = new Date(start.getFullYear(), start.getMonth(), start.getDate());
-  while (d.getDay() === 0) d.setDate(d.getDate() + 1);
-  let left = workDay;
-  while (left > 0) {
-    d.setDate(d.getDate() + 1);
-    if (d.getDay() !== 0) left--;
-  }
-  return d;
-};
-
 export const WorkOrderWorkflowPlanPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -281,22 +284,21 @@ export const WorkOrderWorkflowPlanPage: React.FC = () => {
 
   const [workOrder, setWorkOrder] = useState<any>(null);
   const [quotations, setQuotations] = useState<any[]>([]);
+  const [salesOrders, setSalesOrders] = useState<any[]>([]);
   const [machineries, setMachineries] = useState<any[]>([]);
   const [parts, setParts] = useState<any[]>([]);
   const [tasks, setTasks] = useState<GanttTask[]>([]);
+  const [autoLoadedBanner, setAutoLoadedBanner] = useState<string | null>(null);
 
-  const [projectStartDate, setProjectStartDate] = useState<string>(() =>
-    new Date().toISOString().slice(0, 10)
-  );
-  const [hoursPerDay, setHoursPerDay] = useState<number>(8);
-  const [zoomMode, setZoomMode] = useState<'hours' | 'days'>('hours');
-  const [pxPerHour, setPxPerHour] = useState<number>(96);
+  const [zoomMode, setZoomMode] = useState<'hours' | 'detailed'>('hours');
+  const [pxPerHour, setPxPerHour] = useState<number>(110);
   const [showCritical, setShowCritical] = useState<boolean>(true);
   const [showSlack, setShowSlack] = useState<boolean>(true);
   const [showLabels, setShowLabels] = useState<boolean>(true);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [detailsOpen, setDetailsOpen] = useState<boolean>(true);
-  const [tableWidth, setTableWidth] = useState<number>(700);
+  const [tableWidth, setTableWidth] = useState<number>(680);
+  const initializedWoKeyRef = useRef<string | null>(null);
 
   const notify = (type: 'success' | 'error', text: string) => {
     setToastMsg({ type, text });
@@ -306,6 +308,7 @@ export const WorkOrderWorkflowPlanPage: React.FC = () => {
   /* ── DATA LOADING ───────────────────────────────────────────────────────── */
   useEffect(() => {
     if (!id) return;
+    initializedWoKeyRef.current = null;
     setLoading(true);
     Promise.all([
       fetchWorkOrderById(id).catch(async () => {
@@ -313,23 +316,193 @@ export const WorkOrderWorkflowPlanPage: React.FC = () => {
         return list.find((w: any) => w.id === id || w.orderNo === id) || null;
       }),
       fetchQuotations().catch(() => []),
+      fetchFinishedGoodsOrders().catch(() => []),
       fetch(`${API_URL}/production/machineries`)
         .then((r) => r.json())
         .catch(() => []),
     ])
-      .then(([woRes, quotesRes, machsRes]) => {
+      .then(([woRes, quotesRes, ordersRes, machsRes]) => {
         setWorkOrder(woRes);
         setQuotations(Array.isArray(quotesRes) ? quotesRes : []);
+        setSalesOrders(Array.isArray(ordersRes) ? ordersRes : []);
         setMachineries(Array.isArray(machsRes) ? machsRes : []);
-        if (woRes?.plannedStartDate) {
-          setProjectStartDate(String(woRes.plannedStartDate).slice(0, 10));
-        }
       })
       .finally(() => setLoading(false));
   }, [id]);
 
+  const processCatalog = useMemo(() => {
+    const map = new Map<string, { name: string; rate: number }>();
+    DEFAULT_PROCESS_OPTIONS.forEach((p) => map.set(p.name, p));
+    if (Array.isArray(rawOperations)) {
+      rawOperations.forEach((op: any) => {
+        if (op?.name) map.set(op.name, { name: op.name, rate: Number(op.hrRate || op.rate || 1500) });
+      });
+    }
+    return Array.from(map.values());
+  }, [rawOperations]);
+
+  const linkedSalesOrder = useMemo(() => {
+    if (!workOrder || !salesOrders.length) return null;
+    const woSoNo = String(workOrder.salesOrderNo || workOrder.orderNo || '').replace(/^WO-/i, '').trim().toLowerCase();
+    return salesOrders.find((so: any) => {
+      const soNo = String(so.orderNo || '').trim().toLowerCase();
+      const soId = String(so.id || '').trim().toLowerCase();
+      return (woSoNo && (soNo === woSoNo || soId === woSoNo)) ||
+        (workOrder.salesOrderId && String(workOrder.salesOrderId) === String(so.id));
+    }) || null;
+  }, [workOrder, salesOrders]);
+
+  const linkedQuote = useMemo(() => {
+    if (!workOrder || !quotations.length) return null;
+    const woQuoteId = String(workOrder.quoteId || workOrder.sourceQuoteId || linkedSalesOrder?.quoteId || '').trim().toLowerCase();
+    const woQuoNo = String(workOrder.quotationNo || workOrder.sourceQuoteNo || linkedSalesOrder?.quotationNo || '').trim().toLowerCase();
+    const woTitle = String(workOrder.title || '').trim().toLowerCase();
+
+    return quotations.find((q: any) => {
+      let qData: any = {};
+      try {
+        qData = typeof q.data === 'string' ? JSON.parse(q.data || '{}') : (q.data || {});
+      } catch {}
+      const qId = String(q.id || '').trim().toLowerCase();
+      const qQuoNo = String(q.quotationNo || qData.quotationNo || '').trim().toLowerCase();
+      const qDocNo = String(q.docNo || qData.docNo || '').trim().toLowerCase();
+
+      if (woQuoteId && (qId === woQuoteId || qQuoNo === woQuoteId || qDocNo === woQuoteId)) return true;
+      if (woQuoNo && (qQuoNo === woQuoNo || qDocNo === woQuoNo || qId === woQuoNo)) return true;
+      if (qQuoNo && qQuoNo.length >= 3 && woTitle.includes(qQuoNo)) return true;
+      return false;
+    }) || null;
+  }, [workOrder, quotations, linkedSalesOrder]);
+
+  const extractQuotedTasksFromBoms = useCallback(
+    (sourceBoms: any[], parsedPartsList: any[]): GanttTask[] => {
+      if (!Array.isArray(sourceBoms) || sourceBoms.length === 0) return [];
+
+      // Canonical workshop process order from Machining Operations master (fallback to DEFAULT_PROCESS_OPTIONS)
+      const seqOrder = new Map<string, number>();
+      if (Array.isArray(rawOperations) && rawOperations.length > 0) {
+        rawOperations.forEach((op: any, i: number) => {
+          if (op?.name) seqOrder.set(String(op.name).trim().toLowerCase(), i);
+        });
+      }
+      DEFAULT_PROCESS_OPTIONS.forEach((op, i) => {
+        const k = op.name.trim().toLowerCase();
+        if (!seqOrder.has(k)) seqOrder.set(k, 1000 + i);
+      });
+
+      const matchMachineryForOp = (opName: string) => {
+        const n = opName.toLowerCase();
+        if (!machineries.length) return null;
+        return (
+          machineries.find((m: any) => {
+            const mn = String(m.name || '').toLowerCase();
+            const mt = String(m.type || '').toLowerCase();
+            if (n.includes('cnc') && n.includes('lathe') && (mn.includes('cnc') || mt.includes('cnc')) && (mn.includes('lathe') || mt.includes('lathe') || mn.includes('turn'))) return true;
+            if (n.includes('cnc') && n.includes('mill') && (mn.includes('cnc') || mt.includes('cnc')) && (mn.includes('mill') || mn.includes('vmc'))) return true;
+            if ((n.includes('lathe') || n.includes('turn')) && !n.includes('cnc') && (mn.includes('lathe') || mt.includes('lathe'))) return true;
+            if (n.includes('mill') && !n.includes('cnc') && (mn.includes('mill') || mt.includes('mill'))) return true;
+            if ((n.includes('drill') || n.includes('tap')) && (mn.includes('drill') || mt.includes('drill'))) return true;
+            if (n.includes('grind') && (mn.includes('grind') || mt.includes('grind'))) return true;
+            if (n.includes('weld') && (mn.includes('weld') || mt.includes('weld'))) return true;
+            if ((n.includes('saw') || n.includes('cut')) && (mn.includes('saw') || mn.includes('cut') || mt.includes('saw'))) return true;
+            if (n.includes('bor') && (mn.includes('bor') || mt.includes('bor'))) return true;
+            if (n.includes('slot') && (mn.includes('slot') || mt.includes('slot'))) return true;
+            return false;
+          }) || null
+        );
+      };
+
+      const built: GanttTask[] = [];
+      let taskSeq = 1;
+
+      sourceBoms.forEach((b: any, bIdx: number) => {
+        const partIdx = parsedPartsList.length > 1 ? Math.min(bIdx, parsedPartsList.length - 1) : 0;
+        const partMats = parsedPartsList[partIdx]?.materials || [];
+        const defaultMatRef = partMats[0]?.matNumber ? [partMats[0].matNumber] : [];
+
+        const opsForPart: Array<{ name: string; hrs: number; rate: number; machineId?: string; instruction?: string }> = [];
+
+        if (Array.isArray(b.machiningOps) && b.machiningOps.length > 0) {
+          b.machiningOps.forEach((op: any) => {
+            const hrs = Number(op.quoHr || op.estHr || op.plannedHours || op.setTime || 0);
+            const rawName = String(op.procName || op.operationName || '').replace(/^Step \d+:\s*/i, '').replace(/\s*\[[^\]]+\]\s*$/i, '').trim();
+            if (hrs > 0 && rawName) {
+              const catMatch = processCatalog.find((p) => p.name.toLowerCase() === rawName.toLowerCase());
+              const rawRate = Number(op.hrRate || op.hourlyMachineRate || op.rate || 0);
+              opsForPart.push({
+                name: rawName,
+                hrs,
+                rate: rawRate > 50 ? rawRate : (catMatch?.rate || 1500),
+                machineId: op.machineId || '',
+                instruction: op.instruction || '',
+              });
+            }
+          });
+        } else if (b.procState && typeof b.procState === 'object') {
+          const entries = Object.entries(b.procState)
+            .map(([procName, st]: [string, any], keyIdx) => {
+              const quoHr = Number(st?.quoHr || 0);
+              const estHr = Number(st?.estHr || 0);
+              const setTime = Number(st?.setTime || 0);
+              const hrs = quoHr > 0 ? quoHr : (estHr > 0 ? estHr : setTime);
+              const catMatch = processCatalog.find((p) => p.name.toLowerCase() === procName.trim().toLowerCase());
+              const rawRate = Number(st?.hrRate || st?.rate || 0);
+              const orderRank = seqOrder.has(procName.trim().toLowerCase())
+                ? seqOrder.get(procName.trim().toLowerCase())!
+                : 5000 + keyIdx;
+              return {
+                procName: procName.trim(),
+                hrs,
+                rate: rawRate > 50 ? rawRate : (catMatch?.rate || 1500),
+                orderRank,
+                keyIdx,
+              };
+            })
+            .filter((x) => x.hrs > 0)
+            .sort((a, b) => a.orderRank - b.orderRank || a.keyIdx - b.keyIdx);
+
+          entries.forEach((e) => {
+            opsForPart.push({ name: e.procName, hrs: e.hrs, rate: e.rate });
+          });
+        }
+
+        opsForPart.forEach((op) => {
+          const mins = Math.round(op.hrs * 60);
+          const useMins = op.hrs < 1 && mins >= 5;
+          const matchedMach = op.machineId
+            ? machineries.find((m: any) => String(m.id) === String(op.machineId))
+            : matchMachineryForOp(op.name);
+
+          built.push({
+            id: `qtask-${Date.now()}-${taskSeq}`,
+            taskNo: taskSeq,
+            partIndex: partIdx,
+            processName: op.name,
+            materialRefs: defaultMatRef,
+            pieceNote: b.title || '',
+            machineId: matchedMach?.id ? String(matchedMach.id) : (op.machineId || ''),
+            machineName: matchedMach?.name || '',
+            durationValue: useMins ? mins : Number(op.hrs.toFixed(2)),
+            durationUnit: useMins ? 'mins' : 'hrs',
+            predecessors: taskSeq > 1 ? String(taskSeq - 1) : '',
+            hourlyRate: op.rate,
+            instruction: op.instruction || '',
+          });
+          taskSeq++;
+        });
+      });
+
+      return built;
+    },
+    [rawOperations, machineries, processCatalog]
+  );
+
   useEffect(() => {
-    if (!workOrder) return;
+    if (!workOrder || dirty) return;
+    const opsCount = Array.isArray(rawOperations) ? rawOperations.length : 0;
+    const woInitKey = `${workOrder.id}::${linkedQuote?.id || 'noq'}::${machineries.length}::${opsCount}`;
+    if (initializedWoKeyRef.current === woInitKey) return;
+    initializedWoKeyRef.current = woInitKey;
 
     let rawBom: any[] = [];
     try {
@@ -366,6 +539,7 @@ export const WorkOrderWorkflowPlanPage: React.FC = () => {
           qty: Number(b.qty || 1),
           materials: mats,
           machiningOps: b.machiningOps || [],
+          procState: b.procState || undefined,
         };
       });
     } else if (Array.isArray(rawBom) && rawBom.length > 0) {
@@ -406,9 +580,41 @@ export const WorkOrderWorkflowPlanPage: React.FC = () => {
     parsedParts.forEach((p, pIdx) => {
       (p.machiningOps || []).forEach((op: any) => embeddedOps.push({ ...op, partIndex: pIdx }));
     });
-
     const sourceOps = woOps.length > 0 ? woOps : embeddedOps;
-    if (sourceOps.length > 0) {
+
+    const isPlaceholderOps =
+      sourceOps.length === 0 ||
+      (sourceOps.length === 1 &&
+        /precision fabrication|custom machining|order material/i.test(
+          String(sourceOps[0]?.procName || sourceOps[0]?.operationName || '')
+        ));
+
+    // Resolve Quoted Machine Hours in sequence from linked Quotation (procState / machiningOps)
+    let quoteBoms: any[] = [];
+    if (linkedQuote) {
+      try {
+        const qData = typeof linkedQuote.data === 'string' ? JSON.parse(linkedQuote.data || '{}') : (linkedQuote.data || {});
+        if (Array.isArray(qData.boms)) quoteBoms = qData.boms;
+      } catch {}
+    }
+    if (quoteBoms.length === 0 && Array.isArray(workOrder.originalBomSnapshot)) {
+      quoteBoms = workOrder.originalBomSnapshot;
+    }
+
+    const quotedTasks = extractQuotedTasksFromBoms(quoteBoms, parsedParts);
+
+    // Auto-populate sequential quoted machine hours when workflow hasn't been custom-saved yet OR only holds placeholder ops
+    if ((!workOrder.workflowPlanned || isPlaceholderOps) && quotedTasks.length > 0) {
+      setTasks(quotedTasks);
+      if (quotedTasks[0]) setSelectedTaskId(quotedTasks[0].id);
+      setAutoLoadedBanner(
+        `Auto-loaded ${quotedTasks.length} quoted operation${quotedTasks.length > 1 ? 's' : ''} in sequence from ${linkedQuote?.quotationNo || linkedQuote?.docNo || 'Quotation'}`
+      );
+      setDirty(false);
+      return;
+    }
+
+    if (sourceOps.length > 0 && !isPlaceholderOps) {
       const built: GanttTask[] = sourceOps.map((op: any, idx: number) => {
         const hrs = Number(op.plannedHours || op.estHr || op.quoHr || 1);
         const durMins = Math.round(hrs * 60);
@@ -456,6 +662,7 @@ export const WorkOrderWorkflowPlanPage: React.FC = () => {
       });
       setTasks(built);
       if (built[0]) setSelectedTaskId(built[0].id);
+      setAutoLoadedBanner(null);
     } else {
       const first: GanttTask = {
         id: `task-${Date.now()}-0`,
@@ -473,48 +680,70 @@ export const WorkOrderWorkflowPlanPage: React.FC = () => {
       };
       setTasks([first]);
       setSelectedTaskId(first.id);
+      setAutoLoadedBanner(null);
     }
     setDirty(false);
-  }, [workOrder]);
+  }, [workOrder, linkedQuote, machineries, extractQuotedTasksFromBoms]);
 
-  const allMaterials = useMemo(() => {
-    const list: any[] = [];
-    parts.forEach((p) => (p.materials || []).forEach((m: any) => list.push(m)));
-    return list;
-  }, [parts]);
-
-  const processCatalog = useMemo(() => {
-    const map = new Map<string, { name: string; rate: number }>();
-    DEFAULT_PROCESS_OPTIONS.forEach((p) => map.set(p.name, p));
-    if (Array.isArray(rawOperations)) {
-      rawOperations.forEach((op: any) => {
-        if (op?.name) map.set(op.name, { name: op.name, rate: Number(op.hrRate || op.rate || 1500) });
-      });
+  const quotedTasksPreview = useMemo(() => {
+    let quoteBoms: any[] = [];
+    if (linkedQuote) {
+      try {
+        const qData = typeof linkedQuote.data === 'string' ? JSON.parse(linkedQuote.data || '{}') : (linkedQuote.data || {});
+        if (Array.isArray(qData.boms)) quoteBoms = qData.boms;
+      } catch {}
     }
-    return Array.from(map.values());
-  }, [rawOperations]);
+    if (quoteBoms.length === 0 && Array.isArray(workOrder?.originalBomSnapshot)) {
+      quoteBoms = workOrder.originalBomSnapshot;
+    }
+    return extractQuotedTasksFromBoms(quoteBoms, parts);
+  }, [linkedQuote, workOrder, parts, extractQuotedTasksFromBoms]);
+
+  const handleLoadQuotedSequence = () => {
+    if (quotedTasksPreview.length === 0) {
+      notify('error', 'No quoted machining hours found on the linked Quotation.');
+      return;
+    }
+    const freshTasks = quotedTasksPreview.map((t, i) => ({
+      ...t,
+      id: `qtask-${Date.now()}-${i + 1}`,
+      taskNo: i + 1,
+      predecessors: i > 0 ? String(i) : '',
+    }));
+    setTasks(freshTasks);
+    if (freshTasks[0]) setSelectedTaskId(freshTasks[0].id);
+    setDirty(true);
+    setAutoLoadedBanner(`Loaded ${freshTasks.length} quoted operations in exact sequence.`);
+    notify('success', `Loaded ${freshTasks.length} quoted operations in sequence.`);
+  };
 
   const quotedHours = useMemo(() => {
-    if (!workOrder || !quotations.length) return 0;
-    const q = quotations.find(
-      (item: any) =>
-        (workOrder.quoteId && String(item.id) === String(workOrder.quoteId)) ||
-        (workOrder.quotationNo && item.quotationNo === workOrder.quotationNo)
-    );
-    if (!q) return 0;
-    try {
-      const data = typeof q.data === 'string' ? JSON.parse(q.data || '{}') : q.data || {};
-      let sum = 0;
-      (data.boms || []).forEach((b: any) =>
-        (b.machiningOps || []).forEach((op: any) => {
-          sum += Number(op.estHr || op.quoHr || 0);
-        })
+    if (quotedTasksPreview.length > 0) {
+      return quotedTasksPreview.reduce(
+        (sum, t) => sum + (t.durationUnit === 'mins' ? t.durationValue / 60 : t.durationValue),
+        0
       );
+    }
+    if (!linkedQuote) return 0;
+    try {
+      const data = typeof linkedQuote.data === 'string' ? JSON.parse(linkedQuote.data || '{}') : linkedQuote.data || {};
+      let sum = 0;
+      (data.boms || []).forEach((b: any) => {
+        if (Array.isArray(b.machiningOps) && b.machiningOps.length > 0) {
+          b.machiningOps.forEach((op: any) => {
+            sum += Number(op.quoHr || op.estHr || 0);
+          });
+        } else if (b.procState && typeof b.procState === 'object') {
+          Object.values(b.procState).forEach((st: any) => {
+            sum += Number(st?.quoHr || st?.estHr || 0);
+          });
+        }
+      });
       return sum;
     } catch {
       return 0;
     }
-  }, [workOrder, quotations]);
+  }, [quotedTasksPreview, linkedQuote]);
 
   /* ── SCHEDULING ENGINE (Forward / Backward pass → Critical Path) ───────── */
   const schedule = useMemo(() => {
@@ -564,10 +793,9 @@ export const WorkOrderWorkflowPlanPage: React.FC = () => {
       tasks: numbered,
       span,
       work,
-      days: Math.max(1, Math.ceil(span / hoursPerDay)),
       criticalCount: numbered.filter((t) => t.isCritical).length,
     };
-  }, [tasks, hoursPerDay]);
+  }, [tasks]);
 
   /* ── DISPLAY ROWS (with summary rows when the WO has several parts) ────── */
   const displayRows = useMemo<DisplayRow[]>(() => {
@@ -598,6 +826,12 @@ export const WorkOrderWorkflowPlanPage: React.FC = () => {
     return m;
   }, [displayRows]);
 
+  const allMaterials = useMemo(() => {
+    const list: any[] = [];
+    parts.forEach((p) => (p.materials || []).forEach((m: any) => list.push(m)));
+    return list;
+  }, [parts]);
+
   /* ── TIMESCALE ──────────────────────────────────────────────────────────── */
   // Material ↔ workflow link health
   const matLinks = useMemo(() => {
@@ -614,40 +848,15 @@ export const WorkOrderWorkflowPlanPage: React.FC = () => {
     return { valid, usage, unlinked };
   }, [allMaterials, schedule.tasks]);
 
-  const px = zoomMode === 'hours' ? pxPerHour : Math.max(8, Math.round(pxPerHour / 4.5));
-  const totalDays = Math.max(3, schedule.days + 1);
-  const totalHours = totalDays * hoursPerDay;
-  const timelineWidth = totalHours * px;
-  const startDateObj = useMemo(() => new Date(`${projectStartDate}T00:00:00`), [projectStartDate]);
-
-  const dayInfo = useCallback(
-    (workDay: number) => {
-      const d = dateForWorkDay(startDateObj, workDay);
-      return {
-        label: `${WEEKDAYS[d.getDay()]} ${pad2(d.getDate())} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`,
-        short: `${WEEKDAYS[d.getDay()].slice(0, 1)} ${pad2(d.getDate())}`,
-        month: `${MONTHS[d.getMonth()]} ${d.getFullYear()}`,
-        date: d,
-      };
-    },
-    [startDateObj]
-  );
+  const px = zoomMode === 'detailed' ? Math.max(120, pxPerHour) : Math.max(48, pxPerHour);
+  const totalTimelineHours = Math.max(8, Math.ceil(schedule.span + 2));
+  const timelineWidth = totalTimelineHours * px;
+  const subSlicesPerHour = zoomMode === 'detailed' ? 4 : 2; // 15-min slices vs 30-min slices
+  const blockHours = 4; // top tier 4-hour block headers when in hours mode
 
   const stampLabel = useCallback(
-    (hrs: number, isFinish: boolean) => {
-      let dayIdx = Math.floor((hrs + 1e-6) / hoursPerDay);
-      let rem = hrs - dayIdx * hoursPerDay;
-      if (isFinish && rem < 1e-6 && hrs > 0) {
-        dayIdx -= 1;
-        rem = hoursPerDay;
-      }
-      const clock = SHIFT_START + rem;
-      const h = Math.floor(clock);
-      const m = Math.round((clock - h) * 60);
-      const d = dayInfo(dayIdx).date;
-      return `${WEEKDAYS[d.getDay()]} ${pad2(d.getDate())}/${pad2(d.getMonth() + 1)} ${pad2(h)}:${pad2(m)}`;
-    },
-    [hoursPerDay, dayInfo]
+    (hrs: number, _isFinish?: boolean) => formatJobTime(hrs),
+    []
   );
 
   const durationLabel = (t: GanttTask) =>
@@ -924,7 +1133,7 @@ export const WorkOrderWorkflowPlanPage: React.FC = () => {
     !workOrder.drawingsUploaded &&
     (!workOrder.attachments || workOrder.attachments.length === 0);
 
-  const COL = { id: 44, name: 230, dur: 92, start: 128, finish: 128, pred: 76, machine: 140, mat: 84 };
+  const COL = { id: 40, name: 230, dur: 90, start: 78, finish: 78, pred: 74, machine: 140, mat: 84 };
   const tableMinWidth = Object.values(COL).reduce((a, b) => a + b, 0);
   const gridHeight = displayRows.length * ROW_H;
 
@@ -1101,21 +1310,23 @@ export const WorkOrderWorkflowPlanPage: React.FC = () => {
           />
         </RibbonGroup>
 
-        <RibbonGroup label="Timescale">
+        <RibbonGroup label="Timescale (Time)">
           <RibbonBtn
             icon={Clock}
             label="Hours"
+            title="Show job timeline by hour & 30-min intervals"
             active={zoomMode === 'hours'}
             onClick={() => setZoomMode('hours')}
           />
           <RibbonBtn
-            icon={CalendarDays}
-            label="Days"
-            active={zoomMode === 'days'}
-            onClick={() => setZoomMode('days')}
+            icon={Timer}
+            label="15-Min"
+            title="Detailed 15-minute job timeline scale"
+            active={zoomMode === 'detailed'}
+            onClick={() => setZoomMode('detailed')}
           />
-          <RibbonBtn icon={ZoomIn} label="Zoom In" onClick={() => setPxPerHour((p) => Math.min(220, p + 16))} />
-          <RibbonBtn icon={ZoomOut} label="Zoom Out" onClick={() => setPxPerHour((p) => Math.max(40, p - 16))} />
+          <RibbonBtn icon={ZoomIn} label="Zoom In" onClick={() => setPxPerHour((p) => Math.min(260, p + 24))} />
+          <RibbonBtn icon={ZoomOut} label="Zoom Out" onClick={() => setPxPerHour((p) => Math.max(48, p - 24))} />
         </RibbonGroup>
 
         <RibbonGroup label="Format">
@@ -1129,35 +1340,45 @@ export const WorkOrderWorkflowPlanPage: React.FC = () => {
           <RibbonBtn icon={FileText} label="Labels" active={showLabels} onClick={() => setShowLabels((v) => !v)} />
         </RibbonGroup>
 
-        <RibbonGroup label="Project">
-          <div className="flex flex-col gap-1 text-[11px]">
-            <label className="flex items-center gap-1.5">
-              <span className="w-10 text-muted">Start</span>
-              <input
-                type="date"
-                value={projectStartDate}
-                onChange={(e) => {
-                  setProjectStartDate(e.target.value);
-                  setDirty(true);
-                }}
-                className="px-1.5 py-0.5 bg-surface2/60 border border-theme-subtle rounded font-mono text-primary outline-none"
-              />
-            </label>
-            <label className="flex items-center gap-1.5">
-              <span className="w-10 text-muted">Shift</span>
-              <select
-                value={hoursPerDay}
-                onChange={(e) => setHoursPerDay(Number(e.target.value))}
-                className="px-1.5 py-0.5 bg-surface2/60 border border-theme-subtle rounded font-mono text-primary outline-none"
-              >
-                <option value={8}>8 h / day</option>
-                <option value={10}>10 h / day</option>
-                <option value={12}>12 h / day</option>
-              </select>
-            </label>
+        <RibbonGroup label="Quotation Hours">
+          <RibbonBtn
+            icon={Sparkles}
+            label={quotedTasksPreview.length ? `Sync (${quotedTasksPreview.length})` : 'Sync Quote'}
+            tone="accent"
+            disabled={quotedTasksPreview.length === 0}
+            title={
+              quotedTasksPreview.length
+                ? `Auto-load ${quotedTasksPreview.length} quoted operations (${quotedHours.toFixed(2)} h) in sequence`
+                : 'No quoted machine hours found in linked Quotation'
+            }
+            onClick={handleLoadQuotedSequence}
+          />
+          <div className="flex flex-col gap-0.5 pl-1.5 text-[10.5px] font-mono">
+            <div className="text-muted">
+              Job Span: <strong className="text-primary">{formatDurationReadable(schedule.span)}</strong>
+            </div>
+            <div className="text-muted">
+              Quoted: <strong className="text-emerald-600 dark:text-emerald-400">{quotedHours.toFixed(2)} h</strong>
+            </div>
           </div>
         </RibbonGroup>
       </div>
+
+      {autoLoadedBanner && (
+        <div className="px-3 py-1.5 rounded bg-blue-500/10 border border-blue-500/30 flex items-center justify-between gap-2 text-[11px] text-blue-700 dark:text-blue-300">
+          <span className="flex items-center gap-1.5 font-semibold">
+            <Sparkles size={13} className="shrink-0" />
+            {autoLoadedBanner}
+          </span>
+          <button
+            type="button"
+            onClick={() => setAutoLoadedBanner(null)}
+            className="text-[10px] underline opacity-80 hover:opacity-100"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* ── MATERIAL LINKS STRIP ─────────────────────────────────────────── */}
       <div className="bg-surface border border-theme-subtle rounded px-3 py-2 flex flex-wrap items-center gap-2 text-[11px]">
@@ -1220,8 +1441,8 @@ export const WorkOrderWorkflowPlanPage: React.FC = () => {
                   <div style={{ width: COL.id }} className="px-2 pb-1.5 text-center border-r border-theme-subtle/60">ID</div>
                   <div style={{ width: COL.name }} className="px-2 pb-1.5 border-r border-theme-subtle/60">Task Name</div>
                   <div style={{ width: COL.dur }} className="px-2 pb-1.5 border-r border-theme-subtle/60">Duration</div>
-                  <div style={{ width: COL.start }} className="px-2 pb-1.5 border-r border-theme-subtle/60">Start</div>
-                  <div style={{ width: COL.finish }} className="px-2 pb-1.5 border-r border-theme-subtle/60">Finish</div>
+                  <div style={{ width: COL.start }} className="px-2 pb-1.5 border-r border-theme-subtle/60">Start (Time)</div>
+                  <div style={{ width: COL.finish }} className="px-2 pb-1.5 border-r border-theme-subtle/60">Finish (Time)</div>
                   <div style={{ width: COL.pred }} className="px-2 pb-1.5 border-r border-theme-subtle/60">Predecessors</div>
                   <div style={{ width: COL.machine }} className="px-2 pb-1.5 border-r border-theme-subtle/60">Resource (Machine)</div>
                   <div style={{ width: COL.mat }} className="px-2 pb-1.5">Material</div>
@@ -1390,61 +1611,62 @@ export const WorkOrderWorkflowPlanPage: React.FC = () => {
             {/* RIGHT: GANTT */}
             <div className="flex-1 overflow-x-auto bg-surface" style={{ minWidth: 0 }}>
               <div style={{ width: timelineWidth, minWidth: '100%' }} className="relative">
-                {/* two-tier timescale */}
+                {/* two-tier job-time timescale (no calendar dates) */}
                 <div
                   className="sticky top-0 z-20 bg-gradient-to-b from-surface to-surface2 border-b border-theme-subtle select-none"
                   style={{ height: HEADER_H }}
                 >
                   <div className="flex" style={{ height: HEADER_H / 2 }}>
-                    {zoomMode === 'hours'
-                      ? Array.from({ length: totalDays }).map((_, d) => (
+                    {zoomMode === 'detailed'
+                      ? Array.from({ length: totalTimelineHours }).map((_, h) => (
                           <div
-                            key={d}
-                            style={{ width: hoursPerDay * px }}
-                            className="shrink-0 px-2 flex items-center text-[11px] font-bold text-secondary border-r border-theme-subtle border-b border-theme-subtle/60 truncate"
+                            key={h}
+                            style={{ width: px }}
+                            className="shrink-0 px-2 flex items-center text-[11px] font-bold font-mono text-secondary border-r border-theme-subtle border-b border-theme-subtle/60 truncate"
                           >
-                            {dayInfo(d).label}
+                            {formatJobTime(h)} – {formatJobTime(h + 1)}
                           </div>
                         ))
-                      : (() => {
-                          const groups: { month: string; count: number }[] = [];
-                          for (let d = 0; d < totalDays; d++) {
-                            const m = dayInfo(d).month;
-                            const last = groups[groups.length - 1];
-                            if (last && last.month === m) last.count++;
-                            else groups.push({ month: m, count: 1 });
-                          }
-                          return groups.map((g, i) => (
+                      : Array.from({ length: Math.ceil(totalTimelineHours / blockHours) }).map((_, blkIdx) => {
+                          const startH = blkIdx * blockHours;
+                          const spanH = Math.min(blockHours, totalTimelineHours - startH);
+                          return (
                             <div
-                              key={i}
-                              style={{ width: g.count * hoursPerDay * px }}
-                              className="shrink-0 px-2 flex items-center text-[11px] font-bold text-secondary border-r border-theme-subtle border-b border-theme-subtle/60"
+                              key={blkIdx}
+                              style={{ width: spanH * px }}
+                              className="shrink-0 px-2 flex items-center text-[11px] font-bold font-mono text-secondary border-r border-theme-subtle border-b border-theme-subtle/60 truncate"
                             >
-                              {g.month}
+                              Job Time: {formatJobTime(startH)} – {formatJobTime(startH + spanH)}
                             </div>
-                          ));
-                        })()}
+                          );
+                        })}
                   </div>
                   <div className="flex" style={{ height: HEADER_H / 2 }}>
-                    {zoomMode === 'hours'
-                      ? Array.from({ length: totalHours }).map((_, h) => (
+                    {zoomMode === 'detailed'
+                      ? Array.from({ length: totalTimelineHours * subSlicesPerHour }).map((_, sliceIdx) => {
+                          const mins = (sliceIdx % subSlicesPerHour) * (60 / subSlicesPerHour);
+                          const isHourEnd = sliceIdx % subSlicesPerHour === subSlicesPerHour - 1;
+                          return (
+                            <div
+                              key={sliceIdx}
+                              style={{ width: px / subSlicesPerHour }}
+                              className={`shrink-0 flex items-center justify-center text-[10px] font-mono text-muted border-r ${
+                                isHourEnd ? 'border-theme-subtle font-semibold' : 'border-theme-subtle/35'
+                              }`}
+                            >
+                              :{String(mins).padStart(2, '0')}
+                            </div>
+                          );
+                        })
+                      : Array.from({ length: totalTimelineHours }).map((_, h) => (
                           <div
                             key={h}
                             style={{ width: px }}
                             className={`shrink-0 flex items-center justify-center text-[10px] font-mono text-muted border-r ${
-                              h % hoursPerDay === hoursPerDay - 1 ? 'border-theme-subtle' : 'border-theme-subtle/40'
+                              (h + 1) % blockHours === 0 ? 'border-theme-subtle font-semibold' : 'border-theme-subtle/40'
                             }`}
                           >
-                            {pad2(SHIFT_START + (h % hoursPerDay))}:00
-                          </div>
-                        ))
-                      : Array.from({ length: totalDays }).map((_, d) => (
-                          <div
-                            key={d}
-                            style={{ width: hoursPerDay * px }}
-                            className="shrink-0 flex items-center justify-center text-[10px] font-mono text-muted border-r border-theme-subtle/60"
-                          >
-                            {dayInfo(d).short}
+                            {formatJobTime(h)}
                           </div>
                         ))}
                   </div>
@@ -1454,21 +1676,23 @@ export const WorkOrderWorkflowPlanPage: React.FC = () => {
                 <div className="relative" style={{ height: gridHeight }}>
                   {/* gridlines */}
                   <div className="absolute inset-0 flex pointer-events-none">
-                    {zoomMode === 'hours'
-                      ? Array.from({ length: totalHours }).map((_, h) => (
+                    {zoomMode === 'detailed'
+                      ? Array.from({ length: totalTimelineHours * subSlicesPerHour }).map((_, sliceIdx) => (
+                          <div
+                            key={sliceIdx}
+                            style={{ width: px / subSlicesPerHour }}
+                            className={`shrink-0 h-full border-r ${
+                              sliceIdx % subSlicesPerHour === subSlicesPerHour - 1 ? 'border-theme-subtle/70' : 'border-theme-subtle/25'
+                            }`}
+                          />
+                        ))
+                      : Array.from({ length: totalTimelineHours }).map((_, h) => (
                           <div
                             key={h}
                             style={{ width: px }}
                             className={`shrink-0 h-full border-r ${
-                              h % hoursPerDay === hoursPerDay - 1 ? 'border-theme-subtle' : 'border-theme-subtle/30'
+                              (h + 1) % blockHours === 0 ? 'border-theme-subtle' : 'border-theme-subtle/30'
                             }`}
-                          />
-                        ))
-                      : Array.from({ length: totalDays }).map((_, d) => (
-                          <div
-                            key={d}
-                            style={{ width: hoursPerDay * px }}
-                            className="shrink-0 h-full border-r border-theme-subtle/50"
                           />
                         ))}
                   </div>
@@ -1715,16 +1939,16 @@ export const WorkOrderWorkflowPlanPage: React.FC = () => {
         {/* ── STATUS BAR ────────────────────────────────────────────────────── */}
         <div className="flex flex-wrap items-center gap-x-5 gap-y-1 px-3 py-1.5 border-t border-theme-subtle bg-slate-800 text-slate-100 text-[11px] font-mono">
           <span>Tasks: <strong>{schedule.tasks.length}</strong></span>
-          <span>Total Work: <strong>{schedule.work.toFixed(1)} h</strong></span>
+          <span>Total Work Time: <strong>{formatDurationReadable(schedule.work)} ({schedule.work.toFixed(2)} h)</strong></span>
           <span>
-            Project Duration: <strong>{schedule.span.toFixed(1)} h ({schedule.days} day{schedule.days > 1 ? 's' : ''})</strong>
+            Job Span: <strong>{formatDurationReadable(schedule.span)}</strong>
           </span>
           <span className="text-red-300">Critical Tasks: <strong>{schedule.criticalCount}</strong></span>
           <span className={matLinks.unlinked > 0 ? 'text-amber-300' : 'text-emerald-300'}>
             Tasks without material: <strong>{matLinks.unlinked}</strong>
           </span>
           <span>
-            Finish: <strong>{stampLabel(schedule.span, true)}</strong>
+            Finish Time: <strong>{stampLabel(schedule.span, true)}</strong>
           </span>
           {quotedHours > 0 && (
             <span className={schedule.work > quotedHours ? 'text-amber-300' : 'text-emerald-300'}>
