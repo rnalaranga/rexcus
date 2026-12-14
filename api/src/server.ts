@@ -7808,6 +7808,9 @@ app.post('/api/gate-passes', async (req, res) => {
 
 app.put('/api/gate-passes/:id', async (req, res) => {
   try {
+    if (!checkIsAdminUser(req)) {
+      return res.status(403).json({ error: 'Access denied: Only administrators are authorized to edit gate passes.' });
+    }
     const { id } = req.params;
     const data = { ...req.body };
     delete data.id;
@@ -11751,6 +11754,37 @@ app.post('/api/purchasing/bills', async (req, res) => {
       }
     }
 
+    // Duplicate Vendor Bill Prevention (same GRN or same normalized Supplier Invoice No)
+    if (data.grnId) {
+      const [dupGrn]: any = await db.query(
+        "SELECT id, invoiceNo FROM supplier_bills WHERE grnId = ? AND (status IS NULL OR LOWER(status) NOT IN ('cancelled', 'canceled', 'void')) LIMIT 1",
+        [data.grnId]
+      );
+      if (dupGrn && dupGrn.length > 0) {
+        return res.status(409).json({
+          error: `Duplicate Vendor Bill blocked: Bill ${dupGrn[0].id} (${dupGrn[0].invoiceNo || 'No Ref'}) already exists for GRN ${data.grnId}.`
+        });
+      }
+    }
+
+    if (data.supplierId && data.invoiceNo) {
+      const normInv = String(data.invoiceNo).replace(/[\s\-_/]+/g, '').toUpperCase();
+      if (normInv) {
+        const [supBills]: any = await db.query(
+          "SELECT id, invoiceNo FROM supplier_bills WHERE supplierId = ? AND invoiceNo IS NOT NULL AND invoiceNo != '' AND (status IS NULL OR LOWER(status) NOT IN ('cancelled', 'canceled', 'void'))",
+          [data.supplierId]
+        );
+        const dupInv = (supBills || []).find(
+          (b: any) => String(b.invoiceNo || '').replace(/[\s\-_/]+/g, '').toUpperCase() === normInv
+        );
+        if (dupInv) {
+          return res.status(409).json({
+            error: `Duplicate Vendor Bill blocked: Supplier already has bill ${dupInv.id} with invoice number "${dupInv.invoiceNo}".`
+          });
+        }
+      }
+    }
+
     // Sanitize datetime fields for MySQL DATETIME column
     const normalizeDateTime = (val: any) => {
       if (!val) return null;
@@ -11996,6 +12030,37 @@ app.put('/api/purchasing/bills/:id', async (req, res) => {
     for (const k of Object.keys(rawData)) {
       if (validCols.has(k) && k !== 'id') {
         data[k] = rawData[k];
+      }
+    }
+
+    // Duplicate Vendor Bill Prevention (same GRN or same normalized Supplier Invoice No)
+    if (data.grnId) {
+      const [dupGrn]: any = await db.query(
+        "SELECT id, invoiceNo FROM supplier_bills WHERE grnId = ? AND (status IS NULL OR LOWER(status) NOT IN ('cancelled', 'canceled', 'void')) LIMIT 1",
+        [data.grnId]
+      );
+      if (dupGrn && dupGrn.length > 0) {
+        return res.status(409).json({
+          error: `Duplicate Vendor Bill blocked: Bill ${dupGrn[0].id} (${dupGrn[0].invoiceNo || 'No Ref'}) already exists for GRN ${data.grnId}.`
+        });
+      }
+    }
+
+    if (data.supplierId && data.invoiceNo) {
+      const normInv = String(data.invoiceNo).replace(/[\s\-_/]+/g, '').toUpperCase();
+      if (normInv) {
+        const [supBills]: any = await db.query(
+          "SELECT id, invoiceNo FROM supplier_bills WHERE supplierId = ? AND invoiceNo IS NOT NULL AND invoiceNo != '' AND (status IS NULL OR LOWER(status) NOT IN ('cancelled', 'canceled', 'void'))",
+          [data.supplierId]
+        );
+        const dupInv = (supBills || []).find(
+          (b: any) => String(b.invoiceNo || '').replace(/[\s\-_/]+/g, '').toUpperCase() === normInv
+        );
+        if (dupInv) {
+          return res.status(409).json({
+            error: `Duplicate Vendor Bill blocked: Supplier already has bill ${dupInv.id} with invoice number "${dupInv.invoiceNo}".`
+          });
+        }
       }
     }
 
@@ -20524,23 +20589,52 @@ app.get('/api/finance/reports/aging', async (req, res) => {
       return res.json(Array.from(partyMap.values()));
     }
 
-    const query = `
+    const [rows]: any = await db.query(`
       SELECT 
         s.id as partyId,
         s.name as partyName,
         (COALESCE(SUM(l.debit), 0) - COALESCE(SUM(l.credit), 0) + COALESCE(s.openingBalance, 0)) as balance,
-        SUM(CASE WHEN DATEDIFF(NOW(), COALESCE(l.date, s.createdAt)) <= 30 THEN (COALESCE(l.debit, 0) - COALESCE(l.credit, 0)) ELSE 0 END) as 'bucket30',
-        SUM(CASE WHEN DATEDIFF(NOW(), COALESCE(l.date, s.createdAt)) BETWEEN 31 AND 60 THEN (COALESCE(l.debit, 0) - COALESCE(l.credit, 0)) ELSE 0 END) as 'bucket60',
-        SUM(CASE WHEN DATEDIFF(NOW(), COALESCE(l.date, s.createdAt)) BETWEEN 61 AND 90 THEN (COALESCE(l.debit, 0) - COALESCE(l.credit, 0)) ELSE 0 END) as 'bucket90',
-        (SUM(CASE WHEN DATEDIFF(NOW(), COALESCE(l.date, s.createdAt)) > 90 THEN (COALESCE(l.debit, 0) - COALESCE(l.credit, 0)) ELSE 0 END) + COALESCE(s.openingBalance, 0)) as 'bucket90plus'
+        COALESCE(SUM(l.credit), 0) as totalCredits,
+        SUM(CASE WHEN DATEDIFF(NOW(), COALESCE(l.date, s.createdAt)) <= 30 THEN COALESCE(l.debit, 0) ELSE 0 END) as raw30,
+        SUM(CASE WHEN DATEDIFF(NOW(), COALESCE(l.date, s.createdAt)) BETWEEN 31 AND 60 THEN COALESCE(l.debit, 0) ELSE 0 END) as raw60,
+        SUM(CASE WHEN DATEDIFF(NOW(), COALESCE(l.date, s.createdAt)) BETWEEN 61 AND 90 THEN COALESCE(l.debit, 0) ELSE 0 END) as raw90,
+        (SUM(CASE WHEN DATEDIFF(NOW(), COALESCE(l.date, s.createdAt)) > 90 THEN COALESCE(l.debit, 0) ELSE 0 END) + COALESCE(s.openingBalance, 0)) as raw90plus
       FROM suppliers s
       LEFT JOIN supplier_ledger l ON s.id = l.supplierId AND (l.type IS NULL OR l.type != 'advance')
       GROUP BY s.id, s.name, s.openingBalance, s.createdAt
-      HAVING balance > 0
-      `;
-    
-    const [rows] = await db.query(query);
-    res.json(rows);
+      HAVING balance > 0.01
+    `);
+
+    const fifoAged = (rows || []).map((r: any) => {
+      let remCredit = Math.max(0, Number(r.totalCredits || 0));
+      let b90p = Math.max(0, Number(r.raw90plus || 0));
+      let b90 = Math.max(0, Number(r.raw90 || 0));
+      let b60 = Math.max(0, Number(r.raw60 || 0));
+      let b30 = Math.max(0, Number(r.raw30 || 0));
+
+      const applyCredit = (amt: number) => {
+        const used = Math.min(amt, remCredit);
+        remCredit -= used;
+        return Math.round((amt - used) * 100) / 100;
+      };
+
+      b90p = applyCredit(b90p);
+      b90 = applyCredit(b90);
+      b60 = applyCredit(b60);
+      b30 = applyCredit(b30);
+
+      return {
+        partyId: r.partyId,
+        partyName: r.partyName,
+        balance: Math.round(Number(r.balance || 0) * 100) / 100,
+        bucket30: b30,
+        bucket60: b60,
+        bucket90: b90,
+        bucket90plus: b90p,
+      };
+    });
+
+    res.json(fifoAged);
   } catch (error) { res.status(500).json({ error: error.message }); }
 });
 

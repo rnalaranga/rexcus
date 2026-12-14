@@ -900,14 +900,16 @@ export const GatePassesHub: React.FC = () => {
                           >
                             Print Gate Pass
                           </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            icon={Edit3}
-                            onClick={() => openEditModal(gp)}
-                            className="text-xs text-muted hover:text-amber-600 hover:bg-amber-500/10 p-1.5 h-auto rounded-none transition-colors"
-                            title="Edit Dispatch Note / Quantities"
-                          />
+                          {isAdmin && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              icon={Edit3}
+                              onClick={() => openEditModal(gp)}
+                              className="text-xs text-muted hover:text-amber-600 hover:bg-amber-500/10 p-1.5 h-auto rounded-none transition-colors"
+                              title="Edit Dispatch Note / Quantities"
+                            />
+                          )}
                           {isAdmin && (
                             <Button
                               variant="ghost"
