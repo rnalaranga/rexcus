@@ -261,6 +261,45 @@ const MAPPING_SECTIONS: MappingSection[] = [
         defaultName: 'Retained Earnings / Share Capital'
       }
     ]
+  },
+  {
+    title: 'Credit & Debit Notes (Price Variance & Returns)',
+    icon: Receipt,
+    description: 'Default GL accounts auto-selected when issuing Credit Notes (C/N) or Debit Notes (D/N).',
+    fields: [
+      {
+        key: 'default_cn_sales_account_id',
+        label: 'C/N Sales (Sales Price Variance)',
+        description: 'Expense account debited for Credit Notes on Sales Invoices (Sales Price Variance).',
+        typeFilter: 'Expense',
+        defaultCode: '',
+        defaultName: 'Sales Price Variance'
+      },
+      {
+        key: 'default_dn_vendor_bill_account_id',
+        label: 'D/N Vendor Bill (Purchase Price Variance)',
+        description: 'Expense account credited for Debit Notes on Vendor Bills (Purchase Price Variance).',
+        typeFilter: 'Expense',
+        defaultCode: '',
+        defaultName: 'Purchase Price Variance'
+      },
+      {
+        key: 'default_dn_po_grn_account_id',
+        label: 'D/N PO / GRN (Inventory Return)',
+        description: 'Inventory asset account credited for Debit Notes on Purchase Orders or GRNs.',
+        typeFilter: 'Asset',
+        defaultCode: '1600',
+        defaultName: 'Inventory'
+      },
+      {
+        key: 'default_cn_so_account_id',
+        label: 'C/N Sales Order (Inventory Return)',
+        description: 'Inventory asset account debited for Credit Notes / returns on Sales Orders.',
+        typeFilter: 'Asset',
+        defaultCode: '1600',
+        defaultName: 'Inventory'
+      }
+    ]
   }
 ];
 

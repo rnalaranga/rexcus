@@ -82,6 +82,21 @@ export const CreditDebitNotesTab: React.FC = () => {
   const docDropdownRef = useRef<HTMLDivElement>(null);
 
   const [accountId, setAccountId] = useState('');
+
+  // Auto-select GL Account from Account Settings based on Note Type & Related Document Type
+  useEffect(() => {
+    const s = settings as Record<string, any>;
+    if (!s) return;
+    if (noteType === 'credit_note' && relatedDocType === 'Invoice' && s.default_cn_sales_account_id) {
+      setAccountId(s.default_cn_sales_account_id);
+    } else if (noteType === 'debit_note' && relatedDocType === 'Supplier Bill' && s.default_dn_vendor_bill_account_id) {
+      setAccountId(s.default_dn_vendor_bill_account_id);
+    } else if (noteType === 'debit_note' && (relatedDocType === 'Purchase Order' || relatedDocType === 'GRN') && s.default_dn_po_grn_account_id) {
+      setAccountId(s.default_dn_po_grn_account_id);
+    } else if (noteType === 'credit_note' && relatedDocType === 'Sales Order' && s.default_cn_so_account_id) {
+      setAccountId(s.default_cn_so_account_id);
+    }
+  }, [noteType, relatedDocType, settings]);
   const [lineItems, setLineItems] = useState<NoteLineItem[]>([
     { id: '1', description: '', qty: 1, unitPrice: 0, amount: 0 }
   ]);
