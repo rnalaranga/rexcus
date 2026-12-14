@@ -896,6 +896,11 @@ export const InvoiceBuilder: React.FC = () => {
             const jobItems = Array.isArray(job.items) && job.items.length > 0
               ? job.items
               : [{ itemName: job.itemName, modelNo: job.modelNo, serialNo: job.serialNo, qty: 1, findings: job.findings }];
+            const resolvedJobCost = Number(job.quotationAmount || 0) > 0
+              ? Number(job.quotationAmount)
+              : (Number(job.estimatedRepairCost || 0) > 0
+                  ? Number(job.estimatedRepairCost)
+                  : Number(job.inspectionFee || 0));
             const mappedItems = jobItems.map((it: any, idx: number) => {
               const descParts = [
                 `Service & Inspection: ${it.itemName || 'Equipment'}`,
@@ -907,7 +912,7 @@ export const InvoiceBuilder: React.FC = () => {
                 id: String(Date.now() + idx),
                 description: descParts.join(' | '),
                 qty: Number(it.qty || 1),
-                unitPrice: idx === 0 ? Number(job.inspectionFee || 0) : 0
+                unitPrice: idx === 0 ? resolvedJobCost : 0
               };
             });
             if (mappedItems.length > 0) setItems(mappedItems);

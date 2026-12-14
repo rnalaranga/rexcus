@@ -25262,16 +25262,15 @@ app.post('/api/production/service-jobs/:id/create-quotation', async (req, res) =
 
     await conn.query(
       `INSERT INTO quotations 
-       (id, quotationNo, date, data, totalAmount, type, status, createdByName, createdAt) 
-       VALUES (?, ?, ?, ?, ?, 'main', 'Draft', ?, ?)`,
+       (id, quotationNo, date, data, totalAmount, type, status, createdByName) 
+       VALUES (?, ?, ?, ?, ?, 'main', 'Draft', ?)`,
       [
         quoteId,
         quoteNo,
         now,
         JSON.stringify(quoteData),
         totalAmount,
-        req.body.createdBy || 'Workshop Estimator',
-        now
+        req.body.createdBy || 'Workshop Estimator'
       ]
     );
 

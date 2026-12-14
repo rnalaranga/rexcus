@@ -540,7 +540,12 @@ export const ServiceInspectionHub: React.FC = () => {
     const jobItems: ServiceJobItem[] = Array.isArray(job.items) && job.items.length > 0
       ? job.items
       : [{ id: 'item-1', itemName: job.itemName, modelNo: job.modelNo || '', serialNo: job.serialNo || '', qty: 1, findings: job.findings || '' }]
-    const autoInvoiceItems = jobItems.map(it => {
+    const resolvedJobCost = Number(job.quotationAmount || 0) > 0
+      ? Number(job.quotationAmount)
+      : (Number(job.estimatedRepairCost || 0) > 0
+          ? Number(job.estimatedRepairCost)
+          : Number(job.inspectionFee || 0))
+    const autoInvoiceItems = jobItems.map((it, idx) => {
       const descParts = [
         `Service & Inspection: ${it.itemName}`,
         it.modelNo ? `Model: ${it.modelNo}` : '',
@@ -548,7 +553,7 @@ export const ServiceInspectionHub: React.FC = () => {
         it.findings ? `Findings: ${it.findings}` : ''
       ].filter(Boolean)
       const qty = Number(it.qty || 1)
-      const unitPrice = Number(job.inspectionFee || 0)
+      const unitPrice = idx === 0 ? resolvedJobCost : 0
       return {
         description: descParts.join(' | '),
         qty,
