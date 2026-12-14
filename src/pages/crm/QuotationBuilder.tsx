@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
-import { ArrowLeft, Plus, GitBranch, Trash2, Download, Save, History, Package, ChevronDown, ChevronUp, Briefcase, User, RotateCcw, X, FileText, TrendingUp, TrendingDown, LayoutDashboard, Mail, FileDown, Printer, Wand2, LineChart, Building2, UserCheck, Users, Eye, ChevronLeft, ChevronRight, Bookmark, Landmark, CheckCircle2, XCircle, Clock, Send, AlertTriangle, Sparkles, Loader2, Percent, Coins, Lock, Unlock, Sidebar, Receipt, Calculator } from 'lucide-react'
+import { ArrowLeft, Plus, GitBranch, Trash2, Download, Save, History, Package, ChevronDown, ChevronUp, Briefcase, User, RotateCcw, X, FileText, TrendingUp, TrendingDown, LayoutDashboard, Mail, FileDown, Printer, Wand2, LineChart, Building2, UserCheck, Users, Eye, ChevronLeft, ChevronRight, Bookmark, Landmark, CheckCircle2, XCircle, Clock, Send, AlertTriangle, Sparkles, Loader2, Percent, Coins, Lock, Unlock, Sidebar, Receipt, Calculator, Zap } from 'lucide-react'
 import { GlassCard } from '@/components/ui/GlassCard'
 import { QuotationPrintView } from '@/components/QuotationPrintView'
 import { Button } from '@/components/ui/Button'
@@ -184,6 +184,28 @@ const LeadSearchInput: React.FC<LeadSearchProps> = ({ clientType, value, onChang
   )
 }
 
+export interface LaserCuttingItem {
+  id: number;
+  material: string;
+  thick: string;
+  width: string;
+  length: string;
+  qty: number;
+  settingTime: number;
+  settingRate: number;
+  settingCost: number;
+  piercingHoles: number;
+  piercingRate: number;
+  piercingCost: number;
+  cuttingLength: number;
+  cuttingRate: number;
+  cuttingCost: number;
+  machineCost: number;
+  overheadPct: number;
+  profitPct: number;
+  totalPrice: number;
+}
+
 export interface BOM {
   id: number;
   title: string;
@@ -192,8 +214,10 @@ export interface BOM {
   autoCollapsed?: boolean;
   manualCollapsed?: boolean;
   machiningCollapsed?: boolean;
+  laserCollapsed?: boolean;
   autoMats: any[];
   manualMats: any[];
+  laserCuttings?: LaserCuttingItem[];
   procState: Record<string, { estHr: string; setTime: string; quoHr: string; hrRate?: number; setTimeRate?: number; rate?: number }>;
   attachments?: any[];
   serviceChargePct?: number;
@@ -825,6 +849,114 @@ export const QuotationBuilder: React.FC = () => {
     }))
   }
 
+  const [laserModal, setLaserModal] = useState<{
+    bomId: number;
+    editingId?: number;
+    material: string;
+    thick: string;
+    width: string;
+    length: string;
+    qty: number;
+    settingTime: number;
+    settingRate: number;
+    piercingHoles: number;
+    piercingRate: number;
+    cuttingLength: number;
+    cuttingRate: number;
+    overheadPct: number;
+    profitPct: number;
+  } | null>(null)
+
+  const openLaserModal = (bomId: number, mat?: any, existing?: LaserCuttingItem) => {
+    if (existing) {
+      setLaserModal({
+        bomId,
+        editingId: existing.id,
+        material: existing.material || '',
+        thick: existing.thick || '1',
+        width: existing.width || '',
+        length: existing.length || '',
+        qty: Number(existing.qty || 1),
+        settingTime: Number(existing.settingTime || 0),
+        settingRate: Number(existing.settingRate || 0),
+        piercingHoles: Number(existing.piercingHoles || 0),
+        piercingRate: Number(existing.piercingRate || 0),
+        cuttingLength: Number(existing.cuttingLength || 0),
+        cuttingRate: Number(existing.cuttingRate || 0),
+        overheadPct: Number(existing.overheadPct ?? 20),
+        profitPct: Number(existing.profitPct ?? 20),
+      })
+      return
+    }
+    const thickVal = String(mat?.thick || '1').replace(/[^0-9.]/g, '') || '1'
+    setLaserModal({
+      bomId,
+      material: mat?.material || 'Mild Steel',
+      thick: thickVal,
+      width: String(mat?.width || ''),
+      length: String(mat?.length || ''),
+      qty: Number(mat?.qty || 1),
+      settingTime: 0.5,
+      settingRate: 400,
+      piercingHoles: 1,
+      piercingRate: 2,
+      cuttingLength: 300,
+      cuttingRate: 0.3,
+      overheadPct: 20,
+      profitPct: 20,
+    })
+  }
+
+  const saveLaserItem = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!laserModal) return
+    const settingCost = Number(laserModal.settingTime || 0) * Number(laserModal.settingRate || 0)
+    const piercingCost = Number(laserModal.piercingHoles || 0) * Number(laserModal.piercingRate || 0)
+    const cuttingCost = Number(laserModal.cuttingLength || 0) * Number(laserModal.cuttingRate || 0)
+    const machineCost = settingCost + piercingCost + cuttingCost
+    const withOverhead = machineCost * (1 + Number(laserModal.overheadPct || 0) / 100)
+    const totalPrice = Number((withOverhead * (1 + Number(laserModal.profitPct || 0) / 100)).toFixed(2))
+
+    const newItem: LaserCuttingItem = {
+      id: laserModal.editingId || Date.now(),
+      material: laserModal.material || 'Mild Steel',
+      thick: laserModal.thick || '1',
+      width: laserModal.width || '',
+      length: laserModal.length || '',
+      qty: Number(laserModal.qty || 1),
+      settingTime: Number(laserModal.settingTime || 0),
+      settingRate: Number(laserModal.settingRate || 0),
+      settingCost: Number(settingCost.toFixed(2)),
+      piercingHoles: Number(laserModal.piercingHoles || 0),
+      piercingRate: Number(laserModal.piercingRate || 0),
+      piercingCost: Number(piercingCost.toFixed(2)),
+      cuttingLength: Number(laserModal.cuttingLength || 0),
+      cuttingRate: Number(laserModal.cuttingRate || 0),
+      cuttingCost: Number(cuttingCost.toFixed(2)),
+      machineCost: Number(machineCost.toFixed(2)),
+      overheadPct: Number(laserModal.overheadPct || 0),
+      profitPct: Number(laserModal.profitPct || 0),
+      totalPrice,
+    }
+
+    setBoms(prev => prev.map(b => {
+      if (b.id !== laserModal.bomId) return b
+      const list = b.laserCuttings || []
+      const nextList = laserModal.editingId
+        ? list.map(it => it.id === laserModal.editingId ? newItem : it)
+        : [...list, newItem]
+      return { ...b, laserCuttings: nextList }
+    }))
+    setLaserModal(null)
+  }
+
+  const removeLaserItem = (bomId: number, laserId: number) => {
+    setBoms(prev => prev.map(b => {
+      if (b.id !== bomId) return b
+      return { ...b, laserCuttings: (b.laserCuttings || []).filter(l => l.id !== laserId) }
+    }))
+  }
+
   const addManualMat = (bomId: number) => {
     setBoms(prev => prev.map(b => {
       if (b.id !== bomId) return b;
@@ -958,8 +1090,11 @@ export const QuotationBuilder: React.FC = () => {
 
   // --- Calculations ---
   
+  const getBomLaserTotal = (b: BOM) => (b.laserCuttings || []).reduce((s, l) => s + Number(l.totalPrice || 0), 0);
+
   let totalMaterialCost = 0;
   let totalMachiningCost = 0;
+  let totalLaserCost = 0;
   let totalServiceChargeAmt = 0;
 
   boms.forEach(b => {
@@ -972,11 +1107,13 @@ export const QuotationBuilder: React.FC = () => {
       bomMach = Object.values(b.procState).reduce((s, p) => s + (Number(p.quoHr || 0) * Number(p.hrRate || p.rate || 0)) + (Number(p.setTime || 0) * Number(p.setTimeRate || 0)), 0)
       totalMachiningCost += bomMach
     }
+    const bomLaser = getBomLaserTotal(b);
+    totalLaserCost += bomLaser;
     const bomScPct = b.serviceChargePct !== undefined ? Number(b.serviceChargePct) : 2.5;
     totalServiceChargeAmt += Math.round((autoMatTotal + manualMatTotal + bomMach) * (Math.max(0, bomScPct) / 100) * 100) / 100;
   })
 
-  const baseJobCost = totalMaterialCost + totalMachiningCost
+  const baseJobCost = totalMaterialCost + totalMachiningCost + totalLaserCost
   const jobTotalCost = baseJobCost + totalServiceChargeAmt
   const custSubtotal = custItems.reduce((s, i) => s + Number(i.qty) * Number(i.unitPrice), 0)
   const custDiscountAmt = custDiscountType === 'amount'
@@ -1256,7 +1393,8 @@ export const QuotationBuilder: React.FC = () => {
       if (b.procState) {
         machCost = Object.values(b.procState).reduce((s: number, p: any) => s + (Number(p.quoHr || 0) * Number(p.hrRate || p.rate || 0)) + (Number(p.setTime || 0) * Number(p.setTimeRate || 0)), 0);
       }
-      return (autoMatTotal + manualMatTotal + machCost) > 0;
+      const laserTotal = getBomLaserTotal(b);
+      return (autoMatTotal + manualMatTotal + machCost + laserTotal) > 0;
     });
   }, [boms]);
 
@@ -1268,9 +1406,10 @@ export const QuotationBuilder: React.FC = () => {
       if (b.procState) {
         machCost = Object.values(b.procState).reduce((s: number, p: any) => s + (Number(p.quoHr || 0) * Number(p.hrRate || p.rate || 0)) + (Number(p.setTime || 0) * Number(p.setTimeRate || 0)), 0);
       }
+      const laserTotal = getBomLaserTotal(b);
       const bomBase = autoMatTotal + manualMatTotal + machCost;
       const scPct = b.serviceChargePct !== undefined ? Math.max(0, Number(b.serviceChargePct) || 0) : 2.5;
-      return sum + bomBase + Math.round(bomBase * (scPct / 100) * 100) / 100;
+      return sum + bomBase + Math.round(bomBase * (scPct / 100) * 100) / 100 + laserTotal;
     }, 0);
   }, [validBomsForQuote]);
 
@@ -1389,9 +1528,10 @@ export const QuotationBuilder: React.FC = () => {
             machCost = Object.values(b.procState).reduce((s: number, p: any) => s + (Number(p.quoHr || 0) * Number(p.hrRate || p.rate || 0)) + (Number(p.setTime || 0) * Number(p.setTimeRate || 0)), 0);
           }
           
+          const laserTotal = getBomLaserTotal(b);
           const scPct = b.serviceChargePct !== undefined ? Math.max(0, Number(b.serviceChargePct) || 0) : 2.5;
           const bomBase = autoMatTotal + manualMatTotal + machCost;
-          const cost = bomBase + Math.round(bomBase * (scPct / 100) * 100) / 100;
+          const cost = bomBase + Math.round(bomBase * (scPct / 100) * 100) / 100 + laserTotal;
           let itemUnitPrice = 0;
 
           if (idx === count - 1) {
@@ -1647,9 +1787,10 @@ export const QuotationBuilder: React.FC = () => {
       const autoMatTotal = b.autoMats.reduce((s, m) => s + Number(m.platePrice) + Number(m.shaftPrice), 0)
       const manualMatTotal = b.manualMats.reduce((s, m) => s + Number(m.qty) * Number(m.unitPrice), 0)
       const machCost = b.procState ? Object.values(b.procState).reduce((s, p) => s + (Number(p.quoHr || 0) * Number(p.hrRate || p.rate || 0)) + (Number(p.setTime || 0) * Number(p.setTimeRate || 0)), 0) : 0
+      const laserTotal = getBomLaserTotal(b);
       return {
         ...b,
-        bomTotal: autoMatTotal + manualMatTotal + machCost
+        bomTotal: autoMatTotal + manualMatTotal + machCost + laserTotal
       }
     })
     const activeQuoNo = overrideQuoNo !== undefined ? overrideQuoNo : quotationNo;
@@ -2930,10 +3071,11 @@ export const QuotationBuilder: React.FC = () => {
             if (bom.procState) {
                 machCost = Object.values(bom.procState).reduce((s, p) => s + (Number(p.quoHr || 0) * Number(p.hrRate || p.rate || 0)) + (Number(p.setTime || 0) * Number(p.setTimeRate || 0)), 0)
             }
+            const laserCost = getBomLaserTotal(bom);
             const bomBaseCost = autoMatTotal + manualMatTotal + machCost;
             const bomScPct = bom.serviceChargePct !== undefined ? Number(bom.serviceChargePct) : 2.5;
             const bomScAmt = Math.round(bomBaseCost * (Math.max(0, bomScPct) / 100) * 100) / 100;
-            const bomTotal = bomBaseCost + bomScAmt;
+            const bomTotal = bomBaseCost + bomScAmt + laserCost;
 
             return (
             <GlassCard key={bom.id} className="p-0 overflow-hidden">
@@ -3033,7 +3175,19 @@ export const QuotationBuilder: React.FC = () => {
                                 <td className="p-0"><input type="number" min="0" onKeyDown={e => { if(e.key === '-' || e.key === 'e') e.preventDefault() }} className={tableInputClass + " group-hover:bg-transparent"} value={mat.unitPrice} onChange={e => updateAutoMat(bom.id, mat.id, 'unitPrice', e.target.value)} /></td>
                                 <td className="px-4 py-2.5 text-right font-mono text-[11px] font-semibold text-primary">{mat.platePrice > 0 ? formatCurrency(mat.platePrice, false, currency) : <span className="text-muted/30">-</span>}</td>
                                 <td className="px-4 py-2.5 text-right font-mono text-[11px] font-semibold text-primary">{mat.shaftPrice > 0 ? formatCurrency(mat.shaftPrice, false, currency) : <span className="text-muted/30">-</span>}</td>
-                                <td className="px-3 py-2.5 text-center"><button onClick={() => removeAutoMat(bom.id, mat.id)} className="text-muted/50 hover:text-red-500 hover:bg-red-500/10 p-1.5 rounded transition-colors opacity-0 group-hover:opacity-100"><Trash2 size={13} /></button></td>
+                                <td className="px-3 py-2.5 text-center">
+                                  <div className="flex items-center justify-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => openLaserModal(bom.id, mat)}
+                                      className="text-amber-500 hover:text-amber-600 hover:bg-amber-500/10 p-1.5 rounded transition-colors"
+                                      title="Add Laser Cutting Costing"
+                                    >
+                                      <Zap size={13} />
+                                    </button>
+                                    <button onClick={() => removeAutoMat(bom.id, mat.id)} className="text-muted/50 hover:text-red-500 hover:bg-red-500/10 p-1.5 rounded transition-colors opacity-0 group-hover:opacity-100"><Trash2 size={13} /></button>
+                                  </div>
+                                </td>
                               </tr>
                             ))}
                             {bom.autoMats.length === 0 && (
@@ -3101,7 +3255,19 @@ export const QuotationBuilder: React.FC = () => {
                                 <td className="p-0"><input type="number" min="0" onKeyDown={e => { if(e.key === '-' || e.key === 'e') e.preventDefault() }} className={tableInputClass + " group-hover:bg-transparent"} value={mat.unitPrice} onChange={e => updateManualMat(bom.id, mat.id, 'unitPrice', e.target.value)} /></td>
                                 <td className="p-0"><input type="number" min="0" onKeyDown={e => { if(e.key === '-' || e.key === 'e') e.preventDefault() }} className={tableInputClass + " group-hover:bg-transparent"} value={mat.qty} onChange={e => updateManualMat(bom.id, mat.id, 'qty', e.target.value)} /></td>
                                 <td className="px-4 py-2.5 text-right font-mono text-[11px] font-semibold text-primary">{mat.unitPrice * mat.qty > 0 ? formatCurrency(mat.unitPrice * mat.qty, false, currency) : <span className="text-muted/30">-</span>}</td>
-                                <td className="px-3 py-2.5 text-center"><button onClick={() => removeManualMat(bom.id, mat.id)} className="text-muted/50 hover:text-red-500 hover:bg-red-500/10 p-1.5 rounded transition-colors opacity-0 group-hover:opacity-100"><Trash2 size={13} /></button></td>
+                                <td className="px-3 py-2.5 text-center">
+                                  <div className="flex items-center justify-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => openLaserModal(bom.id, mat)}
+                                      className="text-amber-500 hover:text-amber-600 hover:bg-amber-500/10 p-1.5 rounded transition-colors"
+                                      title="Add Laser Cutting Costing"
+                                    >
+                                      <Zap size={13} />
+                                    </button>
+                                    <button onClick={() => removeManualMat(bom.id, mat.id)} className="text-muted/50 hover:text-red-500 hover:bg-red-500/10 p-1.5 rounded transition-colors opacity-0 group-hover:opacity-100"><Trash2 size={13} /></button>
+                                  </div>
+                                </td>
                               </tr>
                             ))}
                             {bom.manualMats.length === 0 && (
@@ -3169,6 +3335,111 @@ export const QuotationBuilder: React.FC = () => {
                         </table>
                       </div>
                     </div>
+                    {/* Laser Cutting Section */}
+                    <div className="border border-theme-subtle/50 rounded-xl bg-surface/20 shadow-sm mb-4 overflow-hidden">
+                      <div
+                        className="flex justify-between items-center px-4 py-3 bg-white dark:bg-surface border-b border-theme-subtle/40 cursor-pointer hover:bg-surface2/40 transition-colors shadow-[0_1px_3px_rgba(0,0,0,0.02)]"
+                        onClick={() => updateBOM(bom.id, { laserCollapsed: !bom.laserCollapsed })}
+                      >
+                        <div className="flex items-center gap-3">
+                          <button className="p-1 rounded-md text-muted hover:text-primary hover:bg-surface transition-colors">
+                            {bom.laserCollapsed ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
+                          </button>
+                          <Zap size={14} className="text-amber-500" />
+                          <h3 className="text-[13px] font-semibold text-secondary">Laser Cutting</h3>
+                          {(bom.laserCuttings || []).length > 0 && (
+                            <span className="text-[10px] font-mono bg-amber-500/10 text-amber-600 dark:text-amber-400 px-2 py-0.5 rounded border border-amber-500/20">
+                              {(bom.laserCuttings || []).length} Items
+                            </span>
+                          )}
+                        </div>
+                        <Button
+                          variant="ghost"
+                          className="border border-theme-subtle/50 bg-surface shadow-sm h-7 text-[11px]"
+                          size="sm"
+                          icon={Plus}
+                          onClick={(e) => { e.stopPropagation(); openLaserModal(bom.id); }}
+                        >
+                          Add Laser
+                        </Button>
+                      </div>
+                      <div className={`overflow-x-auto transition-all ${bom.laserCollapsed ? "hidden" : "block"}`}>
+                        <table className="w-full text-left min-w-[780px]">
+                          <thead>
+                            <tr className="bg-surface/50 border-b border-theme-subtle/30 text-[10px] uppercase tracking-wider text-muted font-bold">
+                              <th className="px-4 py-2.5">Material &amp; Thick</th>
+                              <th className="px-3 py-2.5 text-right">Setting</th>
+                              <th className="px-3 py-2.5 text-right">Piercing</th>
+                              <th className="px-3 py-2.5 text-right">Cutting</th>
+                              <th className="px-3 py-2.5 text-right">M/C Cost</th>
+                              <th className="px-3 py-2.5 text-center">OH / Profit</th>
+                              <th className="px-4 py-2.5 text-right">Total ({currency === 'USD' ? '$' : 'Rs'})</th>
+                              <th className="px-3 py-2.5 w-16"></th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {(bom.laserCuttings || []).map((l) => (
+                              <tr key={l.id} className="border-b border-theme-subtle/10 hover:bg-surface/30 transition-colors group text-[11px]">
+                                <td className="px-4 py-2.5 font-semibold text-primary">
+                                  <div>{l.material} ({l.thick}mm)</div>
+                                  {(l.width || l.length) && (
+                                    <div className="text-[10px] text-muted font-mono">{l.width || '-'} × {l.length || '-'} mm | Qty: {l.qty}</div>
+                                  )}
+                                </td>
+                                <td className="px-3 py-2.5 text-right font-mono text-secondary">
+                                  <div>{formatCurrency(l.settingCost, false, currency)}</div>
+                                  <div className="text-[9.5px] text-muted">{l.settingTime}h × {l.settingRate}</div>
+                                </td>
+                                <td className="px-3 py-2.5 text-right font-mono text-secondary">
+                                  <div>{formatCurrency(l.piercingCost, false, currency)}</div>
+                                  <div className="text-[9.5px] text-muted">{l.piercingHoles} × {l.piercingRate}</div>
+                                </td>
+                                <td className="px-3 py-2.5 text-right font-mono text-secondary">
+                                  <div>{formatCurrency(l.cuttingCost, false, currency)}</div>
+                                  <div className="text-[9.5px] text-muted">{l.cuttingLength}mm × {l.cuttingRate}</div>
+                                </td>
+                                <td className="px-3 py-2.5 text-right font-mono font-semibold text-primary">
+                                  {formatCurrency(l.machineCost, false, currency)}
+                                </td>
+                                <td className="px-3 py-2.5 text-center font-mono text-[10px] text-muted">
+                                  +{l.overheadPct}% / +{l.profitPct}%
+                                </td>
+                                <td className="px-4 py-2.5 text-right font-mono font-bold text-amber-600 dark:text-amber-400">
+                                  {formatCurrency(l.totalPrice, false, currency)}
+                                </td>
+                                <td className="px-3 py-2.5 text-center">
+                                  <div className="flex items-center justify-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => openLaserModal(bom.id, undefined, l)}
+                                      className="text-muted hover:text-primary p-1 rounded"
+                                      title="Edit Laser Costing"
+                                    >
+                                      <Calculator size={13} />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => removeLaserItem(bom.id, l.id)}
+                                      className="text-muted/50 hover:text-red-500 hover:bg-red-500/10 p-1 rounded transition-colors"
+                                      title="Remove"
+                                    >
+                                      <Trash2 size={13} />
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            ))}
+                            {(bom.laserCuttings || []).length === 0 && (
+                              <tr>
+                                <td colSpan={8} className="py-5 text-center text-[11px] text-muted italic">
+                                  No laser cutting costings added yet. Click the <Zap size={11} className="inline text-amber-500" /> icon on any raw material row to add.
+                                </td>
+                              </tr>
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
                   {/* BOM Cost Summary Bar */}
                   <div className="flex flex-wrap items-center justify-between gap-4 pt-4 border-t border-theme-subtle">
                     <div className="flex items-center gap-2 text-xs">
@@ -3194,6 +3465,12 @@ export const QuotationBuilder: React.FC = () => {
                         <span className="text-muted mr-2">Machining:</span>
                         <span className="font-mono font-bold text-primary">{formatCurrency(machCost, false, currency)}</span>
                       </div>
+                      {laserCost > 0 && (
+                        <div>
+                          <span className="text-muted mr-2">Laser:</span>
+                          <span className="font-mono font-bold text-amber-600 dark:text-amber-400">{formatCurrency(laserCost, false, currency)}</span>
+                        </div>
+                      )}
                       <div>
                         <span className="text-secondary font-black mr-2">BOM Total:</span>
                         <span className="font-mono font-black text-rex-500">{formatCurrency(bomTotal, false, currency)}</span>
@@ -4459,6 +4736,232 @@ export const QuotationBuilder: React.FC = () => {
           </div>
         </Modal>
       )}
+
+      {/* Laser Cutting Costing Modal */}
+      {laserModal && (() => {
+        const settingCost = Number(laserModal.settingTime || 0) * Number(laserModal.settingRate || 0);
+        const piercingCost = Number(laserModal.piercingHoles || 0) * Number(laserModal.piercingRate || 0);
+        const cuttingCost = Number(laserModal.cuttingLength || 0) * Number(laserModal.cuttingRate || 0);
+        const machineCost = settingCost + piercingCost + cuttingCost;
+        const withOverhead = machineCost * (1 + Number(laserModal.overheadPct || 0) / 100);
+        const totalPrice = withOverhead * (1 + Number(laserModal.profitPct || 0) / 100);
+
+        return (
+          <Modal
+            isOpen={true}
+            onClose={() => setLaserModal(null)}
+            title={`Laser Cutting Costing — ${laserModal.material || 'Material'}`}
+            size="2xl"
+          >
+            <form onSubmit={saveLaserItem} className="space-y-4">
+              {/* Material & Size Header */}
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 p-3 bg-surface2/50 border border-theme-subtle rounded-lg text-xs">
+                <div className="col-span-2">
+                  <label className="block text-[10px] font-bold text-muted uppercase mb-1">Material</label>
+                  <input
+                    type="text"
+                    required
+                    value={laserModal.material}
+                    onChange={e => setLaserModal({ ...laserModal, material: e.target.value })}
+                    className="w-full px-2.5 py-1.5 text-xs bg-surface border border-theme-subtle rounded text-primary font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-muted uppercase mb-1">Thick (mm)</label>
+                  <input
+                    type="text"
+                    value={laserModal.thick}
+                    onChange={e => setLaserModal({ ...laserModal, thick: e.target.value })}
+                    className="w-full px-2.5 py-1.5 text-xs bg-surface border border-theme-subtle rounded text-primary font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-muted uppercase mb-1">Width (mm)</label>
+                  <input
+                    type="text"
+                    value={laserModal.width}
+                    onChange={e => setLaserModal({ ...laserModal, width: e.target.value })}
+                    className="w-full px-2.5 py-1.5 text-xs bg-surface border border-theme-subtle rounded text-primary font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-muted uppercase mb-1">Length (mm)</label>
+                  <input
+                    type="text"
+                    value={laserModal.length}
+                    onChange={e => setLaserModal({ ...laserModal, length: e.target.value })}
+                    className="w-full px-2.5 py-1.5 text-xs bg-surface border border-theme-subtle rounded text-primary font-mono"
+                  />
+                </div>
+              </div>
+
+              {/* Laser - Setting Cost */}
+              <div className="p-3 border border-theme-subtle rounded-lg space-y-2">
+                <div className="text-xs font-bold text-primary flex items-center justify-between">
+                  <span>Laser - Setting Cost</span>
+                  <span className="font-mono text-amber-600 dark:text-amber-400">{formatCurrency(settingCost, false, currency)}</span>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-semibold text-muted mb-1">Setting Time (hrs)</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={laserModal.settingTime}
+                      onChange={e => setLaserModal({ ...laserModal, settingTime: Number(e.target.value) || 0 })}
+                      className="w-full px-2.5 py-1.5 text-xs bg-surface border border-theme-subtle rounded text-primary font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-semibold text-muted mb-1">Cost for Hour</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={laserModal.settingRate}
+                      onChange={e => setLaserModal({ ...laserModal, settingRate: Number(e.target.value) || 0 })}
+                      className="w-full px-2.5 py-1.5 text-xs bg-surface border border-theme-subtle rounded text-primary font-mono"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Laser - Cost for Piercing */}
+              <div className="p-3 border border-theme-subtle rounded-lg space-y-2">
+                <div className="text-xs font-bold text-primary flex items-center justify-between">
+                  <span>Laser - Cost for Piercing</span>
+                  <span className="font-mono text-amber-600 dark:text-amber-400">{formatCurrency(piercingCost, false, currency)}</span>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-semibold text-muted mb-1">No. of Piercing Holes</label>
+                    <input
+                      type="number"
+                      step="1"
+                      min="0"
+                      value={laserModal.piercingHoles}
+                      onChange={e => setLaserModal({ ...laserModal, piercingHoles: Number(e.target.value) || 0 })}
+                      className="w-full px-2.5 py-1.5 text-xs bg-surface border border-theme-subtle rounded text-primary font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-semibold text-muted mb-1">Cost for Hole</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={laserModal.piercingRate}
+                      onChange={e => setLaserModal({ ...laserModal, piercingRate: Number(e.target.value) || 0 })}
+                      className="w-full px-2.5 py-1.5 text-xs bg-surface border border-theme-subtle rounded text-primary font-mono"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Laser - Cost for Cutting Length */}
+              <div className="p-3 border border-theme-subtle rounded-lg space-y-2">
+                <div className="text-xs font-bold text-primary flex items-center justify-between">
+                  <span>Laser - Cost for Cutting Length</span>
+                  <span className="font-mono text-amber-600 dark:text-amber-400">{formatCurrency(cuttingCost, false, currency)}</span>
+                </div>
+                <div className="grid grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-semibold text-muted mb-1">Cutting Length (mm)</label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min="0"
+                      value={laserModal.cuttingLength}
+                      onChange={e => setLaserModal({ ...laserModal, cuttingLength: Number(e.target.value) || 0 })}
+                      className="w-full px-2.5 py-1.5 text-xs bg-surface border border-theme-subtle rounded text-primary font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-semibold text-muted mb-1">Base Rate × 120% (Ref)</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      placeholder="e.g. 0.25"
+                      defaultValue={0.25}
+                      onChange={e => {
+                        const base = Number(e.target.value) || 0;
+                        setLaserModal({ ...laserModal, cuttingRate: Number((base * 1.2).toFixed(4)) });
+                      }}
+                      className="w-full px-2.5 py-1.5 text-xs bg-surface border border-theme-subtle rounded text-primary font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-semibold text-muted mb-1">Cost for 1mm</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={laserModal.cuttingRate}
+                      onChange={e => setLaserModal({ ...laserModal, cuttingRate: Number(e.target.value) || 0 })}
+                      className="w-full px-2.5 py-1.5 text-xs bg-surface border border-theme-subtle rounded text-primary font-mono"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Overhead, Profit & Totals */}
+              <div className="p-3.5 bg-amber-500/5 border border-amber-500/30 rounded-lg space-y-2 text-xs">
+                <div className="flex justify-between">
+                  <span className="text-secondary font-semibold">Total Machine Cost (Setting + Piercing + Cutting):</span>
+                  <span className="font-mono font-bold text-primary">{formatCurrency(machineCost, false, currency)}</span>
+                </div>
+                <div className="grid grid-cols-2 gap-3 pt-1">
+                  <div className="flex items-center justify-between gap-2 bg-surface px-2.5 py-1.5 rounded border border-theme-subtle">
+                    <span className="text-[11px] font-semibold text-muted">Overhead %</span>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      value={laserModal.overheadPct}
+                      onChange={e => setLaserModal({ ...laserModal, overheadPct: Number(e.target.value) || 0 })}
+                      className="w-16 text-right font-mono font-bold text-primary bg-transparent outline-none"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2 bg-surface px-2.5 py-1.5 rounded border border-theme-subtle">
+                    <span className="text-[11px] font-semibold text-muted">Profit %</span>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      value={laserModal.profitPct}
+                      onChange={e => setLaserModal({ ...laserModal, profitPct: Number(e.target.value) || 0 })}
+                      className="w-16 text-right font-mono font-bold text-primary bg-transparent outline-none"
+                    />
+                  </div>
+                </div>
+                <div className="flex justify-between text-[11px] text-muted pt-1">
+                  <span>Over head {laserModal.overheadPct}%:</span>
+                  <span className="font-mono">{formatCurrency(withOverhead, false, currency)}</span>
+                </div>
+                <div className="flex justify-between text-[11px] text-muted">
+                  <span>Profit {laserModal.profitPct}%:</span>
+                  <span className="font-mono">{formatCurrency(totalPrice, false, currency)}</span>
+                </div>
+                <div className="flex justify-between text-sm font-black text-amber-600 dark:text-amber-400 border-t border-amber-500/20 pt-2">
+                  <span>Total Price:</span>
+                  <span className="font-mono">{formatCurrency(totalPrice, false, currency)}</span>
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="ghost" size="sm" onClick={() => setLaserModal(null)}>
+                  Cancel
+                </Button>
+                <Button type="submit" variant="primary" size="sm" icon={Zap} className="bg-amber-600 hover:bg-amber-500 text-white font-bold">
+                  {laserModal.editingId ? 'Update Laser Costing' : 'Add to Laser Section'}
+                </Button>
+              </div>
+            </form>
+          </Modal>
+        )
+      })()}
 
     </div>
   )

@@ -37,6 +37,7 @@ const navGroups: NavGroup[] = [
       { label: 'Leads Reporting', path: '/crm/leads-report', icon: BarChart3, permission: 'crm.leads.view' },
       { label: 'Quotations', path: '/crm/quotations', icon: FileText,        permission: 'quotations.view' },
       { label: 'Product Quotations', path: '/crm/product-quotations', icon: PackageCheck, permission: 'quotations.view' },
+      { label: 'Service & Inspection', path: '/production/service-jobs', icon: Wrench, permission: 'crm.customers.view' },
       { label: 'Approvals Hub', path: '/admin/approvals', icon: CheckSquare, permission: 'approvals.quotations' },
       { label: 'Sales Orders', path: '/crm/sales-orders', icon: ShoppingBag, permission: 'crm.customers.view' },
       { label: 'Sales Reports', path: '/crm/reports', icon: BarChart3, permission: 'quotations.view' },
@@ -62,7 +63,6 @@ const navGroups: NavGroup[] = [
       { label: 'Planner Dashboard', path: '/production/planner', icon: SlidersHorizontal, permission: 'production.designer.view' },
       { label: 'Work Orders',       path: '/production',           icon: Factory,  permission: 'production.work_orders.view' },
       { label: 'QC & Inspection',   path: '/production/qc',        icon: CheckSquare, permission: 'production.work_orders.view' },
-      { label: 'Service & Inspection', path: '/production/service-jobs', icon: Wrench, permission: 'production.work_orders.view' },
       { label: 'Floor Planning',    path: '/production/planning',  icon: Calendar, permission: 'production.work_orders.view' },
       { label: 'Machinery',         path: '/production/machinery', icon: Settings, permission: 'production.machinery.manage' },
     ],
@@ -71,6 +71,7 @@ const navGroups: NavGroup[] = [
     title: 'Finance', icon: DollarSign, active: true,
     items: [
       { label: 'Dashboard',      path: '/finance/dashboard',     icon: BarChart3,        permission: 'finance.reports.view' },
+      { label: 'Approvals Hub',  path: '/admin/approvals',       icon: CheckSquare,      permission: 'finance.invoices.view' },
       { label: 'Daily Cash Flow & Cheques', path: '/finance/cash-flow', icon: ArrowRightLeft, permission: 'finance.accounting.view' },
       { label: 'Daily Cashbook', path: '/finance/cashbook',      icon: Wallet,           permission: 'finance.accounting.view' },
       { label: 'Banking',        path: '/finance/banking',       icon: Landmark,         permission: 'finance.banking.view' },
@@ -127,6 +128,9 @@ export const Sidebar: React.FC = () => {
         if (!item.permission) return true;
         if (item.permission === 'production.designer.view') {
           return can('production.designer.view') || can('production.work_orders.view');
+        }
+        if (item.path === '/production/service-jobs') {
+          return can('crm.customers.view') || can('production.work_orders.view') || can('finance.invoices.view');
         }
         return can(item.permission);
       })

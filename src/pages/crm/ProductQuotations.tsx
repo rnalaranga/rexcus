@@ -1443,7 +1443,7 @@ export const ProductQuotations: React.FC = () => {
             variant="primary"
             size="sm"
             icon={Plus}
-            onClick={() => navigate('/crm/product-quotations/new')}
+            onClick={() => navigate('/crm/leads?newLeadType=product')}
             className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-none h-8 shadow-xs"
           >
             New Product Quote

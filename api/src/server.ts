@@ -1213,8 +1213,8 @@ async function runDatabaseSync() {
       journalEntryId VARCHAR(50) DEFAULT NULL,
       createdBy VARCHAR(100) DEFAULT 'System',
       notes TEXT DEFAULT NULL,
-      createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
-      updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      createdAt DATETIME DEFAULT NULL,
+      updatedAt DATETIME DEFAULT NULL,
       INDEX idx_cb_date (date),
       INDEX idx_cb_account (accountId),
       INDEX idx_cb_cashAccount (cashAccountId)
@@ -2075,8 +2075,8 @@ async function runDatabaseSync() {
       preparedBy VARCHAR(100) DEFAULT 'Admin',
       approvedBy VARCHAR(100) DEFAULT NULL,
       status VARCHAR(20) DEFAULT 'Paid',
-      createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
-      updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      createdAt DATETIME DEFAULT NULL,
+      updatedAt DATETIME DEFAULT NULL,
       INDEX idx_pv_date (date),
       INDEX idx_pv_payee (payeeName),
       INDEX idx_pv_method (paymentMethod),
@@ -2139,8 +2139,8 @@ async function runDatabaseSync() {
       status VARCHAR(30) DEFAULT 'issued',
       journalEntryId VARCHAR(50) DEFAULT NULL,
       createdBy VARCHAR(100) DEFAULT 'Accounts Officer',
-      createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
-      updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      createdAt DATETIME DEFAULT NULL,
+      updatedAt DATETIME DEFAULT NULL,
       INDEX idx_cdn_noteNo (noteNo),
       INDEX idx_cdn_type (type),
       INDEX idx_cdn_date (date)
@@ -2231,20 +2231,35 @@ async function runDatabaseSync() {
       timeline LONGTEXT DEFAULT NULL,
       photos LONGTEXT DEFAULT NULL,
       notes TEXT DEFAULT NULL,
-      createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
-      updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      createdAt DATETIME DEFAULT NULL,
+      updatedAt DATETIME DEFAULT NULL,
       INDEX idx_sij_jobNo (jobNo),
       INDEX idx_sij_status (status),
-      INDEX idx_sij_customer (customerName),
+      INDEX idx_sij_customer (customerName(100)),
       INDEX idx_sij_serial (serialNo)
     )`,
-    "INSERT IGNORE INTO document_sequences (id, name, prefix, next_number, padding, updated_at) VALUES ('service_job', 'Service & Inspection Job Cards', 'SRV-', 1001, 4, NOW())"
+    "INSERT IGNORE INTO document_sequences (id, name, prefix, next_number, padding, include_user_prefix, include_customer_prefix, updated_at) VALUES ('service_job', 'Service & Inspection Requests (SRN)', 'SRN-', 1000, 4, 1, 0, NOW())",
+    "UPDATE document_sequences SET name = 'Service & Inspection Requests (SRN)', prefix = 'SRN-', next_number = 1000, include_user_prefix = 1 WHERE id = 'service_job' AND prefix = 'SRV-'",
+    "INSERT IGNORE INTO document_sequences (id, name, prefix, next_number, padding, include_user_prefix, include_customer_prefix, updated_at) VALUES ('service_work_order', 'Service & Inspection Work Orders (Dismantle)', 'WO-SRN-', 1000, 4, 0, 0, NOW())",
+    "ALTER TABLE service_inspection_jobs ADD COLUMN items LONGTEXT DEFAULT NULL",
+    "ALTER TABLE service_inspection_jobs ADD COLUMN createdBy VARCHAR(100) DEFAULT NULL",
+    "ALTER TABLE service_inspection_jobs ADD COLUMN createdByName VARCHAR(100) DEFAULT NULL",
+    "ALTER TABLE service_inspection_jobs ADD COLUMN userPrefix VARCHAR(30) DEFAULT NULL",
+    "ALTER TABLE service_inspection_jobs ADD COLUMN dismantleWorkOrderNo VARCHAR(100) DEFAULT NULL",
+    "ALTER TABLE service_inspection_jobs ADD COLUMN dispatchMode VARCHAR(20) DEFAULT NULL",
+    "ALTER TABLE service_inspection_jobs ADD COLUMN dispatchNoteId VARCHAR(50) DEFAULT NULL",
+    "ALTER TABLE service_inspection_jobs ADD COLUMN dispatchNoteNo VARCHAR(100) DEFAULT NULL",
+    "ALTER TABLE leads ADD COLUMN leadType VARCHAR(20) DEFAULT 'custom'"
   ];
 
   for (const patch of patches) {
     try {
       await db.query(patch);
-    } catch (err) {}
+    } catch (err: any) {
+      if (patch.trim().toUpperCase().startsWith('CREATE TABLE')) {
+        console.error('Migration CREATE TABLE error:', err?.message || err);
+      }
+    }
   }
 
   // 8. Default seeds if missing
@@ -2325,8 +2340,8 @@ async function runDatabaseSync() {
       realizedJournalEntryId VARCHAR(50) DEFAULT NULL,
       createdByName VARCHAR(100) DEFAULT 'Accounts Officer',
       notes TEXT DEFAULT NULL,
-      createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
-      updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      createdAt DATETIME DEFAULT NULL,
+      updatedAt DATETIME DEFAULT NULL,
       INDEX idx_cr_chequeNo (chequeNo),
       INDEX idx_cr_date (chequeDate),
       INDEX idx_cr_direction (direction),
@@ -7799,6 +7814,18 @@ app.post('/api/gate-passes', async (req, res) => {
       );
     }
 
+    if (String(item.status || '').toLowerCase() === 'dispatched' || String(item.type || '').includes('delivery') || String(item.type || '').includes('return')) {
+      await emitDispatchNotification({
+        dispatchNo: gpId,
+        customerName: item.customerCompany || item.customerName,
+        orderNo: item.orderNo || item.orderId || null,
+        quoteId: item.quoteId || null,
+        itemsSummary: item.reason || 'Gate Pass Dispatch',
+        dispatchedBy: item.issuedBy || 'Dispatch',
+        link: '/inventory/gate-passes'
+      });
+    }
+
     res.json({ success: true, item });
   } catch (error) {
     console.error(error);
@@ -9682,6 +9709,17 @@ app.post('/api/finished-goods-orders/:id/dispatch', async (req, res) => {
     }
 
     await db.query('UPDATE finished_goods_orders SET ? WHERE id = ?', [safeUpdateOrder, id]);
+
+    await emitDispatchNotification({
+      dispatchNo: gpId,
+      customerName: order.customerCompany || order.customerName,
+      orderNo: order.orderNo || order.id,
+      quoteId: order.quoteId || null,
+      quotationNo: order.quotationNo || null,
+      itemsSummary: `${currentDispatchQty} pcs (${order.productName || 'Sales Order Items'})`,
+      dispatchedBy: dispatchDetails.issuedBy || 'Store Keeper',
+      link: '/crm/sales-orders'
+    });
 
     res.json({
       success: true,
@@ -24511,6 +24549,16 @@ app.post('/api/production/work-orders/:id/partial-dispatch', async (req, res) =>
       }
     }
 
+    await emitDispatchNotification({
+      dispatchNo: `${dnId} (${gpId})`,
+      customerName: wo.customer || wo.customerName,
+      orderNo: wo.salesOrderNo || wo.orderNo || wo.id,
+      quoteId: wo.quoteId || null,
+      itemsSummary: `${qtyToDispatch} pcs (${wo.title || 'Work Order'})`,
+      dispatchedBy: issuedBy || 'Store Keeper',
+      link: '/production/work-orders'
+    });
+
     res.json({
       success: true,
       dispatch: newDispatchRecord,
@@ -24608,7 +24656,7 @@ app.post('/api/production/work-orders/:id/complete', async (req, res) => {
 // 1. Get all service inspection jobs
 app.get('/api/production/service-jobs', async (req, res) => {
   try {
-    const { status, search, customerId } = req.query;
+    const { status, search, customerId, createdBy } = req.query;
     let sql = 'SELECT * FROM service_inspection_jobs WHERE 1=1';
     const params: any[] = [];
 
@@ -24620,10 +24668,14 @@ app.get('/api/production/service-jobs', async (req, res) => {
       sql += ' AND customerId = ?';
       params.push(customerId);
     }
+    if (createdBy) {
+      sql += ' AND (createdBy = ? OR createdByName = ? OR receivedBy = ?)';
+      params.push(createdBy, createdBy, createdBy);
+    }
     if (search) {
-      sql += ' AND (jobNo LIKE ? OR customerName LIKE ? OR itemName LIKE ? OR serialNo LIKE ? OR quotationNo LIKE ? OR inwardGatePassNo LIKE ? OR outwardGatePassNo LIKE ?)';
+      sql += ' AND (jobNo LIKE ? OR customerName LIKE ? OR itemName LIKE ? OR serialNo LIKE ? OR quotationNo LIKE ? OR inwardGatePassNo LIKE ? OR outwardGatePassNo LIKE ? OR dismantleWorkOrderNo LIKE ? OR items LIKE ?)';
       const s = `%${search}%`;
-      params.push(s, s, s, s, s, s, s);
+      params.push(s, s, s, s, s, s, s, s, s);
     }
     sql += ' ORDER BY intakeDate DESC, createdAt DESC';
 
@@ -24633,6 +24685,23 @@ app.get('/api/production/service-jobs', async (req, res) => {
       try { row.requiredParts = typeof row.requiredParts === 'string' ? JSON.parse(row.requiredParts) : (row.requiredParts || []); } catch (e) { row.requiredParts = []; }
       try { row.requiredOperations = typeof row.requiredOperations === 'string' ? JSON.parse(row.requiredOperations) : (row.requiredOperations || []); } catch (e) { row.requiredOperations = []; }
       try { row.photos = typeof row.photos === 'string' ? JSON.parse(row.photos) : (row.photos || []); } catch (e) { row.photos = []; }
+      try {
+        row.items = typeof row.items === 'string' && row.items ? JSON.parse(row.items) : (Array.isArray(row.items) ? row.items : []);
+      } catch (e) { row.items = []; }
+      if (!Array.isArray(row.items) || row.items.length === 0) {
+        row.items = [{
+          id: 'item-1',
+          itemName: row.itemName || '',
+          itemCategory: row.itemCategory || 'Machinery / Equipment',
+          modelNo: row.modelNo || '',
+          serialNo: row.serialNo || '',
+          qty: 1,
+          customerProblem: row.customerProblem || '',
+          initialCondition: row.initialCondition || '',
+          findings: row.findings || '',
+          recommendedAction: ''
+        }];
+      }
       return row;
     });
 
@@ -24647,7 +24716,7 @@ app.get('/api/production/service-jobs', async (req, res) => {
 app.get('/api/production/service-jobs/:id', async (req, res) => {
   try {
     const { id } = req.params;
-    const [rows]: any = await db.query('SELECT * FROM service_inspection_jobs WHERE id = ? OR jobNo = ? LIMIT 1', [id, id]);
+    const [rows]: any = await db.query('SELECT * FROM service_inspection_jobs WHERE id = ? OR jobNo = ? OR dismantleWorkOrderNo = ? OR inspectionWorkOrderId = ? LIMIT 1', [id, id, id, id]);
     if (!rows || rows.length === 0) {
       return res.status(404).json({ error: 'Service job not found' });
     }
@@ -24656,6 +24725,23 @@ app.get('/api/production/service-jobs/:id', async (req, res) => {
     try { job.requiredParts = typeof job.requiredParts === 'string' ? JSON.parse(job.requiredParts) : (job.requiredParts || []); } catch (e) { job.requiredParts = []; }
     try { job.requiredOperations = typeof job.requiredOperations === 'string' ? JSON.parse(job.requiredOperations) : (job.requiredOperations || []); } catch (e) { job.requiredOperations = []; }
     try { job.photos = typeof job.photos === 'string' ? JSON.parse(job.photos) : (job.photos || []); } catch (e) { job.photos = []; }
+    try {
+      job.items = typeof job.items === 'string' && job.items ? JSON.parse(job.items) : (Array.isArray(job.items) ? job.items : []);
+    } catch (e) { job.items = []; }
+    if (!Array.isArray(job.items) || job.items.length === 0) {
+      job.items = [{
+        id: 'item-1',
+        itemName: job.itemName || '',
+        itemCategory: job.itemCategory || 'Machinery / Equipment',
+        modelNo: job.modelNo || '',
+        serialNo: job.serialNo || '',
+        qty: 1,
+        customerProblem: job.customerProblem || '',
+        initialCondition: job.initialCondition || '',
+        findings: job.findings || '',
+        recommendedAction: ''
+      }];
+    }
 
     // Fetch related document snapshots
     let quotation = null;
@@ -24665,6 +24751,7 @@ app.get('/api/production/service-jobs/:id', async (req, res) => {
     let finalInvoice = null;
     let salesOrder = null;
     let repairWorkOrder = null;
+    let dismantleWorkOrder = null;
 
     if (job.quotationId || job.quotationNo) {
       const [q]: any = await db.query('SELECT id, quotationNo, status, totalAmount, date FROM quotations WHERE id = ? OR quotationNo = ? LIMIT 1', [job.quotationId, job.quotationNo]);
@@ -24694,6 +24781,11 @@ app.get('/api/production/service-jobs/:id', async (req, res) => {
       const [wo]: any = await db.query('SELECT id, orderNo, status, progress, deadline, plannedStartDate FROM work_orders WHERE id = ? OR orderNo = ? LIMIT 1', [job.repairWorkOrderId, job.repairWorkOrderId]);
       if (wo && wo[0]) repairWorkOrder = wo[0];
     }
+    if (job.dismantleWorkOrderNo || job.inspectionWorkOrderId) {
+      const dWoRef = job.dismantleWorkOrderNo || job.inspectionWorkOrderId;
+      const [dwo]: any = await db.query('SELECT id, orderNo, status, progress, deadline, plannedStartDate FROM work_orders WHERE id = ? OR orderNo = ? LIMIT 1', [dWoRef, dWoRef]);
+      if (dwo && dwo[0]) dismantleWorkOrder = dwo[0];
+    }
 
     res.json({
       ...job,
@@ -24704,7 +24796,8 @@ app.get('/api/production/service-jobs/:id', async (req, res) => {
         inspectionInvoice,
         finalInvoice,
         salesOrder,
-        repairWorkOrder
+        repairWorkOrder,
+        dismantleWorkOrder
       }
     });
   } catch (error: any) {
@@ -24722,18 +24815,59 @@ app.post('/api/production/service-jobs', async (req, res) => {
     const data = { ...req.body };
     const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
 
-    // Generate Job No
+    // Normalize multi-item payload
+    const rawItems: any[] = Array.isArray(data.items) && data.items.length > 0
+      ? data.items
+      : [{
+          id: 'item-1',
+          itemName: data.itemName || 'Industrial Equipment',
+          itemCategory: data.itemCategory || 'Machinery / Equipment',
+          modelNo: data.modelNo || '',
+          serialNo: data.serialNo || '',
+          qty: 1,
+          customerProblem: data.customerProblem || '',
+          initialCondition: data.initialCondition || '',
+          findings: '',
+          recommendedAction: ''
+        }];
+
+    const normalizedItems = rawItems.map((it: any, idx: number) => ({
+      id: it.id || `item-${idx + 1}`,
+      itemName: String(it.itemName || '').trim() || `Equipment Item ${idx + 1}`,
+      itemCategory: it.itemCategory || data.itemCategory || 'Machinery / Equipment',
+      modelNo: it.modelNo || '',
+      serialNo: it.serialNo || '',
+      qty: Number(it.qty || 1),
+      customerProblem: it.customerProblem || '',
+      initialCondition: it.initialCondition || '',
+      findings: it.findings || '',
+      recommendedAction: it.recommendedAction || ''
+    }));
+
+    const summaryItemName = normalizedItems.length > 1
+      ? `${normalizedItems[0].itemName} (+${normalizedItems.length - 1} more)`
+      : normalizedItems[0].itemName;
+
+    // Generate Job No (SRN-{USER_PREFIX}-1000 or SRN-1000)
     let jobNo = data.jobNo;
+    const cleanUserPfx = String(data.userPrefix || '').trim().toUpperCase().replace(/[-_]+$/, '');
     if (!jobNo) {
-      const [seqRow]: any = await conn.query("SELECT next_number, padding, prefix FROM document_sequences WHERE id = 'service_job' FOR UPDATE");
+      const [seqRow]: any = await conn.query("SELECT next_number, padding, prefix, include_user_prefix, include_customer_prefix FROM document_sequences WHERE id = 'service_job' FOR UPDATE");
       if (seqRow && seqRow.length > 0) {
-        const num = Number(seqRow[0].next_number) || 1001;
+        const num = Number(seqRow[0].next_number) || 1000;
         const pad = Number(seqRow[0].padding) || 4;
-        const pfx = seqRow[0].prefix || 'SRV-';
-        jobNo = `${pfx}${String(num).padStart(pad, '0')}`;
+        const basePfx = String(seqRow[0].prefix || 'SRN-').trim().replace(/[-_]+$/, '');
+        const parts: string[] = [];
+        if (basePfx) parts.push(basePfx);
+        if (seqRow[0].include_user_prefix && cleanUserPfx) parts.push(cleanUserPfx);
+        if (seqRow[0].include_customer_prefix && data.customerPrefix) {
+          parts.push(String(data.customerPrefix).trim().toUpperCase().replace(/[-_]+$/, ''));
+        }
+        parts.push(String(num).padStart(pad, '0'));
+        jobNo = parts.join('-');
         await conn.query("UPDATE document_sequences SET next_number = next_number + 1, updated_at = NOW() WHERE id = 'service_job'");
       } else {
-        jobNo = `SRV-${Date.now().toString().slice(-4)}`;
+        jobNo = cleanUserPfx ? `SRN-${cleanUserPfx}-${Date.now().toString().slice(-4)}` : `SRN-${Date.now().toString().slice(-4)}`;
       }
     }
     const jobId = jobNo;
@@ -24741,17 +24875,15 @@ app.post('/api/production/service-jobs', async (req, res) => {
     // Generate Inward Gate Pass using document_sequences
     const gpId = await generateNextGatePassId(conn);
 
-    const gpItems = [
-      {
-        description: data.itemName || 'Industrial Equipment for Inspection',
-        model: data.modelNo || '',
-        serialNo: data.serialNo || '',
-        category: data.itemCategory || 'Equipment',
-        initialCondition: data.initialCondition || 'Pending Teardown',
-        qty: 1,
-        unit: 'Unit'
-      }
-    ];
+    const gpItems = normalizedItems.map((it: any) => ({
+      description: it.itemName || 'Industrial Equipment for Inspection',
+      model: it.modelNo || '',
+      serialNo: it.serialNo || '',
+      category: it.itemCategory || 'Equipment',
+      initialCondition: it.initialCondition || 'Pending Teardown',
+      qty: Number(it.qty || 1),
+      unit: 'Unit'
+    }));
 
     await conn.query(
       `INSERT INTO gate_passes 
@@ -24766,7 +24898,7 @@ app.post('/api/production/service-jobs', async (req, res) => {
         data.carrier || 'Customer Drop-off',
         data.vehicleNo || null,
         data.driverName || null,
-        `Equipment Intake for Teardown & Inspection (Job #${jobNo})`,
+        `Equipment Intake for Teardown & Inspection (SRN #${jobNo})`,
         JSON.stringify(gpItems),
         data.receivedBy || 'Service Desk',
         data.intakeDate || now,
@@ -24780,9 +24912,9 @@ app.post('/api/production/service-jobs', async (req, res) => {
         id: 'step-1',
         timestamp: now,
         action: 'Equipment Intake & Gate Pass Issued',
-        actor: data.receivedBy || 'Service Desk',
-        title: 'Machine Received at Workshop',
-        description: `Received ${data.itemName} (${data.modelNo || 'N/A'}, S/N: ${data.serialNo || 'N/A'}). Problem reported: "${data.customerProblem || 'Not specified'}". Inward Gate Pass #${gpId} issued.`,
+        actor: data.createdByName || data.receivedBy || 'Service Desk',
+        title: `SRN #${jobNo} — Machine Received at Workshop (${normalizedItems.length} item${normalizedItems.length > 1 ? 's' : ''})`,
+        description: `Received ${normalizedItems.map((i: any) => `${i.itemName} (M: ${i.modelNo || 'N/A'}, S/N: ${i.serialNo || 'N/A'})`).join('; ')}. Inward Gate Pass #${gpId} issued.`,
         documentType: 'Inward Gate Pass',
         documentNo: gpId,
         documentId: gpId
@@ -24798,13 +24930,17 @@ app.post('/api/production/service-jobs', async (req, res) => {
       customerCompany: data.customerCompany || null,
       contactPhone: data.contactPhone || null,
       contactPerson: data.contactPerson || null,
-      itemName: data.itemName,
-      itemCategory: data.itemCategory || 'Machinery / Equipment',
-      serialNo: data.serialNo || null,
-      modelNo: data.modelNo || null,
-      customerProblem: data.customerProblem || null,
-      initialCondition: data.initialCondition || null,
-      receivedBy: data.receivedBy || 'Service Desk',
+      itemName: summaryItemName,
+      itemCategory: normalizedItems[0].itemCategory || 'Machinery / Equipment',
+      serialNo: normalizedItems[0].serialNo || null,
+      modelNo: normalizedItems[0].modelNo || null,
+      customerProblem: normalizedItems.map((i: any) => i.customerProblem).filter(Boolean).join(' | ') || data.customerProblem || null,
+      initialCondition: normalizedItems[0].initialCondition || data.initialCondition || null,
+      items: JSON.stringify(normalizedItems),
+      receivedBy: data.receivedBy || data.createdByName || 'Service Desk',
+      createdBy: data.createdBy || null,
+      createdByName: data.createdByName || data.receivedBy || null,
+      userPrefix: cleanUserPfx || null,
       status: 'intake',
       priority: data.priority || 'Medium',
       assignedTechnician: data.assignedTechnician || null,
@@ -24826,7 +24962,7 @@ app.post('/api/production/service-jobs', async (req, res) => {
     await conn.query('INSERT INTO service_inspection_jobs SET ?', newJob);
 
     await conn.commit();
-    res.json({ success: true, item: { ...newJob, timeline: initialTimeline, inwardGatePassNo: gpId } });
+    res.json({ success: true, item: { ...newJob, items: normalizedItems, timeline: initialTimeline, inwardGatePassNo: gpId } });
   } catch (error: any) {
     await conn.rollback();
     console.error('Error creating service inspection job:', error);
@@ -24836,16 +24972,118 @@ app.post('/api/production/service-jobs', async (req, res) => {
   }
 });
 
-// 4. Update teardown findings & diagnostic estimation
+// 3b. Create Dismantle & Inspection Work Order (WO-SRN-1000)
+app.post('/api/production/service-jobs/:id/create-dismantle-wo', async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    await conn.beginTransaction();
+    const { id } = req.params;
+    const [rows]: any = await conn.query('SELECT * FROM service_inspection_jobs WHERE id = ? OR jobNo = ? LIMIT 1', [id, id]);
+    if (!rows || rows.length === 0) {
+      await conn.rollback();
+      return res.status(404).json({ error: 'Service job not found' });
+    }
+    const job = rows[0];
+
+    if (job.dismantleWorkOrderNo || job.inspectionWorkOrderId) {
+      await conn.rollback();
+      return res.json({
+        success: true,
+        workOrderNo: job.dismantleWorkOrderNo || job.inspectionWorkOrderId,
+        alreadyExists: true
+      });
+    }
+
+    const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const [woSeqRow]: any = await conn.query("SELECT next_number, padding, prefix FROM document_sequences WHERE id = 'service_work_order' FOR UPDATE");
+    let woNum = 1000;
+    let woPfx = 'WO-SRN-';
+    let pad = 4;
+    if (woSeqRow && woSeqRow.length > 0) {
+      woNum = Number(woSeqRow[0].next_number) || 1000;
+      woPfx = woSeqRow[0].prefix || 'WO-SRN-';
+      pad = Number(woSeqRow[0].padding) || 4;
+      await conn.query("UPDATE document_sequences SET next_number = next_number + 1, updated_at = NOW() WHERE id = 'service_work_order'");
+    }
+    const woNo = `${woPfx}${String(woNum).padStart(pad, '0')}`;
+
+    let jobItems: any[] = [];
+    try { jobItems = typeof job.items === 'string' && job.items ? JSON.parse(job.items) : (Array.isArray(job.items) ? job.items : []); } catch (e) {}
+    if (jobItems.length === 0) {
+      jobItems = [{ id: 'item-1', itemName: job.itemName, modelNo: job.modelNo, serialNo: job.serialNo, qty: 1, customerProblem: job.customerProblem }];
+    }
+
+    const totalQty = jobItems.reduce((sum: number, it: any) => sum + Number(it.qty || 1), 0) || 1;
+    const woTitle = `Dismantle & Inspection: ${job.itemName} (${job.jobNo})`;
+
+    await conn.query(
+      `INSERT INTO work_orders 
+       (id, orderNo, salesOrderNo, title, customerId, customer, priority, status, plannedStartDate, jobQty, bom, notes, createdAt, updatedAt) 
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'In Progress', ?, ?, ?, ?, ?, ?)`,
+      [
+        woNo,
+        woNo,
+        job.jobNo,
+        woTitle,
+        job.customerId || null,
+        job.customerName || 'Customer',
+        job.priority || 'Normal',
+        now,
+        totalQty,
+        JSON.stringify(jobItems),
+        `Dismantle & Inspection Work Order for Service Request ${job.jobNo}. Items: ${jobItems.map((i: any) => i.itemName).join(', ')}`,
+        now,
+        now
+      ]
+    );
+
+    let timeline: any[] = [];
+    try { timeline = typeof job.timeline === 'string' ? JSON.parse(job.timeline) : (job.timeline || []); } catch (e) { timeline = []; }
+    timeline.push({
+      id: `step-${Date.now()}`,
+      timestamp: now,
+      action: 'Dismantle & Inspection Work Order Created',
+      actor: req.body?.createdBy || 'Service Desk',
+      title: `Work Order #${woNo} Issued (Dismantle & Inspection)`,
+      description: `Created Dismantle & Inspection Work Order #${woNo} for ${jobItems.length} item(s). Workshop team can now log item-wise findings from the Work Order.`,
+      documentType: 'Work Order',
+      documentNo: woNo,
+      documentId: woNo
+    });
+
+    await conn.query(
+      `UPDATE service_inspection_jobs 
+       SET inspectionWorkOrderId = ?, 
+           dismantleWorkOrderNo = ?, 
+           status = 'in_inspection', 
+           timeline = ?, 
+           updatedAt = NOW() 
+       WHERE id = ?`,
+      [woNo, woNo, JSON.stringify(timeline), job.id]
+    );
+
+    await conn.commit();
+    res.json({ success: true, workOrderNo: woNo, status: 'in_inspection' });
+  } catch (error: any) {
+    await conn.rollback();
+    console.error('Error creating dismantle work order:', error);
+    res.status(500).json({ error: error.message });
+  } finally {
+    conn.release();
+  }
+});
+
+// 4. Update teardown findings & diagnostic estimation (supports item-wise findings)
 app.put('/api/production/service-jobs/:id/diagnosis', async (req, res) => {
   try {
     const { id } = req.params;
-    const [rows]: any = await db.query('SELECT * FROM service_inspection_jobs WHERE id = ? OR jobNo = ? LIMIT 1', [id, id]);
+    const [rows]: any = await db.query('SELECT * FROM service_inspection_jobs WHERE id = ? OR jobNo = ? OR dismantleWorkOrderNo = ? OR inspectionWorkOrderId = ? LIMIT 1', [id, id, id, id]);
     if (!rows || rows.length === 0) return res.status(404).json({ error: 'Service job not found' });
     const job = rows[0];
 
     const {
       findings,
+      items,
       requiredParts,
       requiredOperations,
       estimatedRepairCost,
@@ -24858,20 +25096,35 @@ app.put('/api/production/service-jobs/:id/diagnosis', async (req, res) => {
     let timeline: any[] = [];
     try { timeline = typeof job.timeline === 'string' ? JSON.parse(job.timeline) : (job.timeline || []); } catch (e) { timeline = []; }
 
+    let updatedItems: any[] = [];
+    if (Array.isArray(items) && items.length > 0) {
+      updatedItems = items;
+    } else {
+      try { updatedItems = typeof job.items === 'string' && job.items ? JSON.parse(job.items) : []; } catch (e) { updatedItems = []; }
+    }
+
+    // Build combined findings summary if overall findings is empty
+    const combinedItemFindings = updatedItems
+      .filter((it: any) => it.findings && String(it.findings).trim())
+      .map((it: any, i: number) => `${i + 1}. ${it.itemName}: ${it.findings}`)
+      .join('\n');
+    const finalFindings = (findings && String(findings).trim()) ? findings : (combinedItemFindings || null);
+
     timeline.push({
       id: `step-${Date.now()}`,
       timestamp: now,
       action: 'Dismantling & Inspection Assessment Completed',
       actor: assignedTechnician || job.assignedTechnician || 'Workshop Engineer',
-      title: 'Technical Diagnosis & Bill of Repairs Ready',
-      description: `Equipment dismantled and inspected. Technical findings logged. Estimated repair cost: Rs. ${Number(estimatedRepairCost || 0).toLocaleString()}. Standalone dismantling inspection fee: Rs. ${Number(inspectionFee || 0).toLocaleString()}.`,
+      title: 'Technical Diagnosis & Item-Wise Findings Logged',
+      description: `Equipment dismantled and inspected (${updatedItems.length || 1} item(s)). Technical findings logged. Estimated repair cost: Rs. ${Number(estimatedRepairCost || 0).toLocaleString()}.`,
       documentType: 'Inspection Report',
-      documentNo: job.jobNo
+      documentNo: job.dismantleWorkOrderNo || job.jobNo
     });
 
     await db.query(
       `UPDATE service_inspection_jobs 
        SET findings = ?, 
+           items = ?,
            requiredParts = ?, 
            requiredOperations = ?, 
            estimatedRepairCost = ?, 
@@ -24885,7 +25138,8 @@ app.put('/api/production/service-jobs/:id/diagnosis', async (req, res) => {
            updatedAt = NOW() 
        WHERE id = ?`,
       [
-        findings || null,
+        finalFindings,
+        updatedItems.length > 0 ? JSON.stringify(updatedItems) : job.items,
         JSON.stringify(requiredParts || []),
         JSON.stringify(requiredOperations || []),
         Number(estimatedRepairCost || 0),
@@ -24899,7 +25153,16 @@ app.put('/api/production/service-jobs/:id/diagnosis', async (req, res) => {
       ]
     );
 
-    res.json({ success: true, message: 'Diagnosis & inspection findings recorded successfully.' });
+    // Also update linked Dismantle & Inspection Work Order progress/status if it exists
+    const dWoNo = job.dismantleWorkOrderNo || job.inspectionWorkOrderId;
+    if (dWoNo) {
+      await db.query(
+        `UPDATE work_orders SET status = 'Completed', progress = 100, bom = ?, updatedAt = NOW() WHERE id = ? OR orderNo = ?`,
+        [updatedItems.length > 0 ? JSON.stringify(updatedItems) : null, dWoNo, dWoNo]
+      ).catch(() => {});
+    }
+
+    res.json({ success: true, message: 'Diagnosis & item-wise inspection findings recorded successfully.' });
   } catch (error: any) {
     console.error('Error updating diagnosis:', error);
     res.status(500).json({ error: error.message });
@@ -25426,6 +25689,19 @@ app.post('/api/production/service-jobs/:id/release', async (req, res) => {
     );
 
     await conn.commit();
+
+    await emitDispatchNotification({
+      dispatchNo: gpId,
+      customerName: job.customerCompany || job.customerName,
+      serviceJobNo: job.jobNo,
+      quoteId: job.quotationId || null,
+      quotationNo: job.quotationNo || null,
+      itemsSummary: job.itemName,
+      dispatchedBy: releasedBy || 'Security Gate',
+      recipientUser: job.createdByName || job.createdBy || null,
+      link: '/production/service-inspection'
+    });
+
     res.json({
       success: true,
       outwardGatePassNo: gpId,
@@ -25440,21 +25716,296 @@ app.post('/api/production/service-jobs/:id/release', async (req, res) => {
   }
 });
 
-// 8. General update for service job notes, technician or priority
+// 7b. Finance Dispatch & Billing (Invoice OR FOC Dispatch Note Only)
+app.post('/api/production/service-jobs/:id/dispatch-bill', async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    await conn.beginTransaction();
+    const { id } = req.params;
+    const [rows]: any = await conn.query('SELECT * FROM service_inspection_jobs WHERE id = ? OR jobNo = ? LIMIT 1', [id, id]);
+    if (!rows || rows.length === 0) {
+      await conn.rollback();
+      return res.status(404).json({ error: 'Service job not found' });
+    }
+    const job = rows[0];
+
+    const {
+      mode, // 'invoice' | 'foc'
+      items: reqItems,
+      billedBy,
+      carrier,
+      vehicleNo,
+      driverName,
+      releaseReason,
+      notes
+    } = req.body;
+
+    if (mode !== 'invoice' && mode !== 'foc') {
+      await conn.rollback();
+      return res.status(400).json({ error: "Invalid dispatch mode. Must be 'invoice' or 'foc'." });
+    }
+
+    const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    let jobItems: any[] = [];
+    try { jobItems = typeof job.items === 'string' && job.items ? JSON.parse(job.items) : (Array.isArray(job.items) ? job.items : []); } catch (e) {}
+    if (jobItems.length === 0) {
+      jobItems = [{ id: 'item-1', itemName: job.itemName, modelNo: job.modelNo, serialNo: job.serialNo, qty: 1, findings: job.findings || '' }];
+    }
+
+    // 1. Always generate Outward Gate Pass / Dispatch Note
+    const gpId = await generateNextGatePassId(conn);
+    const gpItems = jobItems.map((it: any) => ({
+      description: it.itemName || job.itemName,
+      model: it.modelNo || '',
+      serialNo: it.serialNo || '',
+      status: mode === 'foc' ? 'FOC Service / Dispatched' : 'Invoiced & Dispatched',
+      qty: Number(it.qty || 1),
+      unit: 'Unit'
+    }));
+
+    await conn.query(
+      `INSERT INTO gate_passes 
+       (id, type, customerId, customerName, customerCompany, phone, carrier, vehicleNo, driverName, reason, items, issuedBy, issuedDate, status, notes, createdAt) 
+       VALUES (?, 'repair_return', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Dispatched', ?, ?)`,
+      [
+        gpId,
+        job.customerId || null,
+        job.customerName,
+        job.customerCompany || null,
+        job.contactPhone || null,
+        carrier || 'Customer Self-Pickup',
+        vehicleNo || null,
+        driverName || null,
+        `${mode === 'foc' ? 'FOC Dispatch Note' : 'Service Dispatch & Invoice'} - SRN #${job.jobNo}`,
+        JSON.stringify(gpItems),
+        billedBy || 'Finance / Dispatch',
+        now,
+        notes ? `${mode === 'foc' ? '[FOC] ' : ''}${notes}` : (mode === 'foc' ? 'FOC (Free of Charge) Dispatch' : null),
+        now
+      ]
+    );
+
+    let finalInvoiceId = job.finalInvoiceId || null;
+    let finalInvoiceNo = job.finalInvoiceNo || null;
+
+    if (mode === 'invoice') {
+      // Generate Invoice Number using 'invoice' sequence
+      const [invSeqRow]: any = await conn.query("SELECT next_number, padding, prefix FROM document_sequences WHERE id = 'invoice' FOR UPDATE");
+      let invNum = 1;
+      let invPfx = 'REX_';
+      let pad = 4;
+      if (invSeqRow && invSeqRow.length > 0) {
+        invNum = Number(invSeqRow[0].next_number) || 1;
+        invPfx = invSeqRow[0].prefix || 'REX_';
+        pad = Number(invSeqRow[0].padding) || 4;
+        await conn.query("UPDATE document_sequences SET next_number = next_number + 1, updated_at = NOW() WHERE id = 'invoice'");
+      }
+      const nowD = new Date();
+      const yy = String(nowD.getFullYear()).slice(-2);
+      const mmm = nowD.toLocaleString('en-US', { month: 'short' }).toUpperCase();
+      const midPart = invPfx.trim().replace(/[-_]+$/, '') || 'REX';
+      finalInvoiceNo = `${yy}${mmm}_${midPart}_${String(invNum).padStart(pad, '0')}`;
+      finalInvoiceId = finalInvoiceNo;
+
+      // Auto-generate invoice items from job items if not provided
+      const invItems = (Array.isArray(reqItems) && reqItems.length > 0)
+        ? reqItems.map((it: any) => {
+            const qty = Number(it.qty || 1);
+            const unitPrice = Number(it.unitPrice || 0);
+            return {
+              description: it.description,
+              qty,
+              unitPrice,
+              total: Number(it.total ?? (qty * unitPrice))
+            };
+          })
+        : jobItems.map((it: any) => {
+            const descParts = [
+              `Service & Inspection: ${it.itemName}`,
+              it.modelNo ? `Model: ${it.modelNo}` : '',
+              it.serialNo ? `S/N: ${it.serialNo}` : '',
+              it.findings ? `Findings: ${it.findings}` : ''
+            ].filter(Boolean);
+            return {
+              description: descParts.join(' | '),
+              qty: Number(it.qty || 1),
+              unitPrice: Number(job.inspectionFee || 0),
+              total: Number(it.qty || 1) * Number(job.inspectionFee || 0)
+            };
+          });
+
+      const totalAmount = invItems.reduce((sum: number, it: any) => sum + Number(it.total || 0), 0);
+
+      await conn.query(
+        `INSERT INTO invoices 
+         (id, invoiceNo, customerId, customerName, customerCompany, customerPhone, amount, subtotal, total, paidAmount, status, date, dueDate, notes, items, invoiceType, currency, createdAt) 
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0.00, 'Unpaid', ?, DATE_ADD(?, INTERVAL 7 DAY), ?, ?, 'tax_invoice', 'LKR', ?)`,
+        [
+          finalInvoiceId,
+          finalInvoiceNo,
+          job.customerId || null,
+          job.customerName,
+          job.customerCompany || null,
+          job.contactPhone || null,
+          totalAmount,
+          totalAmount,
+          totalAmount,
+          now.slice(0, 10),
+          now.slice(0, 10),
+          `Service & Inspection Dispatch Invoice for SRN #${job.jobNo}${job.dismantleWorkOrderNo ? ` (WO: ${job.dismantleWorkOrderNo})` : ''}. Dispatch Note: ${gpId}`,
+          JSON.stringify(invItems),
+          now
+        ]
+      );
+    }
+
+    let timeline: any[] = [];
+    try { timeline = typeof job.timeline === 'string' ? JSON.parse(job.timeline) : (job.timeline || []); } catch (e) {}
+
+    timeline.push({
+      id: `step-${Date.now()}`,
+      timestamp: now,
+      action: mode === 'foc' ? 'FOC Dispatch Note Issued (Finance)' : 'Invoiced & Dispatched (Finance)',
+      actor: billedBy || 'Finance',
+      title: mode === 'foc'
+        ? `FOC Dispatch Note #${gpId} Issued (No Invoice)`
+        : `Invoice #${finalInvoiceNo} & Dispatch Note #${gpId} Issued`,
+      description: mode === 'foc'
+        ? `Finance approved FOC (Free of Charge) release. Dispatch Note #${gpId} issued without invoice.`
+        : `Finance issued Tax Invoice #${finalInvoiceNo} and Outward Dispatch Note #${gpId}.`,
+      documentType: mode === 'foc' ? 'Dispatch Note (FOC)' : 'Invoice & Dispatch Note',
+      documentNo: mode === 'foc' ? gpId : `${finalInvoiceNo} / ${gpId}`,
+      documentId: mode === 'foc' ? gpId : finalInvoiceId
+    });
+
+    await conn.query(
+      `UPDATE service_inspection_jobs 
+       SET finalInvoiceId = ?, 
+           finalInvoiceNo = ?, 
+           outwardGatePassId = ?, 
+           outwardGatePassNo = ?, 
+           dispatchNoteId = ?,
+           dispatchNoteNo = ?,
+           dispatchMode = ?,
+           inspectionFeeStatus = ?,
+           releasedDate = ?, 
+           releasedBy = ?, 
+           releaseReason = ?, 
+           status = 'released', 
+           timeline = ?, 
+           updatedAt = NOW() 
+       WHERE id = ?`,
+      [
+        finalInvoiceId,
+        finalInvoiceNo,
+        gpId,
+        gpId,
+        gpId,
+        gpId,
+        mode,
+        mode === 'foc' ? 'waived' : 'billed',
+        now,
+        billedBy || 'Finance',
+        releaseReason || (mode === 'foc' ? 'FOC Dispatch (No Charge)' : `Invoiced under ${finalInvoiceNo}`),
+        JSON.stringify(timeline),
+        job.id
+      ]
+    );
+
+    await conn.commit();
+
+    await emitDispatchNotification({
+      dispatchNo: mode === 'foc' ? `${gpId} (FOC)` : `${gpId} / ${finalInvoiceNo}`,
+      customerName: job.customerCompany || job.customerName,
+      serviceJobNo: job.jobNo,
+      quoteId: job.quotationId || null,
+      quotationNo: job.quotationNo || null,
+      itemsSummary: job.itemName,
+      dispatchedBy: billedBy || 'Finance',
+      recipientUser: job.createdByName || job.createdBy || null,
+      link: '/production/service-inspection'
+    });
+
+    res.json({
+      success: true,
+      mode,
+      dispatchNoteNo: gpId,
+      outwardGatePassNo: gpId,
+      invoiceNo: finalInvoiceNo,
+      status: 'released'
+    });
+  } catch (error: any) {
+    await conn.rollback();
+    console.error('Error in dispatch-bill:', error);
+    res.status(500).json({ error: error.message });
+  } finally {
+    conn.release();
+  }
+});
+
+// 8. General update for service job (enforces 10-min edit window for non-admin users)
 app.put('/api/production/service-jobs/:id', async (req, res) => {
   try {
     const { id } = req.params;
+    const [existingRows]: any = await db.query('SELECT * FROM service_inspection_jobs WHERE id = ? OR jobNo = ? LIMIT 1', [id, id]);
+    if (!existingRows || existingRows.length === 0) {
+      return res.status(404).json({ error: 'Service job not found' });
+    }
+    const existing = existingRows[0];
+
     const data = { ...req.body };
+    const isAdminFlag = Boolean(data._isAdmin);
+    delete data._isAdmin;
     delete data.id;
     delete data.createdAt;
+
+    // Enforce 10-minute edit window for non-admin users
+    if (!isAdminFlag && existing.createdAt) {
+      const elapsedMs = Date.now() - new Date(existing.createdAt).getTime();
+      if (elapsedMs > 10 * 60 * 1000) {
+        return res.status(403).json({ error: 'Edit window expired. Standard users can only edit a request within 10 minutes of placing it.' });
+      }
+    }
+
+    if (Array.isArray(data.items) && data.items.length > 0) {
+      data.itemName = data.items.length > 1
+        ? `${data.items[0].itemName} (+${data.items.length - 1} more)`
+        : data.items[0].itemName;
+      data.itemCategory = data.items[0].itemCategory || data.itemCategory || existing.itemCategory;
+      data.modelNo = data.items[0].modelNo || null;
+      data.serialNo = data.items[0].serialNo || null;
+      data.customerProblem = data.items.map((i: any) => i.customerProblem).filter(Boolean).join(' | ') || data.customerProblem || null;
+      data.initialCondition = data.items[0].initialCondition || null;
+      data.items = JSON.stringify(data.items);
+    }
+
     if (data.requiredParts && typeof data.requiredParts === 'object') data.requiredParts = JSON.stringify(data.requiredParts);
     if (data.requiredOperations && typeof data.requiredOperations === 'object') data.requiredOperations = JSON.stringify(data.requiredOperations);
     if (data.timeline && typeof data.timeline === 'object') data.timeline = JSON.stringify(data.timeline);
     if (data.photos && typeof data.photos === 'object') data.photos = JSON.stringify(data.photos);
 
-    await db.query('UPDATE service_inspection_jobs SET ?, updatedAt = NOW() WHERE id = ?', [data, id]);
+    await db.query('UPDATE service_inspection_jobs SET ?, updatedAt = NOW() WHERE id = ?', [data, existing.id]);
     res.json({ success: true });
   } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 9. Delete service inspection job (Admin only)
+app.delete('/api/production/service-jobs/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const roleHeader = String(req.headers['x-user-role'] || req.query.userRole || '').toLowerCase();
+    if (roleHeader && roleHeader !== 'admin' && !roleHeader.includes('admin')) {
+      return res.status(403).json({ error: 'Only Administrators can delete Service & Inspection records.' });
+    }
+    const [result]: any = await db.query('DELETE FROM service_inspection_jobs WHERE id = ? OR jobNo = ?', [id, id]);
+    if (!result || result.affectedRows === 0) {
+      return res.status(404).json({ error: 'Service job not found' });
+    }
+    res.json({ success: true, message: 'Service & Inspection record deleted.' });
+  } catch (error: any) {
+    console.error('Error deleting service job:', error);
     res.status(500).json({ error: error.message });
   }
 });
@@ -25627,6 +26178,97 @@ app.get('/api/search', async (req, res) => {
 });
 
 // SYSTEM NOTIFICATIONS API
+async function emitDispatchNotification(params: {
+  dispatchNo: string;
+  customerName?: string;
+  orderNo?: string | null;
+  quoteId?: string | null;
+  quotationNo?: string | null;
+  serviceJobNo?: string | null;
+  itemsSummary?: string;
+  dispatchedBy?: string;
+  recipientUser?: string | null;
+  link?: string;
+}) {
+  try {
+    let resolvedCreator = params.recipientUser || null;
+    if (!resolvedCreator && (params.quoteId || params.quotationNo)) {
+      const [qRows]: any = await db.query(
+        'SELECT createdByName, createdBy FROM quotations WHERE id = ? OR quotationNo = ? LIMIT 1',
+        [params.quoteId || '', params.quotationNo || '']
+      );
+      if (qRows && qRows[0]) {
+        resolvedCreator = qRows[0].createdByName || qRows[0].createdBy || null;
+      }
+    }
+    if (!resolvedCreator && params.orderNo) {
+      const [oRows]: any = await db.query(
+        'SELECT quoteId, quotationNo, createdByName, createdBy FROM finished_goods_orders WHERE id = ? OR orderNo = ? LIMIT 1',
+        [params.orderNo, params.orderNo]
+      );
+      if (oRows && oRows[0]) {
+        resolvedCreator = oRows[0].createdByName || oRows[0].createdBy || null;
+        if (!resolvedCreator && (oRows[0].quoteId || oRows[0].quotationNo)) {
+          const [qRows]: any = await db.query(
+            'SELECT createdByName, createdBy FROM quotations WHERE id = ? OR quotationNo = ? LIMIT 1',
+            [oRows[0].quoteId || '', oRows[0].quotationNo || '']
+          );
+          if (qRows && qRows[0]) {
+            resolvedCreator = qRows[0].createdByName || qRows[0].createdBy || null;
+          }
+        }
+      }
+    }
+
+    const parts: string[] = [];
+    if (params.customerName) parts.push(`Customer: ${params.customerName}`);
+    if (params.orderNo) parts.push(`Ref: ${params.orderNo}`);
+    if (params.serviceJobNo) parts.push(`SRN: ${params.serviceJobNo}`);
+    if (params.itemsSummary) parts.push(`Items: ${params.itemsSummary}`);
+    if (params.dispatchedBy) parts.push(`By: ${params.dispatchedBy}`);
+
+    const id = `DISP-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+    await db.query(
+      `INSERT INTO system_notifications (id, type, severity, title, message, link, recipientUser, recipientRole, senderUser, isRead, createdAt)
+       VALUES (?, 'dispatch_alert', 'info', ?, ?, ?, ?, 'admin,finance', ?, 0, NOW())`,
+      [
+        id,
+        `New Dispatch: ${params.dispatchNo}`,
+        parts.join(' • ') || 'Equipment / Goods dispatched',
+        params.link || '/inventory/gate-passes',
+        resolvedCreator,
+        params.dispatchedBy || 'Dispatch'
+      ]
+    );
+  } catch (err) {
+    console.error('emitDispatchNotification error:', err);
+  }
+}
+
+app.get('/api/notifications/dispatch-alerts', async (req, res) => {
+  try {
+    const sinceParam = String(req.query.since || '').trim();
+    let sql = `SELECT id, type, severity, title, message, link, recipientUser, recipientRole, senderUser, createdAt
+               FROM system_notifications
+               WHERE type = 'dispatch_alert'`;
+    const params: any[] = [];
+    if (sinceParam) {
+      const sinceDate = new Date(sinceParam);
+      if (!isNaN(sinceDate.getTime())) {
+        sql += ' AND createdAt >= ?';
+        params.push(sinceDate.toISOString().slice(0, 19).replace('T', ' '));
+      }
+    } else {
+      sql += ' AND createdAt >= DATE_SUB(NOW(), INTERVAL 1 MINUTE)';
+    }
+    sql += ' ORDER BY createdAt DESC LIMIT 10';
+    const [rows]: any = await db.query(sql, params);
+    res.json(rows || []);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // ==========================
 app.get('/api/notifications', async (req, res) => {
   try {

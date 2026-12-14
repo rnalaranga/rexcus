@@ -96,6 +96,7 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
     }
   }, [searchParams])
   const [presetFilter, setPresetFilter] = useState<PresetFilter>('active')
+  const [leadTypeFilter, setLeadTypeFilter] = useState<'all' | 'custom' | 'product'>('all')
   const [selectedStage, setSelectedStage] = useState<string>('all')
   const [selectedPriority, setSelectedPriority] = useState<string>('all')
   const [selectedOwner, setSelectedOwner] = useState<string>('all')
@@ -120,10 +121,23 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
   const { settings } = useSettings()
   const { user } = useAuth()
   const quotationMode = useMemo(() => getAllowedQuotationMode(user?.permissions, user?.role), [user?.permissions, user?.role])
-  const getNewQuotePath = (leadId: string) =>
-    quotationMode === 'product'
-      ? `/crm/product-quotations/new/${leadId}`
-      : `/crm/quotations/new/${leadId}`
+  const isProductLead = (leadObj: any): boolean => {
+    if (!leadObj) return false
+    if (leadObj.leadType === 'product') return true
+    if (leadObj.leadType === 'custom') return false
+    const qList = leadQuotesMap[leadObj.id] || []
+    return qList.some((q: any) => q.isProduct)
+  }
+  const getNewQuotePath = (leadOrId: any, forceType?: 'custom' | 'product') => {
+    const id = typeof leadOrId === 'string' ? leadOrId : leadOrId?.id
+    const resolvedIsProduct =
+      forceType ? forceType === 'product'
+      : typeof leadOrId === 'object' ? isProductLead(leadOrId)
+      : quotationMode === 'product'
+    return resolvedIsProduct
+      ? `/crm/product-quotations/new/${id}`
+      : `/crm/quotations/new/${id}`
+  }
   const { toast, showAlert, showConfirm } = useDialog()
 
   const handleNavigateToNewQuote = async (leadObj: any, targetPath: string) => {
@@ -205,7 +219,7 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
   const [showCustomerSearch, setShowCustomerSearch] = useState<boolean>(false)
 
   const [formData, setFormData] = useState<any>({
-    name: '', company: '', email: '', phone: '', source: 'website', priority: 'medium', value: '', currency: 'LKR', isForeign: false, stage: 'new', vat: '', svat: '', description: '', customerId: '', saveToCustomerDatabase: true, requiresAdvance: false, address: '', brNumber: '', financeContactName: '', financeContactPhone: '', industry: '', includeGRN: false, grnItems: '', grnReceivedBy: '', grnList: [] as any[]
+    name: '', company: '', email: '', phone: '', source: 'website', leadType: 'custom', priority: 'medium', value: '', currency: 'LKR', isForeign: false, stage: 'new', vat: '', svat: '', description: '', customerId: '', saveToCustomerDatabase: true, requiresAdvance: false, address: '', brNumber: '', financeContactName: '', financeContactPhone: '', industry: '', includeGRN: false, grnItems: '', grnReceivedBy: '', grnList: [] as any[]
   })
 
   const [leadQuotations, setLeadQuotations] = React.useState<any[]>([])
@@ -421,16 +435,24 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
     }
   };
 
-  const openCreateModal = () => {
+  const openCreateModal = (defaultLeadType?: 'custom' | 'product' | React.MouseEvent) => {
+    const resolvedType: 'custom' | 'product' = (defaultLeadType === 'product' || defaultLeadType === 'custom') ? defaultLeadType : 'custom'
     setEditId(null)
     setDeletedGrnIds([])
     setShowCustomerSearch(false)
     setFormData({ 
-      name: '', company: '', email: '', phone: '', source: 'website', priority: 'medium', value: '', currency: 'LKR', isForeign: false, stage: 'new', vat: '', svat: '', description: '', customerId: '', saveToCustomerDatabase: true, requiresAdvance: false, address: '', brNumber: '', financeContactName: '', financeContactPhone: '', industry: '', 
+      name: '', company: '', email: '', phone: '', source: 'website', leadType: resolvedType, priority: 'medium', value: '', currency: 'LKR', isForeign: false, stage: 'new', vat: '', svat: '', description: '', customerId: '', saveToCustomerDatabase: true, requiresAdvance: false, address: '', brNumber: '', financeContactName: '', financeContactPhone: '', industry: '', 
       grnList: [] as any[] 
     })
     setIsModalOpen(true)
   }
+
+  useEffect(() => {
+    const newType = searchParams.get('newLeadType')
+    if (newType === 'product' || newType === 'custom') {
+      openCreateModal(newType)
+    }
+  }, [searchParams])
 
   const openEditModal = (lead: any) => {
     setEditId(lead.id)
@@ -443,6 +465,7 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
       email: lead.email || lead.customerEmail || '',
       phone: lead.phone || lead.customerPhone || '',
       source: lead.source || 'website',
+      leadType: lead.leadType || (leadQuotesMap[lead.id]?.some((q: any) => q.isProduct) ? 'product' : 'custom'),
       currency: resolvedCur,
       isForeign: Boolean(lead.isForeign || resolvedUsd),
       vat: lead.vat || '',
@@ -783,6 +806,14 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
       result = result.filter((l: any) => l.assignedTo === selectedOwner)
     }
 
+    // 5b. Lead Quotation Type Filter (Custom vs Product)
+    if (leadTypeFilter !== 'all') {
+      result = result.filter((l: any) => {
+        const isProd = l.leadType === 'product' || (l.leadType !== 'custom' && leadQuotesMap[l.id]?.some((q: any) => q.isProduct))
+        return leadTypeFilter === 'product' ? isProd : !isProd
+      })
+    }
+
     // 6. Sorting
     result.sort((a: any, b: any) => {
       if (sortBy === 'value_desc') return Number(b.value || 0) - Number(a.value || 0)
@@ -799,7 +830,7 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
     })
 
     return result
-  }, [leads, search, presetFilter, selectedStage, proposalAgingFilter, selectedPriority, selectedOwner, sortBy])
+  }, [leads, search, presetFilter, selectedStage, proposalAgingFilter, selectedPriority, selectedOwner, sortBy, leadTypeFilter, leadQuotesMap])
 
   const displayedStages = useMemo(() => {
     if (selectedStage !== 'all') {
@@ -843,12 +874,18 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
       sortable: true,
       render: (_, row) => {
         const aiProfile = aiProfilesMap[String(row.id)];
+        const isProd = isProductLead(row);
         return (
-        <div className="py-1 min-w-[210px]">
+        <div className={`py-1 min-w-[210px] ${isProd ? 'border-l-4 border-l-emerald-500 pl-2.5' : ''}`}>
           <div className="flex items-center gap-1.5 flex-wrap">
             <span className="font-bold text-sm text-primary hover:text-rex-600 transition-colors">
               {row.company || 'Unnamed Company'}
             </span>
+            {isProd && (
+              <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 rounded-none">
+                Product
+              </span>
+            )}
             {aiProfile && (
               <AICustomerBadge
                 profile={aiProfile}
@@ -925,12 +962,12 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  navigate(getNewQuotePath(row.id));
+                  navigate(getNewQuotePath(row));
                 }}
-                className="text-[10px] text-rex-600 dark:text-rex-400 hover:underline font-semibold cursor-pointer"
-                title="Create Quotation for this Lead"
+                className={`text-[10px] hover:underline font-semibold cursor-pointer ${isProductLead(row) ? 'text-emerald-600 dark:text-emerald-400' : 'text-rex-600 dark:text-rex-400'}`}
+                title={isProductLead(row) ? 'Create Product Quotation for this Lead' : 'Create Custom Quotation for this Lead'}
               >
-                + Quote
+                + {isProductLead(row) ? 'Product Quote' : 'Quote'}
               </button>
             </div>
           );
@@ -1109,7 +1146,7 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
           {row.stage === 'qualified' && (
             <button
               type="button"
-              onClick={() => handleNavigateToNewQuote(row, getNewQuotePath(row.id))}
+              onClick={() => handleNavigateToNewQuote(row, getNewQuotePath(row))}
               className="px-2 py-1 text-xs font-bold rounded-none bg-rex-600 hover:bg-rex-700 text-white transition-colors flex items-center gap-1"
               title="Create Quotation"
             >
@@ -1576,7 +1613,38 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
           </div>
 
           {/* View Mode & Density Switch */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            {/* Lead Type Split Filter (All / Custom / Product) */}
+            <div className="flex items-center bg-surface border border-theme-subtle p-0.5 rounded-none text-xs">
+              <button
+                type="button"
+                onClick={() => setLeadTypeFilter('all')}
+                className={`px-2 py-1 text-[11px] rounded-none transition-colors cursor-pointer ${
+                  leadTypeFilter === 'all' ? 'bg-surface2 text-primary font-bold' : 'text-muted hover:text-primary'
+                }`}
+              >
+                All Types
+              </button>
+              <button
+                type="button"
+                onClick={() => setLeadTypeFilter('custom')}
+                className={`px-2 py-1 text-[11px] rounded-none transition-colors cursor-pointer ${
+                  leadTypeFilter === 'custom' ? 'bg-rex-500/15 text-rex-600 dark:text-rex-400 font-bold' : 'text-muted hover:text-primary'
+                }`}
+              >
+                Custom Quote
+              </button>
+              <button
+                type="button"
+                onClick={() => setLeadTypeFilter('product')}
+                className={`px-2 py-1 text-[11px] rounded-none transition-colors cursor-pointer flex items-center gap-1 ${
+                  leadTypeFilter === 'product' ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 font-bold' : 'text-muted hover:text-primary'
+                }`}
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                Product Quote
+              </button>
+            </div>
             {view === 'kanban' && (
               <div className="flex items-center bg-surface border border-theme-subtle p-0.5 rounded-none text-xs">
                 <button
@@ -1773,6 +1841,7 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
                     const quotes = getLeadQuotes(lead)
                     const isSelected = selectedLeadId === lead.id
                     const aiProfile = aiProfilesMap[String(lead.id)]
+                    const isProd = isProductLead(lead)
                     const bucketBadge = null;
 
                     if (cardDensity === 'compact') {
@@ -1781,6 +1850,8 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
                           {bucketBadge}
                         <div 
                           className={`p-2 bg-surface border transition-all cursor-pointer rounded-none group hover:shadow-xs ${
+                            isProd ? 'border-l-4 border-l-emerald-500 ' : ''
+                          }${
                             isSelected 
                               ? 'border-rex-500 ring-2 ring-rex-500/80 bg-rex-500/5 shadow-sm' 
                               : 'border-theme-subtle hover:border-rex-500/50'
@@ -1801,6 +1872,11 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
                               <p className="text-xs font-bold text-primary truncate flex-1 group-hover:text-rex-600 transition-colors" title={lead.company}>
                                 {lead.company}
                               </p>
+                              {isProd && (
+                                <span className="text-[8.5px] font-bold uppercase px-1 py-0.2 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 shrink-0">
+                                  Prod
+                                </span>
+                              )}
                             </div>
                             <div className="flex items-center gap-1 shrink-0">
                               <button
@@ -1896,6 +1972,8 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
                         {bucketBadge}
                       <div 
                         className={`p-3 bg-surface border transition-all cursor-pointer rounded-none group ${
+                          isProd ? 'border-l-4 border-l-emerald-500 ' : ''
+                        }${
                           isSelected 
                             ? 'border-rex-500 ring-2 ring-rex-500/80 bg-rex-500/5 shadow-md' 
                             : 'border-theme-subtle hover:border-rex-500/50'
@@ -2091,7 +2169,7 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
                             lead.stage === 'qualified' && (
                               <button
                                 type="button"
-                                onClick={(e) => { e.stopPropagation(); handleNavigateToNewQuote(lead, getNewQuotePath(lead.id)); }}
+                                onClick={(e) => { e.stopPropagation(); handleNavigateToNewQuote(lead, getNewQuotePath(lead)); }}
                                 className="text-[10px] font-bold py-1 px-2 rounded-none bg-rex-600 hover:bg-rex-700 text-white transition-colors flex items-center justify-center gap-1"
                                 title="Create Quotation"
                               >
@@ -2535,6 +2613,41 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
                   className="w-full input-base"
                   placeholder="e.g. Manufacturing, Construction"
                 />
+              </div>
+
+              <div className="space-y-1.5 col-span-2">
+                <label className="text-[10px] font-semibold text-secondary uppercase tracking-wider">
+                  Quotation Type (Lead Classification)
+                </label>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setFormData({ ...formData, leadType: 'custom' })}
+                    className={`p-2.5 border text-left transition-all cursor-pointer rounded-none ${
+                      (formData.leadType || 'custom') === 'custom'
+                        ? 'border-rex-500 bg-rex-500/10 text-primary'
+                        : 'border-theme-subtle bg-surface text-muted hover:text-primary'
+                    }`}
+                  >
+                    <div className="text-xs font-bold">Custom / Engineering Quotation</div>
+                    <div className="text-[10px] opacity-80">Standard manufacturing, fabrication &amp; custom jobs</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFormData({ ...formData, leadType: 'product' })}
+                    className={`p-2.5 border-2 text-left transition-all cursor-pointer rounded-none ${
+                      formData.leadType === 'product'
+                        ? 'border-emerald-500 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                        : 'border-theme-subtle bg-surface text-muted hover:border-emerald-500/40 hover:text-primary'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 text-xs font-bold">
+                      <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                      Product Quotation
+                    </div>
+                    <div className="text-[10px] opacity-80">Trading / catalog product items (Green Lead indicator)</div>
+                  </button>
+                </div>
               </div>
 
               <div className="space-y-1.5 col-span-2 sm:col-span-1">
@@ -2986,13 +3099,22 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
                   <FileText size={14} className="text-blue-500" />
                   Saved Quotations (This Lead)
                 </h3>
-                <button
-                  type="button"
-                  onClick={() => navigate(getNewQuotePath(editId))}
-                  className="text-[10px] text-rex-500 hover:underline"
-                >
-                  + New {quotationMode === 'product' ? 'Product ' : ''}Quotation
-                </button>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/crm/product-quotations/new/${editId}`)}
+                    className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
+                  >
+                    + New Product Quotation
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/crm/quotations/new/${editId}`)}
+                    className="text-[10px] font-bold text-rex-500 hover:underline cursor-pointer"
+                  >
+                    + New Custom Quotation
+                  </button>
+                </div>
               </div>
               <div className="space-y-2">
                 {leadQuotations.length === 0 ? (

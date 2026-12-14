@@ -182,7 +182,11 @@ export const GatePassPrintView: React.FC<GatePassPrintProps> = ({ gatePass, sett
           <div className="bg-gray-50 border-b border-black text-center py-1 font-bold text-[12px] uppercase tracking-wider print-no-break">
             {gatePass.type === 'goods_delivery' || gatePass.type === 'sales_delivery' 
               ? 'GATE PASS / GOODS DISPATCH NOTE' 
-              : 'SAMPLE GATE PASS (OUTWARD)'}
+              : gatePass.type === 'repair_inward'
+                ? 'INWARD GATE PASS (SERVICE & INSPECTION)'
+                : gatePass.type === 'repair_return'
+                  ? 'OUTWARD GATE PASS (SERVICE & INSPECTION)'
+                  : 'SAMPLE GATE PASS (OUTWARD)'}
           </div>
 
           {/* Details Section: 2 Columns */}

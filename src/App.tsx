@@ -5,6 +5,7 @@ import { AuthProvider, useAuth } from '@/contexts/AuthContext'
 import { SettingsProvider } from '@/contexts/SettingsContext'
 import { NavLoadingProvider } from '@/contexts/NavLoadingContext'
 import { RexAIAssistant } from '@/components/ai/RexAIAssistant'
+import { DispatchAlertOverlay } from '@/components/common/DispatchAlertOverlay'
 import { MobileLayout } from '@/components/mobile/MobileLayout'
 
 // Static Auth Pages for instant first paint
@@ -297,6 +298,7 @@ function App() {
           <NavLoadingProvider>
             <AppRoutes />
             <RexAIAssistant />
+            <DispatchAlertOverlay />
           </NavLoadingProvider>
         </BrowserRouter>
       </SettingsProvider>

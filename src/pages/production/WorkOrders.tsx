@@ -14,7 +14,7 @@ import { DataTable, Column } from '@/components/ui/DataTable'
 import { Badge } from '@/components/ui/Badge'
 import { Modal } from '@/components/ui/Modal'
 import { formatCurrency } from '@/lib/utils'
-import { fetchWorkOrders, deleteWorkOrder, updateWorkOrder, fetchFinishedGoodsOrders, fetchInvoices, fetchMRs, fetchAllCustomerGRNs, fetchPOs, fetchGRNs } from '@/lib/api'
+import { fetchWorkOrders, deleteWorkOrder, updateWorkOrder, fetchFinishedGoodsOrders, fetchInvoices, fetchMRs, fetchAllCustomerGRNs, fetchPOs, fetchGRNs, fetchServiceJobById, updateServiceJobDiagnosis, ServiceInspectionJob, ServiceJobItem } from '@/lib/api'
 import { TraceabilityDropdown, TraceNode } from '@/components/TraceabilityDropdown'
 import { WorkOrderManualBomEditorModal } from '@/components/production/WorkOrderManualBomEditorModal'
 import { WorkOrderCreateModal } from '@/components/production/WorkOrderCreateModal'
@@ -22,6 +22,7 @@ import { WorkOrderPrintModal } from '@/components/production/WorkOrderPrintModal
 import { ActualBomModal } from '@/components/production/ActualBomModal'
 import { SalesOrderPrintModal } from '@/components/crm/SalesOrderPrintModal'
 import { GatePassPrintModal } from '@/components/GatePassPrintModal'
+import { ServiceFindingsPrintView } from '@/components/production/ServiceFindingsPrintView'
 import { ShoppingBag, Truck, ChevronDown, UserCheck, GitBranch } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
 import { useSettings } from '@/contexts/SettingsContext'
@@ -118,6 +119,67 @@ export const WorkOrders: React.FC = () => {
   const [printWo, setPrintWo] = useState<any | null>(null)
   const [printSalesOrder, setPrintSalesOrder] = useState<any | null>(null)
   const [printGatePass, setPrintGatePass] = useState<any | null>(null)
+  const [findingsJob, setFindingsJob] = useState<ServiceInspectionJob | null>(null)
+  const [findingsItems, setFindingsItems] = useState<ServiceJobItem[]>([])
+  const [findingsSummary, setFindingsSummary] = useState('')
+  const [savingFindings, setSavingFindings] = useState(false)
+  const [printFindingsJob, setPrintFindingsJob] = useState<ServiceInspectionJob | null>(null)
+
+  const openDismantleFindings = async (row: any) => {
+    try {
+      const ref = row.orderNo || row.id
+      const job = await fetchServiceJobById(ref)
+      const items = Array.isArray(job.items) && job.items.length > 0
+        ? job.items.map(it => ({ ...it, findings: it.findings || '', recommendedAction: it.recommendedAction || '' }))
+        : [{
+            id: 'item-1',
+            itemName: job.itemName || row.title || 'Equipment',
+            modelNo: job.modelNo || '',
+            serialNo: job.serialNo || '',
+            qty: 1,
+            customerProblem: job.customerProblem || '',
+            findings: job.findings || '',
+            recommendedAction: ''
+          }]
+      setFindingsJob(job)
+      setFindingsItems(items)
+      setFindingsSummary(job.findings || '')
+    } catch (err: any) {
+      alert(err.message || 'Could not load linked Service & Inspection request')
+    }
+  }
+
+  const handleSaveWoFindings = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!findingsJob) return
+    try {
+      setSavingFindings(true)
+      await updateServiceJobDiagnosis(findingsJob.id, {
+        items: findingsItems,
+        findings: findingsSummary,
+        requiredParts: findingsJob.requiredParts || [],
+        requiredOperations: findingsJob.requiredOperations || [],
+        estimatedRepairCost: Number(findingsJob.estimatedRepairCost || 0),
+        inspectionFee: Number(findingsJob.inspectionFee || 0),
+        assignedTechnician: user?.name || findingsJob.assignedTechnician || 'Workshop Engineer'
+      })
+      setFindingsJob(null)
+      await loadAllData()
+    } catch (err: any) {
+      alert(err.message || 'Failed to save item-wise findings')
+    } finally {
+      setSavingFindings(false)
+    }
+  }
+
+  const openPrintWoFindings = async (row: any) => {
+    try {
+      const job = await fetchServiceJobById(row.orderNo || row.id)
+      setPrintFindingsJob(job)
+    } catch (err: any) {
+      alert(err.message || 'Could not load linked Service & Inspection findings report')
+    }
+  }
 
   const handlePrintSalesOrder = (row: any) => {
     const linkedOrder = orders.find((o: any) => 
@@ -929,6 +991,28 @@ export const WorkOrders: React.FC = () => {
                     )}
 
                     <div className="my-1 border-t border-theme-subtle/70" />
+                    {(String(row.orderNo || row.id).startsWith('WO-SRN-') || row.title?.startsWith('Dismantle & Inspection:')) && (
+                      <>
+                        <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-purple-500">
+                          Dismantle &amp; Inspection
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => { setOpenActionWoId(null); openDismantleFindings(row) }}
+                          className="w-full px-3 py-1.5 text-xs flex items-center gap-2 hover:bg-purple-500/10 text-purple-600 dark:text-purple-400 font-semibold"
+                        >
+                          <Wrench size={13} /> Enter Item-Wise Findings
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { setOpenActionWoId(null); openPrintWoFindings(row) }}
+                          className="w-full px-3 py-1.5 text-xs flex items-center gap-2 hover:bg-surface2 text-secondary hover:text-primary"
+                        >
+                          <Printer size={13} /> Print Findings Report (A4)
+                        </button>
+                        <div className="my-1 border-t border-theme-subtle/70" />
+                      </>
+                    )}
                     <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-muted">
                       Documents &amp; Print
                     </div>
@@ -1450,6 +1534,120 @@ export const WorkOrders: React.FC = () => {
         workOrder={actualBomWo}
         onClose={() => setActualBomWo(null)}
       />
+
+      {/* Dismantle & Inspection Item-Wise Findings Modal */}
+      {findingsJob && (
+        <Modal
+          isOpen={!!findingsJob}
+          onClose={() => setFindingsJob(null)}
+          title={`Dismantle & Inspection Findings — ${findingsJob.dismantleWorkOrderNo || findingsJob.jobNo}`}
+          size="3xl"
+        >
+          <form onSubmit={handleSaveWoFindings} className="space-y-4 max-h-[78vh] overflow-y-auto pr-1">
+            <div className="p-3 bg-surface2/60 border border-theme-subtle text-xs flex flex-wrap justify-between gap-2">
+              <div>
+                <span className="text-muted">SRN:</span> <strong className="font-mono text-rex-600">{findingsJob.jobNo}</strong>
+                <span className="mx-2 text-muted">|</span>
+                <span className="text-muted">Customer:</span> <strong className="text-primary">{findingsJob.customerCompany || findingsJob.customerName}</strong>
+              </div>
+              <div className="text-muted">Items: <strong className="text-primary">{findingsItems.length}</strong></div>
+            </div>
+
+            <div className="space-y-3">
+              {findingsItems.map((item, idx) => (
+                <div key={item.id || idx} className="p-3 bg-surface2/40 border border-theme-subtle space-y-2">
+                  <div className="flex flex-wrap justify-between gap-2 border-b border-theme-subtle pb-1 text-xs">
+                    <span className="font-bold text-primary">{idx + 1}. {item.itemName}</span>
+                    <span className="font-mono text-[11px] text-muted">
+                      {item.modelNo ? `M: ${item.modelNo}` : ''} {item.serialNo ? `| S/N: ${item.serialNo}` : ''}
+                    </span>
+                  </div>
+                  {item.customerProblem && (
+                    <div className="text-[11px] text-muted bg-surface px-2 py-1 border border-theme-subtle">
+                      <span className="font-semibold text-secondary">Problem:</span> {item.customerProblem}
+                    </div>
+                  )}
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                    <div className="md:col-span-2">
+                      <label className="block text-[11px] font-bold text-secondary mb-1">Technical Findings *</label>
+                      <textarea
+                        rows={2}
+                        required
+                        placeholder={`Enter inspection findings for ${item.itemName}...`}
+                        value={item.findings || ''}
+                        onChange={(e) => {
+                          const updated = [...findingsItems]
+                          updated[idx] = { ...updated[idx], findings: e.target.value }
+                          setFindingsItems(updated)
+                        }}
+                        className="w-full px-2.5 py-1.5 text-xs bg-surface border border-theme-subtle rounded-none text-primary"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-secondary mb-1">Recommended Action</label>
+                      <textarea
+                        rows={2}
+                        placeholder="Repair / Replace / Return"
+                        value={item.recommendedAction || ''}
+                        onChange={(e) => {
+                          const updated = [...findingsItems]
+                          updated[idx] = { ...updated[idx], recommendedAction: e.target.value }
+                          setFindingsItems(updated)
+                        }}
+                        className="w-full px-2.5 py-1.5 text-xs bg-surface border border-theme-subtle rounded-none text-primary"
+                      />
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-secondary mb-1">Overall Technical Summary (Optional)</label>
+              <textarea
+                rows={2}
+                placeholder="Overall workshop notes..."
+                value={findingsSummary}
+                onChange={(e) => setFindingsSummary(e.target.value)}
+                className="w-full px-2.5 py-1.5 text-xs bg-surface border border-theme-subtle rounded-none text-primary"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-3 border-t border-theme-subtle">
+              <Button type="button" variant="ghost" onClick={() => setFindingsJob(null)} className="rounded-none text-xs">
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" disabled={savingFindings} className="rounded-none text-xs font-bold">
+                {savingFindings ? 'Saving Findings...' : 'Save Item-Wise Findings'}
+              </Button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {/* Print REX A4 Findings Report Modal */}
+      {printFindingsJob && (
+        <Modal
+          isOpen={!!printFindingsJob}
+          onClose={() => setPrintFindingsJob(null)}
+          title={`Findings Report (A4 REX Template) — ${printFindingsJob.jobNo}`}
+          size="4xl"
+        >
+          <div className="space-y-4">
+            <div className="max-h-[75vh] overflow-y-auto bg-gray-100 p-3">
+              <ServiceFindingsPrintView job={printFindingsJob} settings={settings} />
+            </div>
+            <div className="flex justify-end gap-2 print:hidden">
+              <Button variant="ghost" onClick={() => setPrintFindingsJob(null)} className="rounded-none text-xs">
+                Close
+              </Button>
+              <Button variant="primary" onClick={() => window.print()} className="rounded-none text-xs font-bold">
+                <Printer className="w-4 h-4 mr-1.5" /> Print A4 Findings Report
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
     </div>
   )
 }

@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useMemo } from 'react'
+import { createPortal } from 'react-dom'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   Wrench, Plus, Search, Filter, Layers, Clock, CheckCircle2,
   AlertTriangle, DollarSign, Package, ExternalLink, Printer,
   Eye, Truck, ArrowRight, ShieldCheck, FileText, ChevronRight,
   RotateCcw, Sparkles, Building2, User, Phone, Check, X,
-  FileCheck, AlertCircle, Calendar, Hash, ArrowUpRight, ArrowDownRight
+  FileCheck, AlertCircle, Calendar, Hash, ArrowUpRight, ArrowDownRight,
+  Trash2, Edit2, Receipt, ClipboardList, ChevronDown
 } from 'lucide-react'
 import { GlassCard } from '@/components/ui/GlassCard'
 import { Button } from '@/components/ui/Button'
@@ -13,64 +15,123 @@ import { SearchBar } from '@/components/ui/SearchBar'
 import { DataTable, Column } from '@/components/ui/DataTable'
 import { Badge } from '@/components/ui/Badge'
 import { Modal } from '@/components/ui/Modal'
+import { CustomerAutocomplete } from '@/components/ui/CustomerAutocomplete'
+import { GatePassPrintModal } from '@/components/GatePassPrintModal'
+import { useDialog } from '@/components/ui/DialogProvider'
+import { useCustomers } from '@/hooks/useData'
 import { formatCurrency } from '@/lib/utils'
 import {
   fetchServiceJobs,
   fetchServiceJobById,
   createServiceJob,
+  updateServiceJob,
+  deleteServiceJob,
+  createServiceJobDismantleWO,
   updateServiceJobDiagnosis,
   createServiceJobQuotation,
   recordServiceJobDecision,
   releaseServiceJobGatePass,
+  dispatchBillServiceJob,
+  fetchGatePassById,
   ServiceInspectionJob,
+  ServiceJobItem,
   fetchCustomers
 } from '@/lib/api'
 import { useAuth } from '@/contexts/AuthContext'
 import { useSettings } from '@/contexts/SettingsContext'
+import { ServiceFindingsPrintView } from '@/components/production/ServiceFindingsPrintView'
+
+const createEmptyItem = (idx = 1): ServiceJobItem => ({
+  id: `item-${Date.now()}-${idx}`,
+  itemName: '',
+  itemCategory: 'Machinery / Equipment',
+  modelNo: '',
+  serialNo: '',
+  qty: 1,
+  customerProblem: '',
+  initialCondition: '',
+  findings: '',
+  recommendedAction: ''
+})
 
 export const ServiceInspectionHub: React.FC = () => {
   const navigate = useNavigate()
-  const { user } = useAuth()
+  const { user, can } = useAuth()
   const { settings } = useSettings()
+  const { toast, showConfirm: dialogConfirm } = useDialog()
   const [searchParams] = useSearchParams()
+
+  const isAdmin = Boolean(
+    user?.role === 'admin' ||
+    user?.roleName?.toLowerCase() === 'admin' ||
+    user?.roleName?.toLowerCase().includes('administrator') ||
+    user?.permissions?.includes('*') ||
+    user?.permissions?.includes('admin')
+  )
+  const isFinance = Boolean(
+    isAdmin ||
+    can('finance.invoices.create') ||
+    user?.role === 'finance_manager' ||
+    user?.role === 'finance' ||
+    user?.role === 'accountant' ||
+    user?.roleName?.toLowerCase().includes('finance')
+  )
+  const canViewAll = isAdmin || isFinance
 
   // Data states
   const [jobs, setJobs] = useState<ServiceInspectionJob[]>([])
+  const { data: hookCustomers = [] } = useCustomers()
   const [customers, setCustomers] = useState<any[]>([])
+  const allCustomers = hookCustomers.length > 0 ? hookCustomers : customers
   const [loading, setLoading] = useState(true)
+  const [printGatePass, setPrintGatePass] = useState<any | null>(null)
+  const [openActionJobId, setOpenActionJobId] = useState<string | null>(null)
+  const [actionMenuPos, setActionMenuPos] = useState<{ top: number; left: number } | null>(null)
+
+  useEffect(() => {
+    if (!openActionJobId) return
+    const closeMenu = () => {
+      setOpenActionJobId(null)
+      setActionMenuPos(null)
+    }
+    window.addEventListener('click', closeMenu)
+    window.addEventListener('scroll', closeMenu, true)
+    return () => {
+      window.removeEventListener('click', closeMenu)
+      window.removeEventListener('scroll', closeMenu, true)
+    }
+  }, [openActionJobId])
 
   // Filters & Tabs
   const [search, setSearch] = useState(() => searchParams.get('search') || searchParams.get('id') || '')
   const [statusFilter, setStatusFilter] = useState<string>('all')
   const [priorityFilter, setPriorityFilter] = useState<string>('all')
+  const [userFilter, setUserFilter] = useState<string>('all')
   const [viewMode, setViewMode] = useState<'table' | 'kanban'>('table')
 
   // Modals state
   const [showIntakeModal, setShowIntakeModal] = useState(false)
+  const [editingJob, setEditingJob] = useState<ServiceInspectionJob | null>(null)
   const [activeJob, setActiveJob] = useState<ServiceInspectionJob | null>(null)
   const [showDiagnosisModal, setShowDiagnosisModal] = useState(false)
   const [showQuotationModal, setShowQuotationModal] = useState(false)
   const [showDecisionModal, setShowDecisionModal] = useState(false)
   const [showReleaseModal, setShowReleaseModal] = useState(false)
+  const [showDispatchBillModal, setShowDispatchBillModal] = useState(false)
   const [showTraceabilityModal, setShowTraceabilityModal] = useState(false)
   const [showPrintModal, setShowPrintModal] = useState(false)
 
   // Submitting loaders
   const [submitting, setSubmitting] = useState(false)
 
-  // Form States for Intake
+  // Form States for Intake / Edit
   const [intakeForm, setIntakeForm] = useState({
     customerId: '',
     customerName: '',
     customerCompany: '',
     contactPhone: '',
     contactPerson: '',
-    itemName: '',
-    itemCategory: 'Machinery / Equipment',
-    modelNo: '',
-    serialNo: '',
-    customerProblem: '',
-    initialCondition: '',
+    items: [createEmptyItem(1)],
     receivedBy: user?.name || 'Service Desk',
     priority: 'Medium',
     carrier: 'Customer Drop-off',
@@ -82,6 +143,7 @@ export const ServiceInspectionHub: React.FC = () => {
   // Form States for Diagnosis
   const [diagForm, setDiagForm] = useState<{
     findings: string;
+    items: ServiceJobItem[];
     requiredParts: any[];
     requiredOperations: any[];
     estimatedRepairCost: number;
@@ -90,6 +152,7 @@ export const ServiceInspectionHub: React.FC = () => {
     notes: string;
   }>({
     findings: '',
+    items: [],
     requiredParts: [],
     requiredOperations: [],
     estimatedRepairCost: 0,
@@ -119,46 +182,113 @@ export const ServiceInspectionHub: React.FC = () => {
     notes: ''
   })
 
-  // Load initial data
-  const loadData = async () => {
+  // Form States for Finance Dispatch & Billing (Invoice vs FOC)
+  const [dispatchBillForm, setDispatchBillForm] = useState<{
+    mode: 'invoice' | 'foc';
+    items: Array<{ description: string; qty: number; unitPrice: number; total: number }>;
+    carrier: string;
+    vehicleNo: string;
+    driverName: string;
+    releaseReason: string;
+    notes: string;
+  }>({
+    mode: 'invoice',
+    items: [],
+    carrier: 'Customer Self-Pickup',
+    vehicleNo: '',
+    driverName: '',
+    releaseReason: '',
+    notes: ''
+  })
+
+  const canEditJob = (job: ServiceInspectionJob) => {
+    if (isAdmin) return true
+    const isOwner =
+      (user?.id && job.createdBy === user.id) ||
+      (user?.name && (job.createdByName === user.name || job.receivedBy === user.name))
+    if (!isOwner || !job.createdAt) return false
+    const elapsedMs = Date.now() - new Date(job.createdAt).getTime()
+    return elapsedMs <= 10 * 60 * 1000
+  }
+
+  // Load initial data (supports silent real-time background refresh)
+  const loadData = async (silent = false) => {
     try {
-      setLoading(true)
+      if (!silent) setLoading(true)
       const [jobsData, custData] = await Promise.all([
-        fetchServiceJobs({ status: statusFilter !== 'all' ? statusFilter : undefined, search }),
+        fetchServiceJobs({
+          status: statusFilter !== 'all' ? statusFilter : undefined,
+          search
+        }),
         fetchCustomers().catch(() => [])
       ])
       setJobs(jobsData || [])
       setCustomers(custData || [])
     } catch (err) {
-      console.error('Failed to load service jobs:', err)
+      if (!silent) console.error('Failed to load service jobs:', err)
     } finally {
-      setLoading(false)
+      if (!silent) setLoading(false)
     }
   }
 
   useEffect(() => {
-    loadData()
+    loadData(false)
+    const handleSync = () => {
+      if (!document.hidden) loadData(true)
+    }
+    const interval = window.setInterval(handleSync, 5000)
+    window.addEventListener('focus', handleSync)
+    document.addEventListener('visibilitychange', handleSync)
+    return () => {
+      window.clearInterval(interval)
+      window.removeEventListener('focus', handleSync)
+      document.removeEventListener('visibilitychange', handleSync)
+    }
   }, [statusFilter])
+
+  // Visible jobs based on user role (Admin/Finance see all, regular user sees only their own)
+  const roleVisibleJobs = useMemo(() => {
+    if (canViewAll) return jobs
+    return jobs.filter(j =>
+      (user?.id && j.createdBy === user.id) ||
+      (user?.name && (j.createdByName === user.name || j.receivedBy === user.name))
+    )
+  }, [jobs, canViewAll, user])
+
+  // Unique creators for Admin user-wise filter
+  const creatorOptions = useMemo(() => {
+    const names = new Set<string>()
+    jobs.forEach(j => {
+      const name = j.createdByName || j.receivedBy
+      if (name) names.add(name)
+    })
+    return Array.from(names).sort()
+  }, [jobs])
 
   // KPIs
   const stats = useMemo(() => {
-    const total = jobs.length
-    const intake = jobs.filter(j => j.status === 'intake' || j.status === 'in_inspection').length
-    const quoted = jobs.filter(j => j.status === 'diagnosis_complete' || j.status === 'quoted').length
-    const underRepair = jobs.filter(j => j.status === 'approved' || j.status === 'in_repair').length
-    const declined = jobs.filter(j => j.status === 'declined').length
-    const released = jobs.filter(j => j.status === 'released' || j.status === 'closed').length
+    const total = roleVisibleJobs.length
+    const intake = roleVisibleJobs.filter(j => j.status === 'intake' || j.status === 'in_inspection').length
+    const quoted = roleVisibleJobs.filter(j => j.status === 'diagnosis_complete' || j.status === 'quoted').length
+    const underRepair = roleVisibleJobs.filter(j => j.status === 'approved' || j.status === 'in_repair').length
+    const declined = roleVisibleJobs.filter(j => j.status === 'declined').length
+    const released = roleVisibleJobs.filter(j => j.status === 'released' || j.status === 'closed').length
     return { total, intake, quoted, underRepair, declined, released }
-  }, [jobs])
+  }, [roleVisibleJobs])
 
   // Filtered jobs
   const filteredJobs = useMemo(() => {
-    return jobs.filter(j => {
+    return roleVisibleJobs.filter(j => {
       if (priorityFilter !== 'all' && j.priority !== priorityFilter) return false
+      if (isAdmin && userFilter !== 'all') {
+        const creator = j.createdByName || j.receivedBy || ''
+        if (creator !== userFilter) return false
+      }
       if (search) {
         const q = search.toLowerCase()
         const match =
           (j.jobNo && j.jobNo.toLowerCase().includes(q)) ||
+          (j.dismantleWorkOrderNo && j.dismantleWorkOrderNo.toLowerCase().includes(q)) ||
           (j.customerName && j.customerName.toLowerCase().includes(q)) ||
           (j.itemName && j.itemName.toLowerCase().includes(q)) ||
           (j.serialNo && j.serialNo.toLowerCase().includes(q)) ||
@@ -170,17 +300,17 @@ export const ServiceInspectionHub: React.FC = () => {
       }
       return true
     })
-  }, [jobs, search, priorityFilter])
+  }, [roleVisibleJobs, search, priorityFilter, userFilter, isAdmin])
 
   // Status Badge Helper
   const renderStatusBadge = (status: string) => {
     switch (status) {
       case 'intake':
-        return <Badge variant="warning" className="bg-amber-500/10 text-amber-500 border border-amber-500/30">Intake / Pending Teardown</Badge>
+        return <Badge variant="warning" className="bg-amber-500/10 text-amber-500 border border-amber-500/30">Intake / Pending WO</Badge>
       case 'in_inspection':
         return <Badge variant="warning" className="bg-amber-600/10 text-amber-400 border border-amber-600/30">Dismantling & Diagnosing</Badge>
       case 'diagnosis_complete':
-        return <Badge variant="info" className="bg-cyan-500/10 text-cyan-400 border border-cyan-500/30">Diagnosis Ready</Badge>
+        return <Badge variant="info" className="bg-cyan-500/10 text-cyan-400 border border-cyan-500/30">Findings Ready</Badge>
       case 'quoted':
         return <Badge variant="info" className="bg-blue-500/10 text-blue-400 border border-blue-500/30">Quoted / Awaiting Decision</Badge>
       case 'approved':
@@ -196,39 +326,147 @@ export const ServiceInspectionHub: React.FC = () => {
     }
   }
 
-  // Handle Intake Submit
+  const resetIntakeForm = () => {
+    setEditingJob(null)
+    setIntakeForm({
+      customerId: '',
+      customerName: '',
+      customerCompany: '',
+      contactPhone: '',
+      contactPerson: '',
+      items: [createEmptyItem(1)],
+      receivedBy: user?.name || 'Service Desk',
+      priority: 'Medium',
+      carrier: 'Customer Drop-off',
+      vehicleNo: '',
+      driverName: '',
+      notes: ''
+    })
+  }
+
+  const openEditJob = (job: ServiceInspectionJob) => {
+    if (!canEditJob(job)) {
+      toast('Edit window expired. Standard users can only edit a request within 10 minutes of placing it.', 'error')
+      return
+    }
+    setEditingJob(job)
+    const jobItems = Array.isArray(job.items) && job.items.length > 0
+      ? job.items
+      : [{
+          id: 'item-1',
+          itemName: job.itemName || '',
+          itemCategory: job.itemCategory || 'Machinery / Equipment',
+          modelNo: job.modelNo || '',
+          serialNo: job.serialNo || '',
+          qty: 1,
+          customerProblem: job.customerProblem || '',
+          initialCondition: job.initialCondition || '',
+          findings: job.findings || '',
+          recommendedAction: ''
+        }]
+    setIntakeForm({
+      customerId: job.customerId || '',
+      customerName: job.customerName || '',
+      customerCompany: job.customerCompany || '',
+      contactPhone: job.contactPhone || '',
+      contactPerson: job.contactPerson || '',
+      items: jobItems,
+      receivedBy: job.receivedBy || user?.name || 'Service Desk',
+      priority: job.priority || 'Medium',
+      carrier: 'Customer Drop-off',
+      vehicleNo: '',
+      driverName: '',
+      notes: job.notes || ''
+    })
+    setShowIntakeModal(true)
+  }
+
+  // Handle Intake / Edit Submit
   const handleIntakeSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!intakeForm.customerName || !intakeForm.itemName) {
-      alert('Please provide customer name and equipment item name.')
+    const validItems = intakeForm.items.filter(it => it.itemName.trim().length > 0)
+    if (!intakeForm.customerName || validItems.length === 0) {
+      toast('Please provide customer name and at least one equipment item.', 'error')
       return
     }
     try {
       setSubmitting(true)
-      await createServiceJob(intakeForm)
+      if (editingJob) {
+        await updateServiceJob(editingJob.id, {
+          customerId: intakeForm.customerId || null,
+          customerName: intakeForm.customerName,
+          customerCompany: intakeForm.customerCompany || null,
+          contactPhone: intakeForm.contactPhone || null,
+          contactPerson: intakeForm.contactPerson || null,
+          items: validItems,
+          priority: intakeForm.priority,
+          notes: intakeForm.notes || null,
+          _isAdmin: isAdmin
+        })
+        toast(`Service Request ${editingJob.jobNo} updated successfully.`, 'success')
+      } else {
+        const res = await createServiceJob({
+          ...intakeForm,
+          items: validItems,
+          itemName: validItems[0].itemName,
+          itemCategory: validItems[0].itemCategory,
+          modelNo: validItems[0].modelNo,
+          serialNo: validItems[0].serialNo,
+          customerProblem: validItems[0].customerProblem,
+          initialCondition: validItems[0].initialCondition,
+          createdBy: user?.id || null,
+          createdByName: user?.name || 'Service Desk',
+          userPrefix: user?.prefix || ''
+        })
+        const createdNo = res?.item?.jobNo || ''
+        toast(
+          `Service Request ${createdNo} saved! Note: You can edit this request within 10 minutes of placing it.`,
+          'success'
+        )
+      }
       setShowIntakeModal(false)
-      setIntakeForm({
-        customerId: '',
-        customerName: '',
-        customerCompany: '',
-        contactPhone: '',
-        contactPerson: '',
-        itemName: '',
-        itemCategory: 'Machinery / Equipment',
-        modelNo: '',
-        serialNo: '',
-        customerProblem: '',
-        initialCondition: '',
-        receivedBy: user?.name || 'Service Desk',
-        priority: 'Medium',
-        carrier: 'Customer Drop-off',
-        vehicleNo: '',
-        driverName: '',
-        notes: ''
-      })
+      resetIntakeForm()
       await loadData()
     } catch (err: any) {
-      alert(err.message || 'Failed to record equipment intake')
+      toast(err.message || 'Failed to save service request', 'error')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  // Handle Delete (Admin only)
+  const handleDeleteJob = async (job: ServiceInspectionJob) => {
+    if (!isAdmin) {
+      toast('Only Administrators can delete Service & Inspection records.', 'error')
+      return
+    }
+    const ok = await dialogConfirm(
+      `Are you sure you want to permanently delete Service Request ${job.jobNo} (${job.customerName})?`,
+      'Delete Service Request',
+      { confirmLabel: 'Delete Record' }
+    )
+    if (!ok) return
+    try {
+      setSubmitting(true)
+      await deleteServiceJob(job.id, user?.role || 'admin')
+      toast(`Service Request ${job.jobNo} deleted.`, 'success')
+      await loadData()
+    } catch (err: any) {
+      toast(err.message || 'Failed to delete service request', 'error')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  // Handle Create Dismantle & Inspection Work Order (WO-SRN-1000)
+  const handleCreateDismantleWO = async (job: ServiceInspectionJob) => {
+    try {
+      setSubmitting(true)
+      const res = await createServiceJobDismantleWO(job.id, { createdBy: user?.name || 'Service Desk' })
+      toast(`Dismantle & Inspection Work Order ${res.workOrderNo} created!`, 'success')
+      await loadData()
+    } catch (err: any) {
+      toast(err.message || 'Failed to create Dismantle & Inspection Work Order', 'error')
     } finally {
       setSubmitting(false)
     }
@@ -245,8 +483,23 @@ export const ServiceInspectionHub: React.FC = () => {
     if (typeof ops === 'string') {
       try { ops = JSON.parse(ops); } catch (e) { ops = []; }
     }
+    const jobItems: ServiceJobItem[] = Array.isArray(job.items) && job.items.length > 0
+      ? job.items.map(it => ({ ...it, findings: it.findings || '', recommendedAction: it.recommendedAction || '' }))
+      : [{
+          id: 'item-1',
+          itemName: job.itemName || '',
+          itemCategory: job.itemCategory || 'Machinery / Equipment',
+          modelNo: job.modelNo || '',
+          serialNo: job.serialNo || '',
+          qty: 1,
+          customerProblem: job.customerProblem || '',
+          initialCondition: job.initialCondition || '',
+          findings: job.findings || '',
+          recommendedAction: ''
+        }]
     setDiagForm({
       findings: job.findings || '',
+      items: jobItems,
       requiredParts: parts.length > 0 ? parts : [{ id: '1', name: '', partNo: '', qty: 1, unitPrice: 0, total: 0, isAvailable: true }],
       requiredOperations: ops.length > 0 ? ops : [{ id: '1', operationName: 'Dismantling & Technical Inspection', machineName: 'Service Bench', estimatedHours: 2, hourlyRate: 1500, total: 3000, description: '' }],
       estimatedRepairCost: Number(job.estimatedRepairCost || 0),
@@ -271,10 +524,68 @@ export const ServiceInspectionHub: React.FC = () => {
         ...diagForm,
         estimatedRepairCost: grandRepair > 0 ? grandRepair : diagForm.estimatedRepairCost
       })
+      toast(`Item-wise findings saved for ${activeJob.jobNo}`, 'success')
       setShowDiagnosisModal(false)
       await loadData()
     } catch (err: any) {
-      alert(err.message || 'Failed to save diagnostic report')
+      toast(err.message || 'Failed to save diagnostic report', 'error')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  // Open Finance Dispatch & Billing Modal (Invoice vs FOC)
+  const openDispatchBill = (job: ServiceInspectionJob) => {
+    setActiveJob(job)
+    const jobItems: ServiceJobItem[] = Array.isArray(job.items) && job.items.length > 0
+      ? job.items
+      : [{ id: 'item-1', itemName: job.itemName, modelNo: job.modelNo || '', serialNo: job.serialNo || '', qty: 1, findings: job.findings || '' }]
+    const autoInvoiceItems = jobItems.map(it => {
+      const descParts = [
+        `Service & Inspection: ${it.itemName}`,
+        it.modelNo ? `Model: ${it.modelNo}` : '',
+        it.serialNo ? `S/N: ${it.serialNo}` : '',
+        it.findings ? `Findings: ${it.findings}` : ''
+      ].filter(Boolean)
+      const qty = Number(it.qty || 1)
+      const unitPrice = Number(job.inspectionFee || 0)
+      return {
+        description: descParts.join(' | '),
+        qty,
+        unitPrice,
+        total: qty * unitPrice
+      }
+    })
+    setDispatchBillForm({
+      mode: 'invoice',
+      items: autoInvoiceItems,
+      carrier: 'Customer Self-Pickup',
+      vehicleNo: '',
+      driverName: '',
+      releaseReason: '',
+      notes: ''
+    })
+    setShowDispatchBillModal(true)
+  }
+
+  const handleDispatchBillSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!activeJob) return
+    try {
+      setSubmitting(true)
+      const res = await dispatchBillServiceJob(activeJob.id, {
+        ...dispatchBillForm,
+        billedBy: user?.name || 'Finance'
+      })
+      if (res.mode === 'foc') {
+        toast(`FOC Dispatch Note ${res.dispatchNoteNo} issued (No Invoice).`, 'success')
+      } else {
+        toast(`Invoice ${res.invoiceNo} & Dispatch Note ${res.dispatchNoteNo} issued!`, 'success')
+      }
+      setShowDispatchBillModal(false)
+      await loadData()
+    } catch (err: any) {
+      toast(err.message || 'Failed to process dispatch & billing', 'error')
     } finally {
       setSubmitting(false)
     }
@@ -451,6 +762,44 @@ export const ServiceInspectionHub: React.FC = () => {
     })
   }
 
+  const handlePrintInwardGP = async (job: ServiceInspectionJob) => {
+    const gpId = job.inwardGatePassNo || job.inwardGatePassId
+    if (!gpId) {
+      toast('No Inward Gate Pass found for this job.', 'error')
+      return
+    }
+    try {
+      const gp = await fetchGatePassById(gpId)
+      if (gp && gp.id) {
+        setPrintGatePass(gp)
+        return
+      }
+    } catch {}
+    // Fallback if gate pass endpoint fails
+    const jobItems = Array.isArray(job.items) && job.items.length > 0
+      ? job.items
+      : [{ itemName: job.itemName, modelNo: job.modelNo, serialNo: job.serialNo, qty: 1 }]
+    setPrintGatePass({
+      id: gpId,
+      type: 'repair_inward',
+      customerId: job.customerId,
+      customerName: job.customerName,
+      customerCompany: job.customerCompany || job.customerName,
+      phone: job.contactPhone,
+      attention: job.contactPerson,
+      issuedBy: job.receivedBy || 'Service Desk',
+      issuedDate: job.intakeDate,
+      reason: `Equipment Intake for Teardown & Inspection (SRN #${job.jobNo})`,
+      items: jobItems.map((it: any) => ({
+        description: it.itemName,
+        model: it.modelNo || '',
+        serialNo: it.serialNo || '',
+        qty: Number(it.qty || 1),
+        unit: 'Unit'
+      }))
+    })
+  }
+
   // Table Columns
   const columns: Column<ServiceInspectionJob>[] = [
     {
@@ -504,6 +853,12 @@ export const ServiceInspectionHub: React.FC = () => {
               <span className="font-mono text-amber-600 dark:text-amber-400 font-semibold">{job.inwardGatePassNo}</span>
             </div>
           )}
+          {(job.dismantleWorkOrderNo || job.inspectionWorkOrderId) && (
+            <div className="flex items-center gap-1.5 text-secondary">
+              <span className="text-[10px] px-1 py-0.2 rounded-none bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20 font-mono">DIS-WO</span>
+              <span className="font-mono text-purple-600 dark:text-purple-400 font-semibold">{job.dismantleWorkOrderNo || job.inspectionWorkOrderId}</span>
+            </div>
+          )}
           {job.quotationNo && (
             <div className="flex items-center gap-1.5 text-secondary">
               <span className="text-[10px] px-1 py-0.2 rounded-none bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20 font-mono">QUO</span>
@@ -519,8 +874,20 @@ export const ServiceInspectionHub: React.FC = () => {
           )}
           {job.repairWorkOrderId && (
             <div className="flex items-center gap-1.5 text-secondary">
-              <span className="text-[10px] px-1 py-0.2 rounded-none bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20 font-mono">WO</span>
-              <span className="font-mono text-purple-600 dark:text-purple-400 font-semibold">{job.repairWorkOrderId}</span>
+              <span className="text-[10px] px-1 py-0.2 rounded-none bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20 font-mono">REP-WO</span>
+              <span className="font-mono text-indigo-600 dark:text-indigo-400 font-semibold">{job.repairWorkOrderId}</span>
+            </div>
+          )}
+          {job.finalInvoiceNo && (
+            <div className="flex items-center gap-1.5 text-secondary">
+              <span className="text-[10px] px-1 py-0.2 rounded-none bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 font-mono">INV</span>
+              <span className="font-mono text-emerald-600 dark:text-emerald-400 font-semibold">{job.finalInvoiceNo}</span>
+            </div>
+          )}
+          {job.dispatchMode === 'foc' && (
+            <div className="flex items-center gap-1.5 text-secondary">
+              <span className="text-[10px] px-1 py-0.2 rounded-none bg-teal-500/10 text-teal-600 dark:text-teal-400 border border-teal-500/20 font-mono">FOC</span>
+              <span className="text-[11px] text-teal-600 dark:text-teal-400 font-semibold">Dispatch Note Only</span>
             </div>
           )}
           {job.inspectionInvoiceNo && (
@@ -564,87 +931,246 @@ export const ServiceInspectionHub: React.FC = () => {
     {
       key: 'actions',
       header: 'Actions',
-      render: (_, job) => (
-        <div className="flex items-center gap-1 flex-wrap">
-          {/* Action 1: Dismantle & Diagnosing / Edit Findings */}
-          <Button
-            size="sm"
-            variant="outline"
-            className="text-xs h-7 px-2 rounded-none border-theme text-secondary hover:text-primary hover:bg-surface2"
-            onClick={() => openDiagnosis(job)}
-            title="Record / Edit Dismantling & Technical Assessment Findings"
-          >
-            <Wrench className="w-3.5 h-3.5 mr-1 text-rex-500" />
-            {job.findings ? 'Edit Findings' : 'Dismantle & Diagnose'}
-          </Button>
+      render: (_, job) => {
+        const needsDismantleWo = !job.dismantleWorkOrderNo && !job.inspectionWorkOrderId
+        const canPrepareQuote = Boolean(job.findings && !job.quotationNo && !job.outwardGatePassNo)
+        const canFinanceDispatch = Boolean(isFinance && (job.status === 'diagnosis_complete' || job.status === 'in_inspection' || job.status === 'declined') && !job.outwardGatePassNo)
+        const canCustomerDecision = Boolean(job.quotationNo && job.customerDecision === 'Pending')
+        const canOutGp = Boolean((job.status === 'declined' || job.status === 'in_repair' || job.status === 'approved') && !job.outwardGatePassNo)
 
-          {/* Action 2: Generate Quotation */}
-          {job.findings && !job.quotationNo && (
+        const isMenuOpen = openActionJobId === job.id
+
+        return (
+          <div className="flex items-center gap-1.5 flex-nowrap">
+            {/* Main Button 1: Create Dismantle WO OR Enter/Edit Findings */}
+            {needsDismantleWo ? (
+              <Button
+                size="sm"
+                variant="outline"
+                className="text-xs h-7 px-2.5 rounded-none border-purple-500/30 text-purple-600 dark:text-purple-400 hover:bg-purple-500/10 whitespace-nowrap"
+                onClick={() => handleCreateDismantleWO(job)}
+                disabled={submitting}
+                title="Create Dismantle & Inspection Work Order (WO-SRN)"
+              >
+                <ClipboardList className="w-3.5 h-3.5 mr-1" />
+                Create Dismantle WO
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                variant="outline"
+                className="text-xs h-7 px-2.5 rounded-none border-theme text-secondary hover:text-primary hover:bg-surface2 whitespace-nowrap"
+                onClick={() => openDiagnosis(job)}
+                title="Record / Edit Item-Wise Dismantling & Technical Findings"
+              >
+                <Wrench className="w-3.5 h-3.5 mr-1 text-rex-500" />
+                {job.findings ? 'Edit Findings' : 'Enter Findings'}
+              </Button>
+            )}
+
+            {/* Main Button 2: Next Workflow Step */}
+            {canPrepareQuote ? (
+              <Button
+                size="sm"
+                variant="outline"
+                className="text-xs h-7 px-2.5 rounded-none border-blue-500/30 text-blue-600 dark:text-blue-400 hover:bg-blue-500/10 whitespace-nowrap"
+                onClick={() => handleCreateQuotation(job)}
+                disabled={submitting}
+                title="Prepare Formal Quotation for Customer"
+              >
+                <FileText className="w-3.5 h-3.5 mr-1" />
+                Prepare Quote
+              </Button>
+            ) : canCustomerDecision ? (
+              <Button
+                size="sm"
+                variant="outline"
+                className="text-xs h-7 px-2.5 rounded-none border-amber-500/30 text-amber-600 dark:text-amber-400 hover:bg-amber-500/10 whitespace-nowrap"
+                onClick={() => openDecision(job)}
+                title="Record Customer Decision (Approve or Decline)"
+              >
+                <FileCheck className="w-3.5 h-3.5 mr-1" />
+                Customer Decision
+              </Button>
+            ) : canFinanceDispatch ? (
+              <Button
+                size="sm"
+                variant="outline"
+                className="text-xs h-7 px-2.5 rounded-none border-emerald-500/40 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 font-semibold whitespace-nowrap"
+                onClick={() => openDispatchBill(job)}
+                title="Finance: Dispatch & Issue Invoice or FOC Dispatch Note"
+              >
+                <Receipt className="w-3.5 h-3.5 mr-1" />
+                Dispatch / Invoice / FOC
+              </Button>
+            ) : canOutGp ? (
+              <Button
+                size="sm"
+                variant="outline"
+                className="text-xs h-7 px-2.5 rounded-none border-green-500/30 text-green-600 dark:text-green-400 hover:bg-green-500/10 whitespace-nowrap"
+                onClick={() => openRelease(job)}
+                title="Issue Outward Gate Pass and Release Equipment"
+              >
+                <Truck className="w-3.5 h-3.5 mr-1" />
+                Issue Out-GP
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                variant="outline"
+                className="text-xs h-7 px-2.5 rounded-none border-theme text-secondary hover:text-primary hover:bg-surface2 whitespace-nowrap"
+                onClick={() => openTraceability(job)}
+                title="Complete Traceability Journey"
+              >
+                <Layers className="w-3.5 h-3.5 mr-1 text-rex-500" />
+                Audit Trace
+              </Button>
+            )}
+
+            {/* Actions Dropdown Trigger */}
             <Button
               size="sm"
-              variant="outline"
-              className="text-xs h-7 px-2 rounded-none border-blue-500/30 text-blue-600 dark:text-blue-400 hover:bg-blue-500/10"
-              onClick={() => handleCreateQuotation(job)}
-              disabled={submitting}
-              title="Prepare Formal Quotation for Customer"
+              variant="ghost"
+              className="text-xs h-7 px-2 rounded-none border border-theme-subtle text-secondary hover:text-primary hover:bg-surface2 whitespace-nowrap"
+              onClick={(e) => {
+                e.stopPropagation()
+                if (isMenuOpen) {
+                  setOpenActionJobId(null)
+                  setActionMenuPos(null)
+                } else {
+                  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
+                  const left = Math.min(window.innerWidth - 220, Math.max(8, rect.right - 210))
+                  const top = Math.min(window.innerHeight - 320, rect.bottom + 4)
+                  setActionMenuPos({ top, left })
+                  setOpenActionJobId(job.id)
+                }
+              }}
+              title="More Actions"
             >
-              <FileText className="w-3.5 h-3.5 mr-1" />
-              Prepare Quote
+              Actions <ChevronDown className="w-3 h-3 ml-1" />
             </Button>
-          )}
 
-          {/* Action 3: Customer Decision */}
-          {job.quotationNo && job.customerDecision === 'Pending' && (
-            <Button
-              size="sm"
-              variant="outline"
-              className="text-xs h-7 px-2 rounded-none border-amber-500/30 text-amber-600 dark:text-amber-400 hover:bg-amber-500/10"
-              onClick={() => openDecision(job)}
-              title="Record Customer Decision (Approve or Decline)"
-            >
-              <FileCheck className="w-3.5 h-3.5 mr-1" />
-              Customer Decision
-            </Button>
-          )}
-
-          {/* Action 4: Outward Gate Pass / Release */}
-          {(job.status === 'declined' || job.status === 'in_repair' || job.status === 'approved') && !job.outwardGatePassNo && (
-            <Button
-              size="sm"
-              variant="outline"
-              className="text-xs h-7 px-2 rounded-none border-green-500/30 text-green-600 dark:text-green-400 hover:bg-green-500/10"
-              onClick={() => openRelease(job)}
-              title="Issue Outward Gate Pass and Release Equipment"
-            >
-              <Truck className="w-3.5 h-3.5 mr-1" />
-              Issue Out-GP
-            </Button>
-          )}
-
-          {/* Action 5: Traceability Timeline Drawer */}
-          <Button
-            size="sm"
-            variant="ghost"
-            className="text-xs h-7 px-2 rounded-none text-muted hover:text-primary hover:bg-surface2"
-            onClick={() => openTraceability(job)}
-            title="Complete Traceability Journey"
-          >
-            <Layers className="w-3.5 h-3.5 mr-1 text-rex-500" />
-            Audit Trace
-          </Button>
-
-          {/* Action 6: Printable Job Card */}
-          <Button
-            size="sm"
-            variant="ghost"
-            className="text-xs h-7 px-2 rounded-none text-muted hover:text-primary hover:bg-surface2"
-            onClick={() => openPrint(job)}
-            title="Print Inspection Job Card & Findings Sheet"
-          >
-            <Printer className="w-3.5 h-3.5" />
-          </Button>
-        </div>
-      )
+            {isMenuOpen && actionMenuPos && createPortal(
+              <div
+                onClick={(e) => e.stopPropagation()}
+                style={{ top: actionMenuPos.top, left: actionMenuPos.left }}
+                className="fixed z-[9999] w-52 bg-surface border border-theme shadow-xl py-1 text-xs rounded-none"
+              >
+                {canEditJob(job) && !job.outwardGatePassNo && (
+                  <button
+                    type="button"
+                    onClick={() => { setOpenActionJobId(null); openEditJob(job) }}
+                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-surface2 text-secondary hover:text-primary"
+                  >
+                    <Edit2 className="w-3.5 h-3.5 text-amber-500" /> Edit Request
+                  </button>
+                )}
+                {needsDismantleWo && (
+                  <button
+                    type="button"
+                    onClick={() => { setOpenActionJobId(null); handleCreateDismantleWO(job) }}
+                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-surface2 text-purple-600 dark:text-purple-400"
+                  >
+                    <ClipboardList className="w-3.5 h-3.5" /> Create Dismantle WO
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => { setOpenActionJobId(null); openDiagnosis(job) }}
+                  className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-surface2 text-secondary hover:text-primary"
+                >
+                  <Wrench className="w-3.5 h-3.5 text-rex-500" /> {job.findings ? 'Edit Findings' : 'Enter Findings'}
+                </button>
+                {canPrepareQuote && (
+                  <button
+                    type="button"
+                    onClick={() => { setOpenActionJobId(null); handleCreateQuotation(job) }}
+                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-surface2 text-blue-600 dark:text-blue-400"
+                  >
+                    <FileText className="w-3.5 h-3.5" /> Prepare Quote
+                  </button>
+                )}
+                {canFinanceDispatch && (
+                  <button
+                    type="button"
+                    onClick={() => { setOpenActionJobId(null); openDispatchBill(job) }}
+                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-surface2 text-emerald-600 dark:text-emerald-400 font-semibold"
+                  >
+                    <Receipt className="w-3.5 h-3.5" /> Dispatch / Invoice / FOC
+                  </button>
+                )}
+                {isFinance && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenActionJobId(null)
+                      navigate(`/finance/invoices/new?serviceJobId=${encodeURIComponent(job.id)}`)
+                    }}
+                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-semibold"
+                  >
+                    <FileText className="w-3.5 h-3.5" /> Create Invoice
+                  </button>
+                )}
+                {canCustomerDecision && (
+                  <button
+                    type="button"
+                    onClick={() => { setOpenActionJobId(null); openDecision(job) }}
+                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-surface2 text-amber-600 dark:text-amber-400"
+                  >
+                    <FileCheck className="w-3.5 h-3.5" /> Customer Decision
+                  </button>
+                )}
+                {canOutGp && (
+                  <button
+                    type="button"
+                    onClick={() => { setOpenActionJobId(null); openRelease(job) }}
+                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-surface2 text-green-600 dark:text-green-400"
+                  >
+                    <Truck className="w-3.5 h-3.5" /> Issue Out-GP
+                  </button>
+                )}
+                <div className="my-1 border-t border-theme-subtle" />
+                <button
+                  type="button"
+                  onClick={() => { setOpenActionJobId(null); openTraceability(job) }}
+                  className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-surface2 text-secondary hover:text-primary"
+                >
+                  <Layers className="w-3.5 h-3.5 text-rex-500" /> Audit Trace
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setOpenActionJobId(null); openPrint(job) }}
+                  className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-surface2 text-secondary hover:text-primary"
+                >
+                  <Printer className="w-3.5 h-3.5" /> Print Findings Report (A4)
+                </button>
+                {job.inwardGatePassNo && (
+                  <button
+                    type="button"
+                    onClick={() => { setOpenActionJobId(null); handlePrintInwardGP(job) }}
+                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-surface2 text-amber-600 dark:text-amber-400"
+                  >
+                    <Printer className="w-3.5 h-3.5" /> Print Inward GP ({job.inwardGatePassNo})
+                  </button>
+                )}
+                {isAdmin && (
+                  <>
+                    <div className="my-1 border-t border-theme-subtle" />
+                    <button
+                      type="button"
+                      onClick={() => { setOpenActionJobId(null); handleDeleteJob(job) }}
+                      className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-rose-500/10 text-rose-500 font-semibold"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Delete Record
+                    </button>
+                  </>
+                )}
+              </div>,
+              document.body
+            )}
+          </div>
+        )
+      }
     }
   ]
 
@@ -670,7 +1196,7 @@ export const ServiceInspectionHub: React.FC = () => {
           <Button
             variant="primary"
             size="sm"
-            onClick={() => setShowIntakeModal(true)}
+            onClick={() => { resetIntakeForm(); setShowIntakeModal(true) }}
             className="rounded-none text-xs font-bold"
           >
             <Plus size={14} className="mr-1.5" />
@@ -692,7 +1218,7 @@ export const ServiceInspectionHub: React.FC = () => {
         <GlassCard className="p-3.5 border-theme-subtle rounded-none">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-blue-600 dark:text-blue-400 uppercase tracking-wider">2. Teardown & Diagnose</span>
-            <span className="text-xs font-mono font-bold text-primary bg-surface2 px-1.5 py-0.5 border border-theme-subtle">{jobs.filter(j => j.status === 'diagnosis_complete').length}</span>
+            <span className="text-xs font-mono font-bold text-primary bg-surface2 px-1.5 py-0.5 border border-theme-subtle">{roleVisibleJobs.filter(j => j.status === 'diagnosis_complete').length}</span>
           </div>
           <div className="text-[11px] text-muted mt-1 leading-snug">Dismantle, inspect, estimate parts & machining</div>
         </GlassCard>
@@ -700,7 +1226,7 @@ export const ServiceInspectionHub: React.FC = () => {
         <GlassCard className="p-3.5 border-theme-subtle rounded-none">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-indigo-600 dark:text-indigo-400 uppercase tracking-wider">3. Quoted to Customer</span>
-            <span className="text-xs font-mono font-bold text-primary bg-surface2 px-1.5 py-0.5 border border-theme-subtle">{jobs.filter(j => j.status === 'quoted').length}</span>
+            <span className="text-xs font-mono font-bold text-primary bg-surface2 px-1.5 py-0.5 border border-theme-subtle">{roleVisibleJobs.filter(j => j.status === 'quoted').length}</span>
           </div>
           <div className="text-[11px] text-muted mt-1 leading-snug">Formal repair quote sent; awaiting customer decision</div>
         </GlassCard>
@@ -729,8 +1255,8 @@ export const ServiceInspectionHub: React.FC = () => {
           {[
             { id: 'all', label: 'All Jobs', count: stats.total },
             { id: 'intake', label: 'Intake / In-GP', count: stats.intake },
-            { id: 'diagnosis_complete', label: 'Diagnosed', count: jobs.filter(j => j.status === 'diagnosis_complete').length },
-            { id: 'quoted', label: 'Quoted', count: jobs.filter(j => j.status === 'quoted').length },
+            { id: 'diagnosis_complete', label: 'Diagnosed', count: roleVisibleJobs.filter(j => j.status === 'diagnosis_complete').length },
+            { id: 'quoted', label: 'Quoted', count: roleVisibleJobs.filter(j => j.status === 'quoted').length },
             { id: 'in_repair', label: 'In Repair (SO/WO)', count: stats.underRepair },
             { id: 'declined', label: 'Declined', count: stats.declined },
             { id: 'released', label: 'Released (Out-GP)', count: stats.released }
@@ -752,18 +1278,32 @@ export const ServiceInspectionHub: React.FC = () => {
           ))}
         </div>
 
-        {/* Search & Priority Filter */}
-        <div className="flex items-center gap-2">
-          <div className="relative min-w-[260px]">
+        {/* Search, User Filter (Admin) & Priority Filter */}
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="relative min-w-[240px]">
             <Search className="w-3.5 h-3.5 text-muted absolute left-2.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
-              placeholder="Search Job #, Customer, Machine, S/N, GP #..."
+              placeholder="Search SRN #, WO #, Customer, S/N..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="w-full pl-8 pr-3 py-1.5 text-xs bg-surface border border-theme-subtle rounded-none text-primary placeholder-muted focus:outline-none focus:border-rex-500"
             />
           </div>
+
+          {isAdmin && (
+            <select
+              value={userFilter}
+              onChange={(e) => setUserFilter(e.target.value)}
+              className="px-2.5 py-1.5 text-xs bg-surface border border-theme-subtle rounded-none text-secondary focus:outline-none focus:border-rex-500"
+              title="Filter by User (Admin Only)"
+            >
+              <option value="all">All Users</option>
+              {creatorOptions.map(uName => (
+                <option key={uName} value={uName}>{uName}</option>
+              ))}
+            </select>
+          )}
 
           <select
             value={priorityFilter}
@@ -792,8 +1332,8 @@ export const ServiceInspectionHub: React.FC = () => {
       {/* MODAL 1: EQUIPMENT INTAKE & INWARD GATE PASS */}
       <Modal
         isOpen={showIntakeModal}
-        onClose={() => setShowIntakeModal(false)}
-        title="Equipment Intake & Inward Gate Pass (Pre-Quotation Teardown)"
+        onClose={() => { setShowIntakeModal(false); resetIntakeForm() }}
+        title={editingJob ? `Edit Service Request #${editingJob.jobNo}` : 'Equipment Intake & Inward Gate Pass (Pre-Quotation Teardown)'}
         size="3xl"
       >
         <form onSubmit={handleIntakeSubmit} className="space-y-4">
@@ -805,20 +1345,31 @@ export const ServiceInspectionHub: React.FC = () => {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-bold text-secondary mb-1">Customer / Organization *</label>
-              <input
-                type="text"
+              <CustomerAutocomplete
+                value={intakeForm.customerId || intakeForm.customerCompany || intakeForm.customerName}
+                customers={allCustomers}
                 required
-                placeholder="e.g. Holcim Lanka, DSI, Prima Ceylon"
-                value={intakeForm.customerName}
-                onChange={(e) => setIntakeForm({ ...intakeForm, customerName: e.target.value })}
-                list="customer-suggestions"
-                className="w-full px-3 py-2 text-xs bg-surface border border-theme-subtle rounded-none text-primary focus:outline-none focus:border-rex-500"
+                placeholder="Search existing customer (name, company, phone)..."
+                onChange={(val, cust) => {
+                  if (cust) {
+                    setIntakeForm(prev => ({
+                      ...prev,
+                      customerId: cust.id || '',
+                      customerName: cust.name || cust.company || '',
+                      customerCompany: cust.company || cust.name || '',
+                      contactPhone: cust.phone || prev.contactPhone,
+                      contactPerson: cust.contactPerson || cust.name || prev.contactPerson
+                    }))
+                  } else {
+                    setIntakeForm(prev => ({
+                      ...prev,
+                      customerId: '',
+                      customerName: val,
+                      customerCompany: val
+                    }))
+                  }
+                }}
               />
-              <datalist id="customer-suggestions">
-                {customers.map((c: any) => (
-                  <option key={c.id} value={c.company || c.name} />
-                ))}
-              </datalist>
             </div>
 
             <div>
@@ -842,57 +1393,8 @@ export const ServiceInspectionHub: React.FC = () => {
             </div>
           </div>
 
-          {/* Equipment Identification */}
+          {/* Priority & Notes */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <div className="md:col-span-2">
-              <label className="block text-xs font-bold text-secondary mb-1">Equipment Name / Description *</label>
-              <input
-                type="text"
-                required
-                placeholder="e.g. 55kW Siemens Electric Induction Motor"
-                value={intakeForm.itemName}
-                onChange={(e) => setIntakeForm({ ...intakeForm, itemName: e.target.value })}
-                className="w-full px-3 py-2 text-xs bg-surface border border-theme-subtle rounded-none text-primary focus:outline-none focus:border-rex-500"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-secondary mb-1">Category</label>
-              <select
-                value={intakeForm.itemCategory}
-                onChange={(e) => setIntakeForm({ ...intakeForm, itemCategory: e.target.value })}
-                className="w-full px-3 py-2 text-xs bg-surface border border-theme-subtle rounded-none text-primary focus:outline-none focus:border-rex-500"
-              >
-                <option value="Electric Motors">Electric Motors</option>
-                <option value="Hydraulic Cylinders & Pumps">Hydraulic Cylinders & Pumps</option>
-                <option value="Industrial Gearboxes">Industrial Gearboxes</option>
-                <option value="Machining / Fabricated Parts">Machining / Fabricated Parts</option>
-                <option value="Valves & Actuators">Valves & Actuators</option>
-                <option value="Machinery / Equipment">Other Machinery</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <div>
-              <label className="block text-xs font-bold text-secondary mb-1">Serial Number (S/N)</label>
-              <input
-                type="text"
-                placeholder="e.g. SN-883921-A"
-                value={intakeForm.serialNo}
-                onChange={(e) => setIntakeForm({ ...intakeForm, serialNo: e.target.value })}
-                className="w-full px-3 py-2 text-xs bg-surface border border-theme-subtle rounded-none text-primary focus:outline-none focus:border-rex-500 font-mono"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-secondary mb-1">Model / Spec No</label>
-              <input
-                type="text"
-                placeholder="e.g. 1LE1001-1DB2"
-                value={intakeForm.modelNo}
-                onChange={(e) => setIntakeForm({ ...intakeForm, modelNo: e.target.value })}
-                className="w-full px-3 py-2 text-xs bg-surface border border-theme-subtle rounded-none text-primary focus:outline-none focus:border-rex-500 font-mono"
-              />
-            </div>
             <div>
               <label className="block text-xs font-bold text-secondary mb-1">Priority</label>
               <select
@@ -906,33 +1408,174 @@ export const ServiceInspectionHub: React.FC = () => {
                 <option value="Low">Low</option>
               </select>
             </div>
-          </div>
-
-          {/* Faults & Condition */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-bold text-secondary mb-1">Customer-Reported Problem / Symptoms</label>
-              <textarea
-                rows={2}
-                placeholder="e.g. Abnormal bearing noise, excessive vibration, tripping breaker above 1200 RPM"
-                value={intakeForm.customerProblem}
-                onChange={(e) => setIntakeForm({ ...intakeForm, customerProblem: e.target.value })}
-                className="w-full px-3 py-2 text-xs bg-surface border border-theme-subtle rounded-none text-primary focus:outline-none focus:border-rex-500"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-secondary mb-1">Initial Physical Condition at Intake</label>
-              <textarea
-                rows={2}
-                placeholder="e.g. Terminal box cover missing, shaft key present, casing oily, external scratches"
-                value={intakeForm.initialCondition}
-                onChange={(e) => setIntakeForm({ ...intakeForm, initialCondition: e.target.value })}
+            <div className="md:col-span-2">
+              <label className="block text-xs font-bold text-secondary mb-1">General Remarks / Notes</label>
+              <input
+                type="text"
+                placeholder="Any general intake remarks..."
+                value={intakeForm.notes}
+                onChange={(e) => setIntakeForm({ ...intakeForm, notes: e.target.value })}
                 className="w-full px-3 py-2 text-xs bg-surface border border-theme-subtle rounded-none text-primary focus:outline-none focus:border-rex-500"
               />
             </div>
           </div>
 
-          {/* Inward Gate Pass Delivery Details */}
+          {/* Multi-Item Equipment Identification */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-bold text-secondary uppercase tracking-wider">
+                Equipment / Items for Dismantle &amp; Inspection ({intakeForm.items.length})
+              </label>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setIntakeForm(prev => ({
+                  ...prev,
+                  items: [...prev.items, createEmptyItem(prev.items.length + 1)]
+                }))}
+                className="rounded-none text-xs h-7 px-2.5 border-rex-500/40 text-rex-600 dark:text-rex-400"
+              >
+                <Plus className="w-3.5 h-3.5 mr-1" /> Add Another Item
+              </Button>
+            </div>
+
+            {intakeForm.items.map((item, idx) => (
+              <div key={item.id || idx} className="p-3 bg-surface2/40 border border-theme-subtle rounded-none space-y-2.5">
+                <div className="flex items-center justify-between border-b border-theme-subtle pb-1.5">
+                  <span className="text-xs font-bold text-primary">Item #{idx + 1}</span>
+                  {intakeForm.items.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setIntakeForm(prev => ({
+                        ...prev,
+                        items: prev.items.filter((_, i) => i !== idx)
+                      }))}
+                      className="text-xs text-rose-500 hover:text-rose-600 flex items-center gap-1"
+                    >
+                      <X className="w-3.5 h-3.5" /> Remove
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-2.5">
+                  <div className="md:col-span-2">
+                    <label className="block text-[11px] font-bold text-secondary mb-1">Equipment Name / Description *</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="e.g. 55kW Siemens Electric Induction Motor"
+                      value={item.itemName}
+                      onChange={(e) => {
+                        const updated = [...intakeForm.items]
+                        updated[idx] = { ...updated[idx], itemName: e.target.value }
+                        setIntakeForm({ ...intakeForm, items: updated })
+                      }}
+                      className="w-full px-2.5 py-1.5 text-xs bg-surface border border-theme-subtle rounded-none text-primary focus:outline-none focus:border-rex-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-secondary mb-1">Category</label>
+                    <select
+                      value={item.itemCategory || 'Machinery / Equipment'}
+                      onChange={(e) => {
+                        const updated = [...intakeForm.items]
+                        updated[idx] = { ...updated[idx], itemCategory: e.target.value }
+                        setIntakeForm({ ...intakeForm, items: updated })
+                      }}
+                      className="w-full px-2.5 py-1.5 text-xs bg-surface border border-theme-subtle rounded-none text-primary focus:outline-none focus:border-rex-500"
+                    >
+                      <option value="Electric Motors">Electric Motors</option>
+                      <option value="Hydraulic Cylinders & Pumps">Hydraulic Cylinders & Pumps</option>
+                      <option value="Industrial Gearboxes">Industrial Gearboxes</option>
+                      <option value="Machining / Fabricated Parts">Machining / Fabricated Parts</option>
+                      <option value="Valves & Actuators">Valves & Actuators</option>
+                      <option value="Machinery / Equipment">Other Machinery</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-secondary mb-1">Qty</label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={item.qty || 1}
+                      onChange={(e) => {
+                        const updated = [...intakeForm.items]
+                        updated[idx] = { ...updated[idx], qty: Number(e.target.value) || 1 }
+                        setIntakeForm({ ...intakeForm, items: updated })
+                      }}
+                      className="w-full px-2.5 py-1.5 text-xs bg-surface border border-theme-subtle rounded-none text-primary focus:outline-none focus:border-rex-500 font-mono"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-bold text-secondary mb-1">Serial Number (S/N)</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. SN-883921-A"
+                      value={item.serialNo || ''}
+                      onChange={(e) => {
+                        const updated = [...intakeForm.items]
+                        updated[idx] = { ...updated[idx], serialNo: e.target.value }
+                        setIntakeForm({ ...intakeForm, items: updated })
+                      }}
+                      className="w-full px-2.5 py-1.5 text-xs bg-surface border border-theme-subtle rounded-none text-primary focus:outline-none focus:border-rex-500 font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-secondary mb-1">Model / Spec No</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. 1LE1001-1DB2"
+                      value={item.modelNo || ''}
+                      onChange={(e) => {
+                        const updated = [...intakeForm.items]
+                        updated[idx] = { ...updated[idx], modelNo: e.target.value }
+                        setIntakeForm({ ...intakeForm, items: updated })
+                      }}
+                      className="w-full px-2.5 py-1.5 text-xs bg-surface border border-theme-subtle rounded-none text-primary focus:outline-none focus:border-rex-500 font-mono"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-bold text-secondary mb-1">Customer-Reported Problem / Symptoms</label>
+                    <textarea
+                      rows={2}
+                      placeholder="e.g. Abnormal bearing noise, excessive vibration..."
+                      value={item.customerProblem || ''}
+                      onChange={(e) => {
+                        const updated = [...intakeForm.items]
+                        updated[idx] = { ...updated[idx], customerProblem: e.target.value }
+                        setIntakeForm({ ...intakeForm, items: updated })
+                      }}
+                      className="w-full px-2.5 py-1.5 text-xs bg-surface border border-theme-subtle rounded-none text-primary focus:outline-none focus:border-rex-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-secondary mb-1">Initial Physical Condition</label>
+                    <textarea
+                      rows={2}
+                      placeholder="e.g. Terminal box cover missing, shaft key present..."
+                      value={item.initialCondition || ''}
+                      onChange={(e) => {
+                        const updated = [...intakeForm.items]
+                        updated[idx] = { ...updated[idx], initialCondition: e.target.value }
+                        setIntakeForm({ ...intakeForm, items: updated })
+                      }}
+                      className="w-full px-2.5 py-1.5 text-xs bg-surface border border-theme-subtle rounded-none text-primary focus:outline-none focus:border-rex-500"
+                    />
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Inward Gate Pass Delivery Details (only on create) */}
+          {!editingJob && (
           <div className="p-3 bg-surface2/60 rounded-none border border-theme-subtle space-y-2">
             <div className="text-xs font-bold text-secondary flex items-center gap-1.5 uppercase tracking-wider">
               <Truck className="w-3.5 h-3.5 text-rex-500" />
@@ -971,13 +1614,14 @@ export const ServiceInspectionHub: React.FC = () => {
               </div>
             </div>
           </div>
+          )}
 
           <div className="flex justify-end gap-2 pt-3 border-t border-theme-subtle">
-            <Button type="button" variant="ghost" onClick={() => setShowIntakeModal(false)} className="rounded-none text-xs">
+            <Button type="button" variant="ghost" onClick={() => { setShowIntakeModal(false); resetIntakeForm() }} className="rounded-none text-xs">
               Cancel
             </Button>
             <Button type="submit" variant="primary" disabled={submitting} className="rounded-none text-xs font-bold">
-              {submitting ? 'Generating Job Card & GP...' : 'Create Service Job & Issue Inward GP'}
+              {submitting ? 'Saving...' : (editingJob ? 'Update Service Request' : 'Create Service Request & Issue Inward GP')}
             </Button>
           </div>
         </form>
@@ -1001,11 +1645,67 @@ export const ServiceInspectionHub: React.FC = () => {
             </div>
           </div>
 
-          {/* Diagnostic Findings */}
+          {/* Item-Wise Dismantling Findings */}
+          <div className="space-y-3">
+            <div className="text-xs font-bold text-secondary uppercase tracking-wider">
+              Item-Wise Dismantling &amp; Technical Findings ({diagForm.items.length})
+            </div>
+            {diagForm.items.map((item, idx) => (
+              <div key={item.id || idx} className="p-3 bg-surface2/40 border border-theme-subtle rounded-none space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-theme-subtle pb-1.5 text-xs">
+                  <div className="font-bold text-primary">
+                    {idx + 1}. {item.itemName}
+                    {Number(item.qty || 1) > 1 && <span className="ml-1.5 text-muted font-mono">(Qty: {item.qty})</span>}
+                  </div>
+                  <div className="text-[11px] font-mono text-muted">
+                    {item.modelNo ? `Model: ${item.modelNo}` : ''} {item.serialNo ? `| S/N: ${item.serialNo}` : ''}
+                  </div>
+                </div>
+                {item.customerProblem && (
+                  <div className="text-[11px] text-muted bg-surface px-2 py-1 border border-theme-subtle">
+                    <span className="font-semibold text-secondary">Reported Problem:</span> {item.customerProblem}
+                  </div>
+                )}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                  <div className="md:col-span-2">
+                    <label className="block text-[11px] font-bold text-secondary mb-1">Technical Findings for Item #{idx + 1} *</label>
+                    <textarea
+                      rows={2}
+                      required
+                      placeholder={`Enter inspection findings for ${item.itemName}...`}
+                      value={item.findings || ''}
+                      onChange={(e) => {
+                        const updated = [...diagForm.items]
+                        updated[idx] = { ...updated[idx], findings: e.target.value }
+                        setDiagForm({ ...diagForm, items: updated })
+                      }}
+                      className="w-full px-2.5 py-1.5 text-xs bg-surface border border-theme-subtle rounded-none text-primary focus:outline-none focus:border-rex-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-secondary mb-1">Recommended Action</label>
+                    <textarea
+                      rows={2}
+                      placeholder="e.g. Replace bearings, rewind, or return as-is"
+                      value={item.recommendedAction || ''}
+                      onChange={(e) => {
+                        const updated = [...diagForm.items]
+                        updated[idx] = { ...updated[idx], recommendedAction: e.target.value }
+                        setDiagForm({ ...diagForm, items: updated })
+                      }}
+                      className="w-full px-2.5 py-1.5 text-xs bg-surface border border-theme-subtle rounded-none text-primary focus:outline-none focus:border-rex-500"
+                    />
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Overall Diagnostic Findings Summary */}
           <div>
             <div className="flex items-center justify-between mb-1">
               <label className="block text-xs font-bold text-secondary">
-                Dismantling Findings & Technical Assessment *
+                Overall Technical Summary / Engineer&apos;s Remarks (Optional)
               </label>
               <div className="flex items-center gap-1.5">
                 <Button
@@ -1025,9 +1725,8 @@ export const ServiceInspectionHub: React.FC = () => {
               </div>
             </div>
             <textarea
-              rows={4}
-              required
-              placeholder="e.g.&#10;• Drive-end bearing 6312 completely seized.&#10;• Rotor shaft bearing journal worn out by 0.45mm.&#10;• Stator windings show insulation degradation.&#10;• Oil seals cracked."
+              rows={3}
+              placeholder="Optional overall summary across all items..."
               value={diagForm.findings}
               onChange={(e) => setDiagForm({ ...diagForm, findings: e.target.value })}
               onKeyDown={(e) => {
@@ -1551,155 +2250,240 @@ export const ServiceInspectionHub: React.FC = () => {
           </div>
         </div>
       </Modal>
-      {/* MODAL 6: PRINTABLE INSPECTION REPORT & JOB CARD */}
+      {/* MODAL 6: FINANCE DISPATCH & BILLING (INVOICE OR FOC) */}
       <Modal
-        isOpen={showPrintModal}
-        onClose={() => setShowPrintModal(false)}
-        title="Print Technical Inspection Report & Job Card"
+        isOpen={showDispatchBillModal}
+        onClose={() => setShowDispatchBillModal(false)}
+        title={`Finance Dispatch & Billing — ${activeJob?.jobNo}`}
         size="3xl"
       >
-        <div className="space-y-4">
-          <div id="service-job-print-area" className="p-6 bg-white text-slate-900 rounded-none shadow-sm font-sans space-y-4 text-xs">
-            {/* Header */}
-            <div className="flex justify-between items-start border-b border-slate-300 pb-3">
-              <div>
-                <h2 className="text-xl font-bold tracking-tight text-slate-900">
-                  {settings?.companyName || 'REX CUS INDUSTRIAL SERVICES'}
-                </h2>
-                <p className="text-[11px] text-slate-600">Specialized Mechanical & Workshop Engineering</p>
-                <p className="text-[10px] text-slate-500">Pre-Quotation Teardown & Diagnostic Inspection Card</p>
-              </div>
-              <div className="text-right">
-                <div className="text-sm font-bold font-mono text-slate-900">JOB #{activeJob?.jobNo}</div>
-                <div className="text-[11px] text-slate-600">Date: {activeJob?.intakeDate ? new Date(activeJob.intakeDate).toLocaleDateString() : 'N/A'}</div>
-                {activeJob?.inwardGatePassNo && <div className="text-[10px] text-slate-500">Inward GP: {activeJob.inwardGatePassNo}</div>}
-              </div>
-            </div>
-
-            {/* Equipment & Customer */}
-            <div className="grid grid-cols-2 gap-4 bg-slate-100 p-3 rounded-none border border-slate-200">
-              <div>
-                <div className="text-[10px] uppercase font-bold text-slate-500">Customer Details:</div>
-                <div className="font-bold text-slate-900">{activeJob?.customerCompany || activeJob?.customerName}</div>
-                {activeJob?.contactPerson && <div>Attn: {activeJob.contactPerson}</div>}
-                {activeJob?.contactPhone && <div>Tel: {activeJob.contactPhone}</div>}
-              </div>
-              <div>
-                <div className="text-[10px] uppercase font-bold text-slate-500">Equipment Identification:</div>
-                <div className="font-bold text-slate-900">{activeJob?.itemName}</div>
-                <div>Model: {activeJob?.modelNo || 'N/A'} | S/N: {activeJob?.serialNo || 'N/A'}</div>
-                <div>Category: {activeJob?.itemCategory}</div>
-              </div>
-            </div>
-
-            {/* Initial Condition & Symptoms */}
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <div className="text-[10px] uppercase font-bold text-slate-500">Reported Problem:</div>
-                <div className="p-2 bg-slate-50 rounded-none border border-slate-200 min-h-[40px]">
-                  {activeJob?.customerProblem || 'No specific fault logged.'}
-                </div>
-              </div>
-              <div>
-                <div className="text-[10px] uppercase font-bold text-slate-500">Intake Physical Condition:</div>
-                <div className="p-2 bg-slate-50 rounded-none border border-slate-200 min-h-[40px]">
-                  {activeJob?.initialCondition || 'Standard received condition.'}
-                </div>
-              </div>
-            </div>
-
-            {/* Diagnostic Findings */}
+        <form onSubmit={handleDispatchBillSubmit} className="space-y-4 max-h-[80vh] overflow-y-auto pr-1">
+          <div className="p-3 bg-surface2/60 border border-theme-subtle text-xs flex flex-wrap items-center justify-between gap-2">
             <div>
-              <div className="text-[10px] uppercase font-bold text-slate-500 mb-1">Workshop Teardown & Inspection Findings:</div>
-              <div className="p-2.5 bg-slate-50 rounded-none border border-slate-200 min-h-[50px] text-xs text-slate-900 leading-relaxed font-sans">
-                {activeJob?.findings ? (
-                  <ul className="space-y-1">
-                    {activeJob.findings.split('\n').filter((l: string) => l.trim().length > 0).map((line: string, i: number) => {
-                      const cleanLine = line.replace(/^[\s•\-\*]+\s*/, '');
-                      return (
-                        <li key={i} className="flex items-start gap-1.5">
-                          <span className="text-rex-600 font-bold select-none">•</span>
-                          <span>{cleanLine}</span>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                ) : (
-                  <span className="text-slate-400 italic">Equipment teardown and inspection in progress.</span>
-                )}
-              </div>
+              <span className="text-muted">Customer:</span> <strong className="text-primary">{activeJob?.customerCompany || activeJob?.customerName}</strong>
             </div>
-
-            {/* Estimated Repair Cost & Fee */}
-            <div className="grid grid-cols-2 gap-4 border-t border-slate-300 pt-3">
-              <div>
-                <span className="text-slate-600">Applicable Dismantling Fee: </span>
-                <strong className="text-slate-900">{formatCurrency(activeJob?.inspectionFee || 0)}</strong>
-                <div className="text-[10px] text-slate-500 italic">Charged only if customer declines repair quotation</div>
-              </div>
-              <div className="text-right">
-                <span className="text-slate-600">Estimated Total Repair: </span>
-                <strong className="text-sm font-bold text-slate-900">{formatCurrency(activeJob?.estimatedRepairCost || 0)}</strong>
-                {activeJob?.quotationNo && (
-                  <div className="text-[10px] text-blue-700 font-mono">Quotation #{activeJob.quotationNo}</div>
-                )}
-              </div>
-            </div>
-
-            {/* Signatures */}
-            <div className="grid grid-cols-3 gap-4 pt-8 border-t border-slate-200 text-center text-[10px] text-slate-600">
-              <div>
-                <div className="border-t border-slate-400 pt-1 font-semibold text-slate-800">Assigned Technician</div>
-                <div>{activeJob?.assignedTechnician || 'Workshop Engineer'}</div>
-              </div>
-              <div>
-                <div className="border-t border-slate-400 pt-1 font-semibold text-slate-800">Workshop Supervisor</div>
-                <div>Sign & Date</div>
-              </div>
-              <div>
-                <div className="border-t border-slate-400 pt-1 font-semibold text-slate-800">Customer Representative</div>
-                <div>Sign & Acceptance</div>
-              </div>
+            <div>
+              <span className="text-muted">SRN:</span> <strong className="font-mono text-rex-600">{activeJob?.jobNo}</strong>
+              {activeJob?.dismantleWorkOrderNo && (
+                <span className="ml-2 font-mono text-purple-500">({activeJob.dismantleWorkOrderNo})</span>
+              )}
             </div>
           </div>
 
-          <div className="flex justify-end gap-2">
+          {/* Mode Selection: Invoice vs FOC */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <label
+              className={`p-3 border cursor-pointer flex items-start gap-2.5 transition-all ${
+                dispatchBillForm.mode === 'invoice'
+                  ? 'border-emerald-500 bg-emerald-500/10'
+                  : 'border-theme-subtle bg-surface hover:bg-surface2'
+              }`}
+            >
+              <input
+                type="radio"
+                name="dispatchMode"
+                checked={dispatchBillForm.mode === 'invoice'}
+                onChange={() => setDispatchBillForm({ ...dispatchBillForm, mode: 'invoice' })}
+                className="mt-0.5"
+              />
+              <div>
+                <div className="text-xs font-bold text-primary">Create Tax Invoice &amp; Dispatch Note</div>
+                <div className="text-[11px] text-muted mt-0.5">Generates an Invoice with auto-generated item descriptions + Outward Dispatch Note.</div>
+              </div>
+            </label>
+
+            <label
+              className={`p-3 border cursor-pointer flex items-start gap-2.5 transition-all ${
+                dispatchBillForm.mode === 'foc'
+                  ? 'border-teal-500 bg-teal-500/10'
+                  : 'border-theme-subtle bg-surface hover:bg-surface2'
+              }`}
+            >
+              <input
+                type="radio"
+                name="dispatchMode"
+                checked={dispatchBillForm.mode === 'foc'}
+                onChange={() => setDispatchBillForm({ ...dispatchBillForm, mode: 'foc' })}
+                className="mt-0.5"
+              />
+              <div>
+                <div className="text-xs font-bold text-primary">FOC (Free of Charge) — Dispatch Note Only</div>
+                <div className="text-[11px] text-muted mt-0.5">No invoice will be generated. Issues an Outward Dispatch Note only.</div>
+              </div>
+            </label>
+          </div>
+
+          {/* Auto-Generated Invoice Items (when mode === 'invoice') */}
+          {dispatchBillForm.mode === 'invoice' && (
+            <div className="space-y-2 border border-theme-subtle p-3 bg-surface2/30">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-secondary uppercase tracking-wider">
+                  Auto-Generated Invoice Description &amp; Line Items
+                </span>
+                <span className="text-xs font-mono font-bold text-emerald-600">
+                  Total: {formatCurrency(dispatchBillForm.items.reduce((s, it) => s + Number(it.total || 0), 0))}
+                </span>
+              </div>
+              <div className="space-y-2">
+                {dispatchBillForm.items.map((it, idx) => (
+                  <div key={idx} className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center bg-surface p-2 border border-theme-subtle">
+                    <div className="md:col-span-7">
+                      <label className="block text-[10px] font-bold text-muted mb-0.5">Item #{idx + 1} Description</label>
+                      <input
+                        type="text"
+                        required
+                        value={it.description}
+                        onChange={(e) => {
+                          const updated = [...dispatchBillForm.items]
+                          updated[idx] = { ...updated[idx], description: e.target.value }
+                          setDispatchBillForm({ ...dispatchBillForm, items: updated })
+                        }}
+                        className="w-full px-2 py-1 text-xs bg-surface border border-theme-subtle rounded-none text-primary"
+                      />
+                    </div>
+                    <div className="md:col-span-2">
+                      <label className="block text-[10px] font-bold text-muted mb-0.5">Qty</label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={it.qty}
+                        onChange={(e) => {
+                          const qty = Number(e.target.value) || 1
+                          const updated = [...dispatchBillForm.items]
+                          updated[idx] = { ...updated[idx], qty, total: qty * Number(updated[idx].unitPrice || 0) }
+                          setDispatchBillForm({ ...dispatchBillForm, items: updated })
+                        }}
+                        className="w-full px-2 py-1 text-xs bg-surface border border-theme-subtle rounded-none text-primary font-mono"
+                      />
+                    </div>
+                    <div className="md:col-span-3">
+                      <label className="block text-[10px] font-bold text-muted mb-0.5">Unit Price (LKR)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        step="0.01"
+                        value={it.unitPrice}
+                        onChange={(e) => {
+                          const unitPrice = Number(e.target.value) || 0
+                          const updated = [...dispatchBillForm.items]
+                          updated[idx] = { ...updated[idx], unitPrice, total: Number(updated[idx].qty || 1) * unitPrice }
+                          setDispatchBillForm({ ...dispatchBillForm, items: updated })
+                        }}
+                        className="w-full px-2 py-1 text-xs bg-surface border border-theme-subtle rounded-none text-primary font-mono"
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Dispatch / Gate Pass Details */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-[11px] font-bold text-secondary mb-1">Carrier / Handover</label>
+              <input
+                type="text"
+                value={dispatchBillForm.carrier}
+                onChange={(e) => setDispatchBillForm({ ...dispatchBillForm, carrier: e.target.value })}
+                className="w-full px-2.5 py-1.5 text-xs bg-surface border border-theme-subtle rounded-none text-primary"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-secondary mb-1">Vehicle No</label>
+              <input
+                type="text"
+                value={dispatchBillForm.vehicleNo}
+                onChange={(e) => setDispatchBillForm({ ...dispatchBillForm, vehicleNo: e.target.value })}
+                className="w-full px-2.5 py-1.5 text-xs bg-surface border border-theme-subtle rounded-none text-primary font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-secondary mb-1">Driver / Receiver Name</label>
+              <input
+                type="text"
+                value={dispatchBillForm.driverName}
+                onChange={(e) => setDispatchBillForm({ ...dispatchBillForm, driverName: e.target.value })}
+                className="w-full px-2.5 py-1.5 text-xs bg-surface border border-theme-subtle rounded-none text-primary"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold text-secondary mb-1">Finance / Dispatch Notes</label>
+            <input
+              type="text"
+              placeholder={dispatchBillForm.mode === 'foc' ? 'Reason for FOC dispatch...' : 'Invoice / dispatch remarks...'}
+              value={dispatchBillForm.notes}
+              onChange={(e) => setDispatchBillForm({ ...dispatchBillForm, notes: e.target.value })}
+              className="w-full px-2.5 py-1.5 text-xs bg-surface border border-theme-subtle rounded-none text-primary"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 pt-3 border-t border-theme-subtle">
+            <Button type="button" variant="ghost" onClick={() => setShowDispatchBillModal(false)} className="rounded-none text-xs">
+              Cancel
+            </Button>
+            {dispatchBillForm.mode === 'invoice' && activeJob && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  const id = activeJob.id
+                  setShowDispatchBillModal(false)
+                  navigate(`/finance/invoices/new?serviceJobId=${encodeURIComponent(id)}`)
+                }}
+                className="rounded-none text-xs font-bold border-emerald-500/40 text-emerald-600 dark:text-emerald-400"
+              >
+                <ExternalLink className="w-3.5 h-3.5 mr-1" />
+                Open Normal Create Invoice
+              </Button>
+            )}
+            <Button type="submit" variant="primary" disabled={submitting} className="rounded-none text-xs font-bold">
+              {submitting
+                ? 'Processing...'
+                : dispatchBillForm.mode === 'foc'
+                  ? 'Confirm FOC & Issue Dispatch Note'
+                  : 'Create Invoice & Issue Dispatch Note'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* MODAL 7: PRINTABLE REX A4 FINDINGS REPORT */}
+      <Modal
+        isOpen={showPrintModal}
+        onClose={() => setShowPrintModal(false)}
+        title={`Print Technical Findings Report (A4 REX Template) — ${activeJob?.jobNo}`}
+        size="4xl"
+      >
+        <div className="space-y-4">
+          <div className="max-h-[75vh] overflow-y-auto bg-gray-100 p-3">
+            {activeJob && <ServiceFindingsPrintView job={activeJob} settings={settings} />}
+          </div>
+
+          <div className="flex justify-end gap-2 print:hidden">
             <Button variant="ghost" onClick={() => setShowPrintModal(false)} className="rounded-none text-xs">
               Close
             </Button>
             <Button
               variant="primary"
               className="rounded-none text-xs font-bold"
-              onClick={() => {
-                const printContent = document.getElementById('service-job-print-area')
-                if (!printContent) return
-                const win = window.open('', '', 'width=900,height=700')
-                if (win) {
-                  win.document.write(`
-                    <html>
-                      <head>
-                        <title>Service Job Card #${activeJob?.jobNo}</title>
-                        <style>
-                          body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 20px; }
-                          table { width: 100%; border-collapse: collapse; }
-                          th, td { border: 1px solid #ccc; padding: 6px 10px; font-size: 11px; }
-                        </style>
-                      </head>
-                      <body>${printContent.innerHTML}</body>
-                    </html>
-                  `)
-                  win.document.close()
-                  win.focus()
-                  win.print()
-                }
-              }}
+              onClick={() => window.print()}
             >
               <Printer className="w-4 h-4 mr-1.5" />
-              Print Job Card
+              Print A4 Findings Report
             </Button>
           </div>
         </div>
       </Modal>
+
+      <GatePassPrintModal
+        gatePass={printGatePass}
+        isOpen={!!printGatePass}
+        onClose={() => setPrintGatePass(null)}
+        settings={settings}
+      />
     </div>
   )
 }

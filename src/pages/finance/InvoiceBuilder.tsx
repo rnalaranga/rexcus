@@ -128,9 +128,10 @@ export const InvoiceBuilder: React.FC = () => {
   const paramEditInvoiceId = searchParams.get('editInvoiceId') || searchParams.get('invoiceId') || searchParams.get('edit');
   const paramDispatchNo = searchParams.get('dispatchNo') || searchParams.get('gatePassId') || searchParams.get('dn');
   const paramDispatchNos = searchParams.get('dispatchNos') || '';
+  const paramServiceJobId = searchParams.get('serviceJobId');
 
   useEffect(() => {
-    if (!paramOrderId && !paramQuoteId && !paramEditInvoiceId && !paramDispatchNos && !paramDispatchNo) return;
+    if (!paramOrderId && !paramQuoteId && !paramEditInvoiceId && !paramDispatchNos && !paramDispatchNo && !paramServiceJobId) return;
 
     let isMounted = true;
 
@@ -866,6 +867,53 @@ export const InvoiceBuilder: React.FC = () => {
               }
             }
           }
+        } else if (paramServiceJobId) {
+          const sjRes = await fetch(`${import.meta.env.VITE_API_URL || '/api'}/production/service-jobs/${encodeURIComponent(paramServiceJobId)}`);
+          if (sjRes.ok && isMounted) {
+            const job = await sjRes.json();
+            const matchedCust = customers.find((c: any) =>
+              (job.customerId && String(c.id) === String(job.customerId)) ||
+              (job.customerCompany && c.company && c.company.toLowerCase() === String(job.customerCompany).toLowerCase()) ||
+              (job.customerName && c.name && c.name.toLowerCase() === String(job.customerName).toLowerCase())
+            );
+            if (matchedCust) {
+              setCustomerId(matchedCust.id);
+              if (matchedCust.vat) setCustomerVat(matchedCust.vat);
+            } else {
+              const custId = job.customerId || `CUST-${job.jobNo}`;
+              setCustomCustomer({
+                id: custId,
+                name: job.customerName || 'Customer',
+                company: job.customerCompany || job.customerName || '',
+                phone: job.contactPhone || ''
+              });
+              setCustomerId(custId);
+            }
+            if (job.contactPerson) setAttention(job.contactPerson);
+            if (job.outwardGatePassNo || job.inwardGatePassNo) {
+              setDispatchNo(job.outwardGatePassNo || job.inwardGatePassNo);
+            }
+            const jobItems = Array.isArray(job.items) && job.items.length > 0
+              ? job.items
+              : [{ itemName: job.itemName, modelNo: job.modelNo, serialNo: job.serialNo, qty: 1, findings: job.findings }];
+            const mappedItems = jobItems.map((it: any, idx: number) => {
+              const descParts = [
+                `Service & Inspection: ${it.itemName || 'Equipment'}`,
+                it.modelNo ? `Model: ${it.modelNo}` : '',
+                it.serialNo ? `S/N: ${it.serialNo}` : '',
+                it.findings ? `Findings: ${it.findings}` : ''
+              ].filter(Boolean);
+              return {
+                id: String(Date.now() + idx),
+                description: descParts.join(' | '),
+                qty: Number(it.qty || 1),
+                unitPrice: idx === 0 ? Number(job.inspectionFee || 0) : 0
+              };
+            });
+            if (mappedItems.length > 0) setItems(mappedItems);
+            setNotes(`Service & Inspection Request: ${job.jobNo}${job.dismantleWorkOrderNo ? ` | WO: ${job.dismantleWorkOrderNo}` : ''}`);
+            toast(`Loaded ${mappedItems.length} item(s) from Service Request ${job.jobNo}!`, 'success');
+          }
         }
       } catch (e) {
         console.error('Failed to pre-fill invoice:', e);
@@ -874,7 +922,7 @@ export const InvoiceBuilder: React.FC = () => {
 
     loadSourceData();
     return () => { isMounted = false; };
-  }, [paramOrderId, paramQuoteId, paramEditInvoiceId, paramDispatchNo, paramDispatchNos, customers.length, leads.length]);
+  }, [paramOrderId, paramQuoteId, paramEditInvoiceId, paramDispatchNo, paramDispatchNos, paramServiceJobId, customers.length, leads.length]);
 
   // Handle toggling one or multiple dispatches into one Invoice (or reverting to Full Order)
   const handleToggleDispatchForInvoice = (dpId: string) => {

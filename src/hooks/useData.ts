@@ -5,7 +5,8 @@ import * as api from '@/lib/api';
 const dataCache: Record<string, { data: any[]; timestamp: number }> = {};
 const inFlight: Record<string, Promise<any[]> | undefined> = {};
 const listeners: Record<string, Set<() => void>> = {};
-const DEFAULT_STALE_MS = 15000;
+const DEFAULT_STALE_MS = 4000;
+const REALTIME_POLL_MS = 5000;
 
 export function invalidateDataCache(key?: string) {
   if (key) {
@@ -70,7 +71,7 @@ function fetchWithCache(key: string, fetcher: () => Promise<any>, force = false)
   return p;
 }
 
-function useCachedResource(key: string, fetcher: () => Promise<any>, enabled = true, listenInvalidations = false) {
+function useCachedResource(key: string, fetcher: () => Promise<any>, enabled = true, listenInvalidations = true) {
   const [data, setData] = useState<any[]>(() => dataCache[key]?.data || []);
   const [loading, setLoading] = useState(() => enabled && !dataCache[key]);
 
@@ -87,11 +88,34 @@ function useCachedResource(key: string, fetcher: () => Promise<any>, enabled = t
 
   useEffect(() => {
     load(false);
-    if (!listenInvalidations) return;
-    return registerListener(key, () => {
-      load(true);
-    });
-  }, [load, key, listenInvalidations]);
+    if (!enabled) return;
+
+    const unsub = listenInvalidations
+      ? registerListener(key, () => { load(true); })
+      : undefined;
+
+    const handleVisibleOrFocus = () => {
+      if (!document.hidden) {
+        load(true);
+      }
+    };
+
+    const interval = window.setInterval(() => {
+      if (!document.hidden) {
+        load(true);
+      }
+    }, REALTIME_POLL_MS);
+
+    window.addEventListener('focus', handleVisibleOrFocus);
+    document.addEventListener('visibilitychange', handleVisibleOrFocus);
+
+    return () => {
+      if (unsub) unsub();
+      window.clearInterval(interval);
+      window.removeEventListener('focus', handleVisibleOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibleOrFocus);
+    };
+  }, [load, key, enabled, listenInvalidations]);
 
   return { data, setData, loading, refetch };
 }

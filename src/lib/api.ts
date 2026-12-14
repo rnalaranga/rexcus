@@ -2154,6 +2154,19 @@ export const deleteChequeRecord = async (id: string) => {
 // SERVICE & INSPECTION JOBS API
 // ==========================================
 
+export interface ServiceJobItem {
+  id: string;
+  itemName: string;
+  itemCategory?: string;
+  modelNo?: string;
+  serialNo?: string;
+  qty?: number;
+  customerProblem?: string;
+  initialCondition?: string;
+  findings?: string;
+  recommendedAction?: string;
+}
+
 export interface ServiceInspectionJob {
   id: string;
   jobNo: string;
@@ -2169,7 +2182,11 @@ export interface ServiceInspectionJob {
   modelNo?: string | null;
   customerProblem?: string | null;
   initialCondition?: string | null;
+  items?: ServiceJobItem[];
   receivedBy?: string;
+  createdBy?: string | null;
+  createdByName?: string | null;
+  userPrefix?: string | null;
   status: 'intake' | 'in_inspection' | 'diagnosis_complete' | 'quoted' | 'approved' | 'in_repair' | 'declined' | 'released' | 'closed';
   priority?: string;
   assignedTechnician?: string | null;
@@ -2202,6 +2219,10 @@ export interface ServiceInspectionJob {
   inwardGatePassId?: string | null;
   inwardGatePassNo?: string | null;
   inspectionWorkOrderId?: string | null;
+  dismantleWorkOrderNo?: string | null;
+  dispatchMode?: 'invoice' | 'foc' | null;
+  dispatchNoteId?: string | null;
+  dispatchNoteNo?: string | null;
   quotationId?: string | null;
   quotationNo?: string | null;
   quotationAmount?: number;
@@ -2241,14 +2262,16 @@ export interface ServiceInspectionJob {
     finalInvoice?: any;
     salesOrder?: any;
     repairWorkOrder?: any;
+    dismantleWorkOrder?: any;
   };
 }
 
-export const fetchServiceJobs = async (params: { status?: string; search?: string; customerId?: string } = {}) => {
+export const fetchServiceJobs = async (params: { status?: string; search?: string; customerId?: string; createdBy?: string } = {}) => {
   const sp = new URLSearchParams();
   if (params.status && params.status !== 'all') sp.append('status', params.status);
   if (params.search) sp.append('search', params.search);
   if (params.customerId) sp.append('customerId', params.customerId);
+  if (params.createdBy) sp.append('createdBy', params.createdBy);
   const q = sp.toString() ? `?${sp.toString()}` : '';
   const res = await fetch(`${API_URL}/production/service-jobs${q}`);
   if (!res.ok) {
@@ -2349,6 +2372,59 @@ export const updateServiceJob = async (id: string, data: any) => {
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.error || 'Failed to update service job');
+  }
+  return res.json();
+};
+
+export const deleteServiceJob = async (id: string, userRole?: string) => {
+  const res = await fetch(`${API_URL}/production/service-jobs/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(userRole ? { 'x-user-role': userRole } : {})
+    }
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || 'Failed to delete service job');
+  }
+  return res.json();
+};
+
+export const createServiceJobDismantleWO = async (id: string, data: { createdBy?: string } = {}) => {
+  const res = await fetch(`${API_URL}/production/service-jobs/${encodeURIComponent(id)}/create-dismantle-wo`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data)
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || 'Failed to create Dismantle & Inspection Work Order');
+  }
+  return res.json();
+};
+
+export const dispatchBillServiceJob = async (
+  id: string,
+  data: {
+    mode: 'invoice' | 'foc';
+    items?: Array<{ description: string; qty: number; unitPrice: number; total: number }>;
+    billedBy?: string;
+    carrier?: string;
+    vehicleNo?: string;
+    driverName?: string;
+    releaseReason?: string;
+    notes?: string;
+  }
+) => {
+  const res = await fetch(`${API_URL}/production/service-jobs/${encodeURIComponent(id)}/dispatch-bill`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data)
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || 'Failed to process dispatch & billing');
   }
   return res.json();
 };
