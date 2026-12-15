@@ -438,8 +438,6 @@ export const CreateSalesOrderModal: React.FC<CreateSalesOrderModalProps> = ({
     const lead = leads.find((l: any) => l.id === group.leadId);
     const custId = cust?.id || (lead as any)?.customerId || (group.leadId?.startsWith('CUST') ? group.leadId : null);
 
-    const currentYY = String(new Date().getFullYear()).slice(-2);
-    const fallbackOrderNo = `SO-${currentYY}-${Date.now().toString().slice(-4)}`;
     const resolvedCompany = cust?.company || lead?.company || quoteData.customerCompany || group.clientCompany || group.leadCompany || '';
     const resolvedCustName = cust?.name || lead?.name || quoteData.customerName || group.clientName || group.leadName || resolvedCompany || 'Customer';
     const attn = quoteData.attention || quotation.attention || group.clientContact || group.leadContact || (cust as any)?.name || (lead as any)?.name || '';
@@ -477,7 +475,7 @@ export const CreateSalesOrderModal: React.FC<CreateSalesOrderModalProps> = ({
     const resolvedOrderRate = Number(quoteData.exchangeRate || quotation.exchangeRate || (resolvedOrderCur === 'USD' ? 310 : 1));
 
     setFormData({
-      orderNo: fallbackOrderNo,
+      orderNo: '',
       quoteId: quotation.id,
       quotationNo: group.quoNo,
       customerId: custId || '',
@@ -514,7 +512,7 @@ export const CreateSalesOrderModal: React.FC<CreateSalesOrderModalProps> = ({
 
     fetchNextDocumentNumber('sales_order', { reserve: false }).then(res => {
       if (res?.formattedNumber) {
-        setFormData(prev => ({ ...prev, orderNo: res.formattedNumber }));
+        setFormData(prev => prev.orderNo ? prev : { ...prev, orderNo: res.formattedNumber });
       }
     }).catch(err => {
       console.warn('Failed to fetch next sales order sequence number:', err);
@@ -1165,9 +1163,17 @@ export const CreateSalesOrderModal: React.FC<CreateSalesOrderModalProps> = ({
       toast('Please wait for VAT Certificate scan to finish...', 'warning');
       return;
     }
-    if (!formData.orderNo.trim()) {
-      toast('Order Number is required', 'error');
-      return;
+    let resolvedOrderNo = formData.orderNo.trim();
+    if (!resolvedOrderNo) {
+      try {
+        const seqRes = await fetchNextDocumentNumber('sales_order', { reserve: false });
+        if (seqRes?.formattedNumber) {
+          resolvedOrderNo = seqRes.formattedNumber;
+          setFormData(prev => ({ ...prev, orderNo: resolvedOrderNo }));
+        }
+      } catch (e) {
+        // Backend will generate from document_sequences if still empty
+      }
     }
 
     // PO Validation Check: Customer PO or explicit PO Pending / Without PO status is required
@@ -1244,7 +1250,7 @@ export const CreateSalesOrderModal: React.FC<CreateSalesOrderModalProps> = ({
         ? `\n[VAT Certificate Missing (${creatorDisplay}): Proceeded without VAT Certificate${withoutVatCertReason.trim() ? ` | Note: ${withoutVatCertReason.trim()}` : ''} — Awaiting Finance Approval]`
         : '';
 
-      const cleanOrderNo = (formData.orderNo || '')
+      const cleanOrderNo = (resolvedOrderNo || formData.orderNo || '')
         .trim()
         .replace(/([-_\/])20(\d{2})([-_\/])/g, '$1$2$3')
         .replace(/^SO-20(\d{2})-/i, 'SO-$1-');

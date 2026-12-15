@@ -8677,8 +8677,20 @@ app.post('/api/finished-goods-orders', async (req, res) => {
     const data = { ...req.body };
     const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
     const id = data.id || `FGO-${Date.now().toString().slice(-6)}`;
-    const currentYY = String(new Date().getFullYear()).slice(-2);
-    let orderNo = (data.orderNo || `SO-${currentYY}-${Date.now().toString().slice(-4)}`).trim();
+    let orderNo = String(data.orderNo || '').trim();
+    if (!orderNo) {
+      const [soSeqRows]: any = await db.query(
+        "SELECT next_number, padding, prefix FROM document_sequences WHERE id = 'sales_order' LIMIT 1"
+      );
+      if (soSeqRows && soSeqRows.length > 0) {
+        const soNum = Number(soSeqRows[0].next_number) || 1001;
+        const soPfx = (soSeqRows[0].prefix || 'SO-').trim().replace(/[-_]+$/, '') || 'SO';
+        const pad = Number(soSeqRows[0].padding) || 4;
+        orderNo = `${soPfx}-${String(soNum).padStart(pad, '0')}`;
+      } else {
+        orderNo = `SO-${Date.now().toString().slice(-4)}`;
+      }
+    }
     // Shorten standard SO-20YY- prefix to SO-YY- while preserving custom order numbers
     if (/^SO-20\d{2}-/i.test(orderNo)) {
       orderNo = orderNo.replace(/^SO-20(\d{2})-/i, 'SO-$1-');
@@ -26202,19 +26214,16 @@ async function emitDispatchNotification(params: {
     }
     if (!resolvedCreator && params.orderNo) {
       const [oRows]: any = await db.query(
-        'SELECT quoteId, quotationNo, createdByName, createdBy FROM finished_goods_orders WHERE id = ? OR orderNo = ? LIMIT 1',
+        'SELECT quoteId, quotationNo FROM finished_goods_orders WHERE id = ? OR orderNo = ? LIMIT 1',
         [params.orderNo, params.orderNo]
       );
-      if (oRows && oRows[0]) {
-        resolvedCreator = oRows[0].createdByName || oRows[0].createdBy || null;
-        if (!resolvedCreator && (oRows[0].quoteId || oRows[0].quotationNo)) {
-          const [qRows]: any = await db.query(
-            'SELECT createdByName, createdBy FROM quotations WHERE id = ? OR quotationNo = ? LIMIT 1',
-            [oRows[0].quoteId || '', oRows[0].quotationNo || '']
-          );
-          if (qRows && qRows[0]) {
-            resolvedCreator = qRows[0].createdByName || qRows[0].createdBy || null;
-          }
+      if (oRows && oRows[0] && (oRows[0].quoteId || oRows[0].quotationNo)) {
+        const [qRows]: any = await db.query(
+          'SELECT createdByName, createdBy FROM quotations WHERE id = ? OR quotationNo = ? LIMIT 1',
+          [oRows[0].quoteId || '', oRows[0].quotationNo || '']
+        );
+        if (qRows && qRows[0]) {
+          resolvedCreator = qRows[0].createdByName || qRows[0].createdBy || null;
         }
       }
     }

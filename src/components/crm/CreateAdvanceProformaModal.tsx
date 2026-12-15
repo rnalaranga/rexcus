@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { 
   X, FileText, CheckCircle, Percent, DollarSign, Calendar, 
@@ -184,6 +184,7 @@ export const CreateAdvanceProformaModal: React.FC<Props> = ({
   const [notes, setNotes] = useState('');
   const [isNotesUserEdited, setIsNotesUserEdited] = useState(false);
   const [loading, setLoading] = useState(false);
+  const initializedOrderKeyRef = useRef<string | null>(null);
 
   // Helper to build compliant Proforma Notes & Special Instructions
   const buildProformaNotes = useCallback((cur: string, pct: number, mode: string) => {
@@ -304,8 +305,12 @@ export const CreateAdvanceProformaModal: React.FC<Props> = ({
     });
   };
 
-  // Initialize advance base amount, proforma number, and tax option from order
+  // Initialize advance base amount, proforma number, and tax option from order (only once per order)
   useEffect(() => {
+    const initKey = `${order?.id || orderNo || 'new'}`;
+    if (initializedOrderKeyRef.current === initKey) return;
+    initializedOrderKeyRef.current = initKey;
+
     // Auto-extract item lines from order or linked quotation
     let itemsList: any[] = [];
     if (order?.items) {
@@ -416,7 +421,7 @@ export const CreateAdvanceProformaModal: React.FC<Props> = ({
         }
       }
     }
-  }, [order, effectiveOrderTotal, orderNo, linkedQuotation, detectedCurrency, detectedExchangeRate, isCustomerForeign, isSupplyUserEdited]);
+  }, [order, effectiveOrderTotal, orderNo, linkedQuotation, detectedCurrency, detectedExchangeRate, isCustomerForeign]);
 
   // Handle bank accounts filter
   // Handle bank accounts filter (Settings Company Bank Details + GL Bank Accounts)

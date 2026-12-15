@@ -751,13 +751,11 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
     }
     setEditingOrder(null)
     const initialProduct = preselectedProduct
-    const currentYY = String(new Date().getFullYear()).slice(-2);
-    const fallbackOrderNo = `SO-${currentYY}-${Date.now().toString().slice(-4)}`;
     
     if (initialProduct) {
       setFormData({
         ...initialForm,
-        orderNo: fallbackOrderNo,
+        orderNo: '',
         orderSource: 'ready_made',
         productId: initialProduct?.id || '',
         productName: initialProduct?.name || '',
@@ -768,7 +766,7 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
     } else {
       setFormData({
         ...initialForm,
-        orderNo: fallbackOrderNo,
+        orderNo: '',
         orderSource: 'from_quote'
       })
     }
@@ -778,7 +776,7 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
       if (res?.formattedNumber) {
         setFormData(prev => {
           // If user has already modified or entered a custom SO number, do NOT overwrite it!
-          if (prev.orderNo && prev.orderNo !== fallbackOrderNo) {
+          if (prev.orderNo) {
             return prev;
           }
           return { ...prev, orderNo: res.formattedNumber };
