@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { 
   X, FileCheck, Calendar, Building2, UploadCloud, Eye, Trash2, 
@@ -75,8 +75,16 @@ export const RecordCustomerPoModal: React.FC<RecordCustomerPoModalProps> = ({
     });
   }, [customerPoNo, poMode, allOrders, orderData]);
 
+  const lastInitKeyRef = useRef<string | null>(null);
+
   useEffect(() => {
-    if (!isOpen || (!quotationData && !orderData)) return;
+    if (!isOpen || (!quotationData && !orderData)) {
+      lastInitKeyRef.current = null;
+      return;
+    }
+    const initKey = `${orderData?.id || ''}:${quotationData?.quotation?.id || ''}`;
+    if (lastInitKeyRef.current === initKey) return;
+    lastInitKeyRef.current = initKey;
 
     if (orderData) {
       const existingPo = String(orderData.customerPoNo || '').trim();
