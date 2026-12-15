@@ -20580,8 +20580,8 @@ app.get('/api/finance/reports/aging', async (req, res) => {
         SELECT 
           COALESCE(i.customerId, i.leadId, 'WALK-IN') as partyId,
           COALESCE(p.company, p.name, l.company, l.name, 'Direct Customer') as partyName,
-          i.currency, i.exchangeRate, i.taxProfileId, i.isForeign,
-          p.currency as custCurrency, p.isForeign as custIsForeign,
+          i.currency, i.exchangeRate, i.taxProfileId, COALESCE(l.isForeign, 0) as isForeign,
+          p.currency as custCurrency, COALESCE(l.isForeign, 0) as custIsForeign,
           (i.total - COALESCE(i.paidAmount, 0)) as rawBalance,
           DATEDIFF(NOW(), COALESCE(i.date, i.createdAt)) as ageDays
         FROM invoices i
