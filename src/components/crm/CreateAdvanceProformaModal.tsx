@@ -541,40 +541,26 @@ export const CreateAdvanceProformaModal: React.FC<Props> = ({
     let actualTaxProfileId = '';
 
     if (taxOption === 'none') {
-      // Advance Proforma is an advance deposit - No tax on proforma
+      // No VAT
       actualTaxProfileId = '';
       subtotal = baseAmount;
       ssclAmount = 0;
       vatAmount = 0;
       totalPayable = baseAmount;
-    } else if (taxOption === 'opt1') {
-      // VAT Absorbed (Total Value includes taxes, no separate VAT line)
-      actualTaxProfileId = 'tp_opt1_absorbed';
+    } else if (taxOption === 'vat_included') {
+      // VAT Included / Absorbed (18% VAT added to total & unit prices on print, NO separate VAT line)
+      actualTaxProfileId = 'tp_vat18_absorbed';
       subtotal = baseAmount;
       ssclAmount = 0;
-      vatAmount = 0;
-      totalPayable = baseAmount;
-    } else if (taxOption === 'vat_included') {
-      // VAT Included (18% VAT already included in total)
-      actualTaxProfileId = 'tp_vat18_absorbed';
-      ssclAmount = 0;
-      vatAmount = Math.round((baseAmount * (18 / 118)) * 100) / 100;
-      subtotal = Math.round((baseAmount - vatAmount) * 100) / 100;
-      totalPayable = baseAmount;
+      vatAmount = Math.round((baseAmount * 0.18) * 100) / 100;
+      totalPayable = Math.round((baseAmount + vatAmount) * 100) / 100;
     } else if (taxOption === 'opt2') {
-      // VAT Separated (18% VAT ADDED on top of Supply Value, just like Invoices -> PROFORMA TAX INVOICE)
-      actualTaxProfileId = 'tp_opt2_sscl_absorbed_vat_sep';
+      // VAT Separated (18% VAT added on top, shown separately -> PROFORMA TAX INVOICE)
+      actualTaxProfileId = 'tp_vat18';
       subtotal = baseAmount;
       ssclAmount = 0;
       vatAmount = Math.round((subtotal * 0.18) * 100) / 100;
       totalPayable = Math.round((subtotal + vatAmount) * 100) / 100;
-    } else if (taxOption === 'opt3') {
-      // Option 3: Both SSCL (2.5%) and VAT (18%) Added on top
-      actualTaxProfileId = 'tp_opt3_both_separate';
-      subtotal = baseAmount;
-      ssclAmount = Math.round((subtotal * 0.025) * 100) / 100;
-      vatAmount = Math.round(((subtotal + ssclAmount) * 0.18) * 100) / 100;
-      totalPayable = Math.round((subtotal + ssclAmount + vatAmount) * 100) / 100;
     }
 
     const totalTax = ssclAmount + vatAmount;
@@ -661,7 +647,9 @@ export const CreateAdvanceProformaModal: React.FC<Props> = ({
         taxAmount: calculation.totalTax,
         total: calculation.totalPayable,
         amount: calculation.totalPayable,
-        grossAmount: currentLinesTotal,
+        grossAmount: (taxOption === 'vat_included' || taxOption === 'opt2')
+          ? Math.round((currentLinesTotal * 1.18) * 100) / 100
+          : currentLinesTotal,
         paidAmount: 0,
         status: 'unpaid',
         currency: currency,
@@ -669,17 +657,17 @@ export const CreateAdvanceProformaModal: React.FC<Props> = ({
         priceBasis: priceBasis,
         isProforma: 1,
         invoiceType: 'proforma',
-        isTaxInclusive: (taxOption === 'vat_included' || taxOption === 'opt1') ? 1 : 0,
+        isTaxInclusive: 0,
         taxProfileId: currency === 'USD' ? 'tp_export_zero_rated' : (calculation.actualTaxProfileId || null),
         taxType: currency === 'USD' ? 'exempt' : (calculation.actualTaxProfileId ? 'profile' : 'none'),
         taxBreakdown: calculation.totalTax > 0 ? JSON.stringify({
           tax1Name: 'SSCL',
-          tax1Rate: calculation.ssclAmount > 0 ? 2.5 : 0,
-          tax1Amount: calculation.ssclAmount,
+          tax1Rate: 0,
+          tax1Amount: 0,
           tax2Name: 'VAT',
           tax2Rate: calculation.vatAmount > 0 ? 18 : 0,
           tax2Amount: calculation.vatAmount,
-          hideVatSeparately: taxOption === 'opt1' || taxOption === 'vat_included',
+          hideVatSeparately: taxOption === 'vat_included',
           vatMode: taxOption,
         }) : null,
         modeOfPayment: modeOfPayment,
@@ -1232,9 +1220,11 @@ export const CreateAdvanceProformaModal: React.FC<Props> = ({
 
             {/* Note alert */}
             <div className="p-2 bg-blue-500/10 border border-blue-500/20 text-[11px] text-blue-700 dark:text-blue-300 font-medium">
-              {taxOption === 'opt2' || taxOption === 'opt3'
-                ? `💡 VAT Separated: 18% VAT is added on top of the Supply Subtotal (${formatCurrency(calculation.subtotal, false, currency)} + ${formatCurrency(calculation.vatAmount, false, currency)} VAT = ${formatCurrency(calculation.totalPayable, false, currency)}). Document prints as PROFORMA TAX INVOICE.`
-                : `💡 Advance payment is a deposit towards total quotation value. Total payable is ${formatCurrency(calculation.totalPayable, false, currency)}.`}
+              {taxOption === 'opt2'
+                ? `💡 VAT Separated: 18% VAT is added on top of the Supply Subtotal (${formatCurrency(calculation.subtotal, false, currency)} + ${formatCurrency(calculation.vatAmount, false, currency)} VAT = ${formatCurrency(calculation.totalPayable, false, currency)}). Prints as PROFORMA TAX INVOICE.`
+                : taxOption === 'vat_included'
+                ? `💡 VAT Included: 18% VAT is added into unit prices & final total (${formatCurrency(calculation.totalPayable, false, currency)}), with no separate VAT line on the print. Prints as PROFORMA INVOICE.`
+                : `💡 No VAT: Total payable is ${formatCurrency(calculation.totalPayable, false, currency)}. Prints as PROFORMA INVOICE.`}
             </div>
 
             {/* Live Financial Breakdown */}

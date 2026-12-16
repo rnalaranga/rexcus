@@ -211,7 +211,7 @@ export const ProformaInvoicePrintModal: React.FC<Props> = ({
               isProforma={true}
               invoiceType="proforma"
               docTitle={
-                (invoice.taxProfileId === 'tp_opt2_sscl_absorbed_vat_sep' || invoice.taxProfileId === 'tp_opt3_both_separate')
+                (invoice.taxProfileId === 'tp_vat18' || invoice.taxProfileId === 'tp_opt2_sscl_absorbed_vat_sep' || invoice.taxProfileId === 'tp_opt3_both_separate')
                   ? 'PROFORMA TAX INVOICE'
                   : 'PROFORMA INVOICE'
               }
