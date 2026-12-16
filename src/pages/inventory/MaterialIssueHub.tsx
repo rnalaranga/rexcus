@@ -637,6 +637,16 @@ export const MaterialIssueHub: React.FC = () => {
       }
 
       await issueMaterialToWorkOrder(issueForm.workOrderId, payload)
+      if (selectedBomItem) {
+        await storesConfirmMaterial(selectedBomItem.workOrderId, {
+          action: 'confirm_stock',
+          partIndex: selectedBomItem.partIndex,
+          matId: selectedBomItem.matId,
+          bomIndex: selectedBomItem.bomIndex,
+          materialName: selectedBomItem.material,
+          confirmedBy: issueForm.issuedBy || user?.name || 'Storekeeper',
+        }).catch(() => {})
+      }
       setToastMsg({ 
         type: 'success', 
         text: `Successfully issued ${issueForm.qty} ${issueForm.unit} of ${issueForm.materialName} to ${issueForm.workOrderId}.` 
@@ -1167,17 +1177,17 @@ export const MaterialIssueHub: React.FC = () => {
                         </div>
 
                         <div className="flex items-center gap-1.5">
-                          {items.some(i => (!i.storesStatus || i.storesStatus === 'Pending') && i.hasStock) && (
+                          {items.some(i => !i.storesStatus || i.storesStatus === 'Pending') && (
                             <Button
                               variant="primary"
                               size="sm"
                               disabled={confirmingKey === `plan-${wo.id}`}
                               onClick={() => handleStoresConfirmAllPlan(wo)}
                               className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white rounded-none font-bold"
-                              title="Confirm all remaining in-stock materials for this Work Order"
+                              title="Confirm all remaining materials for this Work Order"
                             >
                               <CheckCircle2 size={12} className="mr-1"/>
-                              {confirmingKey === `plan-${wo.id}` ? 'Confirming...' : 'Confirm Available'}
+                              {confirmingKey === `plan-${wo.id}` ? 'Confirming...' : 'Confirm Plan'}
                             </Button>
                           )}
                           <Button
@@ -1215,8 +1225,8 @@ export const MaterialIssueHub: React.FC = () => {
                             <th className="py-2.5 px-3 text-right">Already Issued</th>
                             <th className="py-2.5 px-3 text-right">Pending Balance</th>
                             <th className="py-2.5 px-3 text-center">Available Stock</th>
-                            <th className="py-2.5 px-3 text-center">Stores Confirm / MR</th>
-                            <th className="py-2.5 px-3 text-right">Actions</th>
+                            <th className="py-2.5 px-3 text-center">Stores Confirm / Alternate / MR</th>
+                            <th className="py-2.5 px-3 text-right">Issue</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-theme-subtle">
@@ -1285,22 +1295,20 @@ export const MaterialIssueHub: React.FC = () => {
                                   </span>
                                 ) : item.storesStatus === 'Confirmed In Stock' ? (
                                   <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-none bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
-                                    <CheckCircle2 size={10} /> Confirmed In Stock
+                                    <CheckCircle2 size={10} /> Confirmed
                                   </span>
                                 ) : (
                                   <div className="flex items-center justify-center gap-1 flex-wrap">
-                                    {item.hasStock && (
-                                      <Button
-                                        variant="outline"
-                                        size="sm"
-                                        disabled={confirmingKey === item.id}
-                                        onClick={() => handleStoresConfirmItem(item, 'confirm_stock')}
-                                        className="text-[10px] py-0.5 px-2 h-auto bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-500/40 rounded-none font-bold"
-                                        title="Confirm material is available in Stores"
-                                      >
-                                        <Check size={10} className="mr-0.5" /> Confirm Stock
-                                      </Button>
-                                    )}
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      disabled={confirmingKey === item.id}
+                                      onClick={() => handleStoresConfirmItem(item, 'confirm_stock')}
+                                      className="text-[10px] py-0.5 px-2 h-auto bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-500/40 rounded-none font-bold"
+                                      title="Confirm material is available in Stores"
+                                    >
+                                      <Check size={10} className="mr-0.5" /> Confirm
+                                    </Button>
                                     <Button
                                       variant="outline"
                                       size="sm"
