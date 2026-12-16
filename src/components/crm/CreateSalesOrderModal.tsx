@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { 
@@ -212,8 +212,18 @@ export const CreateSalesOrderModal: React.FC<CreateSalesOrderModalProps> = ({
     notes: ''
   });
 
+  const initializedKeyRef = useRef<string | null>(null);
+
   useEffect(() => {
-    if (!isOpen || !quotationData) return;
+    if (!isOpen) {
+      initializedKeyRef.current = null;
+      return;
+    }
+    if (!quotationData) return;
+
+    const initKey = String(quotationData.quotation?.id || quotationData.group?.quoNo || 'open');
+    if (initializedKeyRef.current === initKey) return;
+    initializedKeyRef.current = initKey;
 
     const { group, quotation, type } = quotationData;
 
