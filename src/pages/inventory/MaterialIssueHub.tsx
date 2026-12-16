@@ -90,7 +90,7 @@ export const MaterialIssueHub: React.FC = () => {
 
   // Filters
   const [search, setSearch] = useState('')
-  const [statusFilter, setStatusFilter] = useState<'all' | 'pending_stores' | 'pending' | 'partial' | 'issued' | 'shortage'>('all')
+  const [statusFilter, setStatusFilter] = useState<'all' | 'pending_stores' | 'confirmed' | 'pending' | 'partial' | 'issued' | 'shortage'>('all')
   const [woFilter, setWoFilter] = useState<string>('all')
   const [selectedWoId, setSelectedWoId] = useState<string | null>(null)
   const [confirmingKey, setConfirmingKey] = useState<string | null>(null)
@@ -500,6 +500,8 @@ export const MaterialIssueHub: React.FC = () => {
       let matchStatus = true
       if (statusFilter === 'pending_stores') {
         matchStatus = !item.storesStatus || item.storesStatus === 'Pending'
+      } else if (statusFilter === 'confirmed') {
+        matchStatus = item.storesStatus === 'Confirmed In Stock' || item.storesStatus === 'MR Raised' || Boolean(item.mrNo)
       } else if (statusFilter === 'pending') {
         matchStatus = item.status === 'Pending'
       } else if (statusFilter === 'partial') {
@@ -922,9 +924,6 @@ export const MaterialIssueHub: React.FC = () => {
         </div>
       )}
 
-      {/* ── WORKFLOW PIPELINE BANNER ────────────────────────────────────────── */}
-      <WorkflowPipelineBanner activeStage={5} />
-
       {/* ── CLEAN HEADER & NAVIGATION TABS ──────────────────────────────────── */}
       <div className="flex flex-col gap-4 bg-surface border border-theme-subtle rounded-2xl p-4 sm:p-5 shadow-xs">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -1057,6 +1056,7 @@ export const MaterialIssueHub: React.FC = () => {
                     {[
                       { id: 'all', label: 'All' },
                       { id: 'pending_stores', label: 'To Confirm' },
+                      { id: 'confirmed', label: 'Confirmed' },
                       { id: 'shortage', label: 'Shortages' },
                       { id: 'issued', label: 'Issued' }
                     ].map(f => (

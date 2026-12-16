@@ -578,12 +578,21 @@ export const WorkOrders: React.FC = () => {
               </span>
             )}
             {row.materialPlanned && (
-              <span className={`text-[9px] font-semibold px-1 py-0.2 border ${
-                row.storesConfirmed
-                  ? 'bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/20'
-                  : 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20'
-              }`}>
-                {row.mrRaised ? 'MR Raised ✓' : row.storesConfirmed ? 'Stores ✓' : 'Pending Stores'}
+              <span
+                className={`text-[9.5px] font-semibold px-1.5 py-0.2 border ${
+                  row.mrRaised
+                    ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30'
+                    : row.storesConfirmed
+                    ? 'bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/30'
+                    : 'bg-slate-500/10 text-slate-600 dark:text-slate-300 border-slate-500/25'
+                }`}
+                title={
+                  row.storesConfirmedBy
+                    ? `Confirmed by ${row.storesConfirmedBy}${row.storesConfirmedAt ? ` on ${new Date(row.storesConfirmedAt).toLocaleDateString()}` : ''}`
+                    : undefined
+                }
+              >
+                {row.mrRaised ? 'Stores: MR Raised ✓' : row.storesConfirmed ? 'Stores Confirmed ✓' : 'Pending Stores'}
               </span>
             )}
             {row.workflowPlanned && (
