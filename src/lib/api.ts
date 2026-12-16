@@ -1743,6 +1743,30 @@ export const createMRForShortage = async (woId: string, data: {
   return json;
 };
 
+export const storesConfirmMaterial = async (woId: string, data: {
+  action: 'confirm_stock' | 'raise_mr' | 'confirm_plan';
+  partIndex?: number;
+  matId?: string;
+  bomIndex?: number;
+  materialName?: string;
+  itemId?: string;
+  qty?: number;
+  unit?: string;
+  unitCost?: number;
+  confirmedBy?: string;
+  notes?: string;
+  priority?: string;
+}) => {
+  const res = await fetch(`${API_URL}/production/work-orders/${woId}/stores-confirm-material`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data)
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(json.error || `Failed to confirm material in Stores (${res.status})`);
+  return json;
+};
+
 export const changeBomMaterial = async (woId: string, data: {
   bomIndex?: number;
   originalMaterial: string;

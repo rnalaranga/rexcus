@@ -25,6 +25,7 @@ import {
   PanelRightClose,
   PanelRightOpen,
   Search,
+  Package,
 } from 'lucide-react';
 import {
   fetchWorkOrderById,
@@ -52,6 +53,12 @@ interface PlanMaterial {
   qty: number;
   unit: string;
   unitCost: number;
+  storesStatus?: string;
+  storesConfirmedBy?: string;
+  storesConfirmedAt?: string;
+  mrId?: string;
+  mrNo?: string;
+  mrQty?: number;
 }
 
 interface PlanPart {
@@ -296,6 +303,18 @@ export const WorkOrderMaterialPlanPage: React.FC = () => {
   const [loadedNumToId, setLoadedNumToId] = useState<Record<string, string>>({});
   const [selectedMatId, setSelectedMatId] = useState<string | null>(null);
   const [collapsedParts, setCollapsedParts] = useState<Record<string, boolean>>({});
+  const [newMatModalOpen, setNewMatModalOpen] = useState(false);
+  const [newMatSaving, setNewMatSaving] = useState(false);
+  const [newMatForm, setNewMatForm] = useState({
+    name: '',
+    sku: '',
+    category: 'Raw Material',
+    profile: 'Raw Stock',
+    unit: 'pcs',
+    unitCost: 0,
+    spec: '',
+    qty: 1,
+  });
   const [showQuoted, setShowQuoted] = useState(true);
   const [detailsOpen, setDetailsOpen] = useState(true);
   const [raisingId, setRaisingId] = useState<string | null>(null);
@@ -377,6 +396,12 @@ export const WorkOrderMaterialPlanPage: React.FC = () => {
         qty: Number(m.qty || 1),
         unit: m.unit || 'pcs',
         unitCost: Number(m.unitCost ?? m.unitPrice ?? 0),
+        storesStatus: m.storesStatus,
+        storesConfirmedBy: m.storesConfirmedBy,
+        storesConfirmedAt: m.storesConfirmedAt,
+        mrId: m.mrId,
+        mrNo: m.mrNo,
+        mrQty: m.mrQty,
       };
     };
 
@@ -754,6 +779,81 @@ export const WorkOrderMaterialPlanPage: React.FC = () => {
     }
   };
 
+  const handleCreateNewMaterial = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newMatForm.name.trim()) {
+      notify('error', 'Material name is required');
+      return;
+    }
+    setNewMatSaving(true);
+    try {
+      const created = await createInventoryItem({
+        name: newMatForm.name.trim(),
+        sku: newMatForm.sku.trim() || undefined,
+        category: newMatForm.category || 'Raw Material',
+        type: newMatForm.profile === 'Bought-out' ? 'consumable' : 'raw_material',
+        unit: newMatForm.unit || 'pcs',
+        quantity: 0,
+        unitPrice: Number(newMatForm.unitCost) || 0,
+        costPrice: Number(newMatForm.unitCost) || 0,
+      });
+      const item = created?.item || created;
+      if (item && item.id) {
+        setInventory((prev) => [item, ...prev]);
+        const selRow = flatRows.find((r) => r.mat.id === selectedMatId);
+        if (selRow && !selRow.mat.material.trim()) {
+          patchMaterial(selRow.mat.id, {
+            itemId: item.id,
+            material: item.name || newMatForm.name.trim(),
+            profile: newMatForm.profile,
+            spec: newMatForm.spec.trim(),
+            qty: Math.max(0.01, Number(newMatForm.qty) || 1),
+            unit: item.unit || newMatForm.unit || 'pcs',
+            unitCost: Number(newMatForm.unitCost) || 0,
+          });
+        } else {
+          const targetPart = selRow?.part || parts[0];
+          if (targetPart) {
+            const newRow: PlanMaterial = {
+              id: uid('mat'),
+              matNumber: '',
+              itemId: item.id,
+              material: item.name || newMatForm.name.trim(),
+              spec: newMatForm.spec.trim(),
+              profile: newMatForm.profile,
+              qty: Math.max(0.01, Number(newMatForm.qty) || 1),
+              unit: item.unit || newMatForm.unit || 'pcs',
+              unitCost: Number(newMatForm.unitCost) || 0,
+            };
+            setParts((prev) =>
+              prev.map((p) =>
+                p.key === targetPart.key ? { ...p, materials: [...p.materials, newRow] } : p
+              )
+            );
+            setSelectedMatId(newRow.id);
+            setDirty(true);
+          }
+        }
+        notify('success', `New material "${item.name || newMatForm.name}" added to Inventory & Material Plan`);
+        setNewMatModalOpen(false);
+        setNewMatForm({
+          name: '',
+          sku: '',
+          category: 'Raw Material',
+          profile: 'Raw Stock',
+          unit: 'pcs',
+          unitCost: 0,
+          spec: '',
+          qty: 1,
+        });
+      }
+    } catch (err: any) {
+      notify('error', err?.message || 'Failed to create new material');
+    } finally {
+      setNewMatSaving(false);
+    }
+  };
+
   const selectInventory = (matId: string, item: any) =>
     patchMaterial(matId, {
       itemId: item.id || '',
@@ -880,6 +980,12 @@ export const WorkOrderMaterialPlanPage: React.FC = () => {
             unitPrice: Number(m.unitCost) || 0,
             unitCost: Number(m.unitCost) || 0,
             totalPrice: (Number(m.qty) || 1) * (Number(m.unitCost) || 0),
+            ...(m.storesStatus ? { storesStatus: m.storesStatus } : {}),
+            ...(m.storesConfirmedBy ? { storesConfirmedBy: m.storesConfirmedBy } : {}),
+            ...(m.storesConfirmedAt ? { storesConfirmedAt: m.storesConfirmedAt } : {}),
+            ...(m.mrId ? { mrId: m.mrId } : {}),
+            ...(m.mrNo ? { mrNo: m.mrNo } : {}),
+            ...(m.mrQty !== undefined ? { mrQty: m.mrQty } : {}),
           };
           if (m.profile === 'Bought-out') manualMats.push(obj);
           else autoMats.push(obj);
@@ -931,10 +1037,10 @@ export const WorkOrderMaterialPlanPage: React.FC = () => {
       notify(
         'success',
         droppedRefs > 0
-          ? `Material plan saved. ${droppedRefs} workflow link(s) to removed materials were cleared — review the Workflow screen.`
+          ? `Material plan saved & sent to Stores. ${droppedRefs} workflow link(s) to removed materials were cleared.`
           : refsChanged
-          ? 'Material plan saved. Workflow material references were renumbered automatically.'
-          : 'Material plan saved. Workflow links are intact.'
+          ? 'Material plan saved & sent to Stores. Workflow material references were renumbered.'
+          : 'Material plan saved & sent to Stores for stock confirmation / MR.'
       );
       const fresh = await fetchWorkOrderById(workOrder.id).catch(() => null);
       if (fresh) setWorkOrder(fresh);
@@ -1021,10 +1127,25 @@ export const WorkOrderMaterialPlanPage: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
+          {workOrder.materialPlanned && (
+            <span className={`px-2.5 py-1 rounded text-[11px] font-bold border ${
+              workOrder.storesConfirmed
+                ? 'bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/30'
+                : 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30'
+            }`}>
+              {workOrder.mrRaised
+                ? 'Stores: MR Raised ✓'
+                : workOrder.storesConfirmed
+                ? 'Stores: Confirmed ✓'
+                : 'Sent to Stores (Pending Confirmation)'}
+            </span>
+          )}
           <button
             type="button"
+            disabled={!workOrder.materialPlanned}
             onClick={() => navigate(`/production/work-orders/${workOrder.id}/workflow-plan`)}
-            className="px-3 py-1.5 text-xs font-semibold rounded border border-blue-500/40 text-blue-600 dark:text-blue-400 hover:bg-blue-500/10 flex items-center gap-1.5"
+            title={!workOrder.materialPlanned ? 'Save Material Plan first before Workflow' : 'Proceed to Workflow Planning'}
+            className="px-3 py-1.5 text-xs font-semibold rounded border border-blue-500/40 text-blue-600 dark:text-blue-400 hover:bg-blue-500/10 disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5"
           >
             <GitBranch size={13} /> Workflow Plan
           </button>
@@ -1034,7 +1155,7 @@ export const WorkOrderMaterialPlanPage: React.FC = () => {
             disabled={saving}
             className="px-4 py-1.5 text-xs font-bold rounded bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5 disabled:opacity-60"
           >
-            <Save size={13} /> {saving ? 'Saving…' : 'Save Material Plan'}
+            <Save size={13} /> {saving ? 'Saving…' : workOrder.materialPlanned ? 'Update Material Plan' : 'Save & Send to Stores'}
           </button>
         </div>
       </div>
@@ -1069,7 +1190,8 @@ export const WorkOrderMaterialPlanPage: React.FC = () => {
       {/* RIBBON */}
       <div className="bg-surface border border-theme-subtle rounded flex flex-wrap items-stretch overflow-x-auto">
         <RibbonGroup label="Insert">
-          <RibbonBtn icon={Plus} label="Add Material" tone="good" onClick={() => addMaterial(undefined, selectedMatId || undefined)} />
+          <RibbonBtn icon={Plus} label="Add Row" tone="good" onClick={() => addMaterial(undefined, selectedMatId || undefined)} />
+          <RibbonBtn icon={Package} label="New Material" tone="accent" title="Create a brand-new material in Inventory & add to plan" onClick={() => setNewMatModalOpen(true)} />
           <RibbonBtn icon={Layers} label="Add Part" onClick={addPart} />
         </RibbonGroup>
 
@@ -1096,9 +1218,15 @@ export const WorkOrderMaterialPlanPage: React.FC = () => {
           />
         </RibbonGroup>
 
-        <RibbonGroup label="Stock & Purchasing">
+        <RibbonGroup label="Stock & Stores">
           <RibbonBtn icon={RefreshCw} label="Refresh Stock" onClick={() => loadStockData().then(() => notify('success', 'Stock & reservations refreshed'))} />
-          <RibbonBtn icon={ShoppingCart} label="MR for Shortages" tone="danger" disabled={summary.short === 0} onClick={raiseAllShortages} />
+          <RibbonBtn
+            icon={Package}
+            label="Stores View"
+            tone="accent"
+            title="Open Stores Material Issue & Confirmation"
+            onClick={() => navigate(`/inventory/material-issue?wo=${encodeURIComponent(workOrder.id)}`)}
+          />
         </RibbonGroup>
       </div>
 
@@ -1277,31 +1405,22 @@ export const WorkOrderMaterialPlanPage: React.FC = () => {
                             <div style={{ width: COL.stock }} className="px-1.5 border-r border-theme-subtle/40 h-full flex items-center">
                               {s.status === 'empty' ? (
                                 <span className="text-muted">—</span>
-                              ) : mrNo ? (
-                                <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 font-mono font-bold text-[10.5px] flex items-center gap-1 truncate">
-                                  <CheckCircle2 size={11} /> {mrNo}
+                              ) : m.storesStatus === 'MR Raised' || m.mrNo || mrNo ? (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-700 dark:text-amber-300 font-mono font-bold text-[10.5px] flex items-center gap-1 truncate">
+                                  <ShoppingCart size={10} /> {m.mrNo || mrNo || 'MR Raised'}
+                                </span>
+                              ) : m.storesStatus === 'Confirmed In Stock' ? (
+                                <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 font-bold text-[10.5px] flex items-center gap-1">
+                                  <CheckCircle2 size={10} /> Stores ✓
                                 </span>
                               ) : s.status === 'ok' ? (
-                                <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 font-bold text-[10.5px]">
+                                <span className="px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/25 text-emerald-700 dark:text-emerald-300 font-semibold text-[10.5px]">
                                   In stock
                                 </span>
                               ) : (
-                                <button
-                                  type="button"
-                                  disabled={raisingId === m.id}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    raiseMr(r, mrQty);
-                                  }}
-                                  className="px-1.5 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white font-bold text-[10.5px] flex items-center gap-1 disabled:opacity-50 whitespace-nowrap"
-                                >
-                                  <ShoppingCart size={10} />
-                                  {raisingId === m.id
-                                    ? 'Raising…'
-                                    : s.status === 'new'
-                                    ? `Raise MR (${mrQty} ${m.unit})`
-                                    : `Short ${s.shortage} · Raise MR`}
-                                </button>
+                                <span className="px-1.5 py-0.5 rounded bg-rose-500/10 border border-rose-500/25 text-rose-700 dark:text-rose-300 font-semibold text-[10.5px] whitespace-nowrap">
+                                  {s.status === 'new' ? 'New (0 stock)' : `Short ${s.shortage}`}
+                                </span>
                               )}
                             </div>
 
@@ -1511,10 +1630,140 @@ export const WorkOrderMaterialPlanPage: React.FC = () => {
             <span className="text-slate-400">Workflow not planned yet</span>
           )}
           <span className="ml-auto text-slate-400 hidden md:inline">
-            Tip: Enter in Required adds a row · saving keeps workflow links and renumbers Mat # automatically
+            Tip: Save &amp; Send to Stores so Stores can confirm stock or raise MR
           </span>
         </div>
       </div>
+
+      {/* NEW MATERIAL MODAL */}
+      {newMatModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-surface border border-theme-subtle rounded-lg shadow-2xl w-full max-w-md overflow-hidden">
+            <div className="px-4 py-3 border-b border-theme-subtle flex items-center justify-between bg-surface2/50">
+              <div className="flex items-center gap-2 font-bold text-sm text-primary">
+                <Package size={16} className="text-emerald-600" />
+                Add New Material to Inventory &amp; Plan
+              </div>
+              <button
+                type="button"
+                onClick={() => setNewMatModalOpen(false)}
+                className="text-xs text-muted hover:text-primary px-1.5 py-0.5"
+              >
+                ✕
+              </button>
+            </div>
+            <form onSubmit={handleCreateNewMaterial} className="p-4 space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold text-secondary mb-1">Material Name *</label>
+                <input
+                  required
+                  autoFocus
+                  value={newMatForm.name}
+                  onChange={(e) => setNewMatForm((f) => ({ ...f, name: e.target.value }))}
+                  placeholder="e.g. EN24 Round Bar Ø50mm"
+                  className="w-full px-2.5 py-1.5 rounded bg-surface border border-theme-subtle focus:border-emerald-500 outline-none text-primary"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-secondary mb-1">SKU / Code (Optional)</label>
+                  <input
+                    value={newMatForm.sku}
+                    onChange={(e) => setNewMatForm((f) => ({ ...f, sku: e.target.value }))}
+                    placeholder="e.g. RM-EN24-50"
+                    className="w-full px-2.5 py-1.5 rounded bg-surface border border-theme-subtle focus:border-emerald-500 outline-none text-primary font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-secondary mb-1">Category</label>
+                  <select
+                    value={newMatForm.category}
+                    onChange={(e) => setNewMatForm((f) => ({ ...f, category: e.target.value }))}
+                    className="w-full px-2.5 py-1.5 rounded bg-surface border border-theme-subtle focus:border-emerald-500 outline-none text-primary"
+                  >
+                    <option value="Raw Material">Raw Material</option>
+                    <option value="Hardware / Fasteners">Hardware / Fasteners</option>
+                    <option value="Consumables">Consumables</option>
+                    <option value="Bought-out">Bought-out</option>
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold text-secondary mb-1">Profile</label>
+                  <select
+                    value={newMatForm.profile}
+                    onChange={(e) => setNewMatForm((f) => ({ ...f, profile: e.target.value }))}
+                    className="w-full px-2 py-1.5 rounded bg-surface border border-theme-subtle focus:border-emerald-500 outline-none text-primary"
+                  >
+                    {PROFILE_OPTIONS.map((p) => (
+                      <option key={p} value={p}>{p}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-secondary mb-1">Unit</label>
+                  <input
+                    value={newMatForm.unit}
+                    onChange={(e) => setNewMatForm((f) => ({ ...f, unit: e.target.value }))}
+                    placeholder="pcs / kg / m"
+                    className="w-full px-2.5 py-1.5 rounded bg-surface border border-theme-subtle focus:border-emerald-500 outline-none text-primary font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-secondary mb-1">Required Qty</label>
+                  <input
+                    type="number"
+                    min={0.01}
+                    step="any"
+                    value={newMatForm.qty}
+                    onChange={(e) => setNewMatForm((f) => ({ ...f, qty: Number(e.target.value) }))}
+                    className="w-full px-2.5 py-1.5 rounded bg-surface border border-theme-subtle focus:border-emerald-500 outline-none text-primary font-mono text-right"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-secondary mb-1">Dimensions / Spec</label>
+                  <input
+                    value={newMatForm.spec}
+                    onChange={(e) => setNewMatForm((f) => ({ ...f, spec: e.target.value }))}
+                    placeholder="e.g. Ø50 x 300mm"
+                    className="w-full px-2.5 py-1.5 rounded bg-surface border border-theme-subtle focus:border-emerald-500 outline-none text-primary font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-secondary mb-1">Est. Unit Cost</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="any"
+                    value={newMatForm.unitCost}
+                    onChange={(e) => setNewMatForm((f) => ({ ...f, unitCost: Number(e.target.value) }))}
+                    className="w-full px-2.5 py-1.5 rounded bg-surface border border-theme-subtle focus:border-emerald-500 outline-none text-primary font-mono text-right"
+                  />
+                </div>
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-theme-subtle">
+                <button
+                  type="button"
+                  onClick={() => setNewMatModalOpen(false)}
+                  className="px-3 py-1.5 rounded border border-theme-subtle text-secondary hover:bg-surface2 font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={newMatSaving}
+                  className="px-4 py-1.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-bold disabled:opacity-50"
+                >
+                  {newMatSaving ? 'Adding…' : 'Create & Add to Plan'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

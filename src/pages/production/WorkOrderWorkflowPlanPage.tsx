@@ -1126,6 +1126,36 @@ export const WorkOrderWorkflowPlanPage: React.FC = () => {
       </div>
     );
   }
+  if (!workOrder.materialPlanned && !workOrder.bomSubmitted && !workOrder.workflowPlanned) {
+    return (
+      <div className="p-12 max-w-lg mx-auto text-center space-y-4">
+        <div className="w-12 h-12 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-500 flex items-center justify-center mx-auto">
+          <AlertTriangle size={22} />
+        </div>
+        <h2 className="text-base font-bold text-primary">Material Planning Required First</h2>
+        <p className="text-xs text-secondary leading-relaxed">
+          Work Order <strong className="font-mono">{workOrder.orderNo || workOrder.id}</strong> must complete{' '}
+          <strong>Material Planning</strong> before Workflow Planning can begin.
+        </p>
+        <div className="flex items-center justify-center gap-2 pt-2">
+          <button
+            type="button"
+            onClick={() => navigate('/production/work-orders')}
+            className="px-4 py-2 text-xs font-semibold border border-theme-subtle rounded text-secondary hover:bg-surface2"
+          >
+            Back to Work Orders
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate(`/production/work-orders/${workOrder.id}/material-plan`)}
+            className="px-4 py-2 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded flex items-center gap-1.5"
+          >
+            <Layers size={13} /> Go to Material Plan
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   const isPlanningRoute = workOrder.routingType === 'planning';
   const missingDrawings =

@@ -5,7 +5,7 @@ import {
   Search, Filter, CheckCircle2, AlertTriangle, Plus, RefreshCw, 
   FileText, Building, ArrowRight, History, Sparkles, Clock, 
   ChevronRight, Boxes, User, Calendar, Check, X, Layers, Factory,
-  ExternalLink, BarChart3, AlertCircle
+  ExternalLink, BarChart3, AlertCircle, ShoppingCart
 } from 'lucide-react'
 import { GlassCard } from '@/components/ui/GlassCard'
 import { Button } from '@/components/ui/Button'
@@ -19,7 +19,8 @@ import {
   fetchInventory, 
   fetchQuotations, 
   fetchFullStockLedger, 
-  issueMaterialToWorkOrder 
+  issueMaterialToWorkOrder,
+  storesConfirmMaterial
 } from '@/lib/api'
 import { ProductAutocomplete } from '@/components/ui/ProductAutocomplete'
 import { PageHelpButton } from '@/components/help/PageHelpButton'
@@ -59,6 +60,15 @@ interface PlannedBomItem {
   hasStock: boolean
   stockQty: number
   notes?: string
+  partIndex?: number
+  matId?: string
+  bomIndex?: number
+  storesStatus?: string
+  storesConfirmedBy?: string
+  storesConfirmedAt?: string
+  mrId?: string
+  mrNo?: string
+  mrQty?: number
 }
 
 export const MaterialIssueHub: React.FC = () => {
@@ -80,8 +90,9 @@ export const MaterialIssueHub: React.FC = () => {
 
   // Filters
   const [search, setSearch] = useState('')
-  const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'partial' | 'issued' | 'shortage'>('all')
+  const [statusFilter, setStatusFilter] = useState<'all' | 'pending_stores' | 'pending' | 'partial' | 'issued' | 'shortage'>('all')
   const [woFilter, setWoFilter] = useState<string>('all')
+  const [confirmingKey, setConfirmingKey] = useState<string | null>(null)
 
   // Issue Material Modal State
   const [showIssueModal, setShowIssueModal] = useState(false)
@@ -153,7 +164,7 @@ export const MaterialIssueHub: React.FC = () => {
   // Check query params to pre-select a work order if passed
   useEffect(() => {
     const params = new URLSearchParams(location.search)
-    const woId = params.get('woId')
+    const woId = params.get('woId') || params.get('wo') || params.get('workOrderId')
     if (woId) {
       setWoFilter(woId)
       setDirectForm(prev => ({ ...prev, workOrderId: woId }))
@@ -169,8 +180,78 @@ export const MaterialIssueHub: React.FC = () => {
       const isClosed = wo.status === 'Completed' || wo.status === 'Closed'
       const issuedList = wo.issuedMaterials || []
 
-      // 1. Direct BOM array saved on work order
+      // 1. Direct BOM array saved on work order (supports both structured Part/Material BOM and flat BOM)
       if (Array.isArray(wo.bom) && wo.bom.length > 0) {
+        const isStructured = wo.bom.some((b: any) => b && (Array.isArray(b.allMaterials) || Array.isArray(b.autoMats) || Array.isArray(b.manualMats)))
+        if (isStructured) {
+          wo.bom.forEach((b: any, bIdx: number) => {
+            const partTitle = b.title || b.partName || `Part ${bIdx + 1}`
+            const mats: any[] = Array.isArray(b.allMaterials) && b.allMaterials.length > 0
+              ? b.allMaterials
+              : [...(b.autoMats || []), ...(b.manualMats || [])]
+            mats.forEach((m: any, mIdx: number) => {
+              const matName = String(m.material || m.name || '').trim()
+              if (!matName) return
+              const reqQty = Number(m.qty || 1)
+              const invMatch = inventory.find(inv =>
+                (m.inventoryId && String(inv.id) === String(m.inventoryId)) ||
+                (inv.name || '').toLowerCase() === matName.toLowerCase() ||
+                (inv.sku || '').toLowerCase() === matName.toLowerCase()
+              )
+              const alreadyIssuedQty = issuedList
+                .filter((im: any) =>
+                  (im.itemName && im.itemName.toLowerCase() === matName.toLowerCase()) ||
+                  (im.notes && im.notes.toLowerCase().includes(matName.toLowerCase())) ||
+                  (invMatch && im.inventoryId === invMatch.id)
+                )
+                .reduce((sum: number, im: any) => sum + Number(im.qty || 0), 0)
+              const pendingQty = Math.max(0, reqQty - alreadyIssuedQty)
+              const stockQty = invMatch ? Number(invMatch.quantity || 0) : 0
+              const hasStock = stockQty >= (pendingQty > 0 ? pendingQty : reqQty)
+              let itemStatus: 'Pending' | 'Partial' | 'Issued' = 'Pending'
+              if (alreadyIssuedQty >= reqQty) itemStatus = 'Issued'
+              else if (alreadyIssuedQty > 0) itemStatus = 'Partial'
+
+              items.push({
+                id: `wo-mat-${wo.id}-${bIdx}-${m.id || mIdx}`,
+                workOrderId: wo.id,
+                workOrderNo: wo.orderNo || wo.id,
+                workOrderTitle: wo.title || 'Precision Machining Job',
+                customerId: wo.customerId || '',
+                customerName: wo.customerName || wo.customer || 'Direct Factory Order',
+                deadline: wo.deadline,
+                priority: wo.priority || 'Normal',
+                partTitle,
+                material: matName,
+                originalMaterial: m.originalMaterial,
+                isSubstituted: m.isSubstituted || Boolean(m.substitutionDetails),
+                substitutionDetails: m.substitutionDetails,
+                substituteRequest: m.substituteRequest,
+                spec: m.rawSpec || m.spec || m.notes || m.dimensions || '',
+                profile: m.profile || 'Raw Stock',
+                requiredQty: reqQty,
+                unit: m.unit || m.uom || 'pcs',
+                unitCost: Number(m.unitCost || m.unitPrice || invMatch?.unitCost || 0),
+                totalCost: reqQty * Number(m.unitCost || m.unitPrice || invMatch?.unitCost || 0),
+                invMatch,
+                alreadyIssuedQty,
+                pendingQty,
+                status: itemStatus,
+                hasStock,
+                stockQty,
+                notes: m.notes,
+                partIndex: bIdx,
+                matId: m.id,
+                storesStatus: m.storesStatus || (m.mrNo ? 'MR Raised' : 'Pending'),
+                storesConfirmedBy: m.storesConfirmedBy,
+                storesConfirmedAt: m.storesConfirmedAt,
+                mrId: m.mrId,
+                mrNo: m.mrNo || m.substituteRequest?.mrNo,
+                mrQty: m.mrQty,
+              })
+            })
+          })
+        } else {
         wo.bom.forEach((b: any, bIdx: number) => {
           const reqQty = Number(b.qty || 1)
           const matName = b.material || b.name || 'Raw Material'
@@ -229,9 +310,17 @@ export const MaterialIssueHub: React.FC = () => {
             status: itemStatus,
             hasStock,
             stockQty,
-            notes: b.notes
+            notes: b.notes,
+            bomIndex: bIdx,
+            storesStatus: b.storesStatus || (b.mrNo || b.substituteRequest?.mrNo ? 'MR Raised' : 'Pending'),
+            storesConfirmedBy: b.storesConfirmedBy,
+            storesConfirmedAt: b.storesConfirmedAt,
+            mrId: b.mrId || b.substituteRequest?.mrId,
+            mrNo: b.mrNo || b.substituteRequest?.mrNo,
+            mrQty: b.mrQty,
           })
         })
+        }
       } 
       // 2. Or Quotation BOM if not yet persisted to wo.bom
       else if (wo.quoteId) {
@@ -388,7 +477,9 @@ export const MaterialIssueHub: React.FC = () => {
 
       // 2. Status Filter
       let matchStatus = true
-      if (statusFilter === 'pending') {
+      if (statusFilter === 'pending_stores') {
+        matchStatus = !item.storesStatus || item.storesStatus === 'Pending'
+      } else if (statusFilter === 'pending') {
         matchStatus = item.status === 'Pending'
       } else if (statusFilter === 'partial') {
         matchStatus = item.status === 'Partial'
@@ -408,6 +499,7 @@ export const MaterialIssueHub: React.FC = () => {
   // Summary Metrics KPIs for Storekeeper
   const storeMetrics = useMemo(() => {
     const totalItems = allBomRequirements.length
+    const pendingStoresItems = allBomRequirements.filter(i => !i.storesStatus || i.storesStatus === 'Pending').length
     const pendingItems = allBomRequirements.filter(i => i.status !== 'Issued').length
     const shortageItems = allBomRequirements.filter(i => i.pendingQty > 0 && !i.hasStock).length
     
@@ -422,6 +514,7 @@ export const MaterialIssueHub: React.FC = () => {
 
     return {
       jobsNeedingMats,
+      pendingStoresItems,
       pendingItems,
       shortageItems,
       totalIssuedCount: totalIssuedRecords.length,
@@ -600,6 +693,59 @@ export const MaterialIssueHub: React.FC = () => {
       setToastMsg({ type: 'error', text: err.message || 'Failed to process direct material issue.' })
     } finally {
       setSubmitting(false)
+    }
+  }
+
+  // Handler: Confirm In Stock or Raise MR & Confirm from Stores
+  const handleStoresConfirmItem = async (item: PlannedBomItem, action: 'confirm_stock' | 'raise_mr') => {
+    try {
+      setConfirmingKey(item.id)
+      const mrQty = action === 'raise_mr'
+        ? Math.max(0.01, item.hasStock ? item.requiredQty : Math.max(item.pendingQty - item.stockQty, item.requiredQty - item.stockQty, 1))
+        : item.requiredQty
+      const res = await storesConfirmMaterial(item.workOrderId, {
+        action,
+        partIndex: item.partIndex,
+        matId: item.matId,
+        bomIndex: item.bomIndex,
+        materialName: item.material,
+        itemId: item.invMatch?.id || undefined,
+        qty: mrQty,
+        unit: item.unit,
+        unitCost: item.unitCost,
+        confirmedBy: user?.name || 'Storekeeper',
+        priority: item.priority || 'High'
+      })
+      setToastMsg({
+        type: 'success',
+        text: action === 'raise_mr'
+          ? `MR ${res.mrNo || ''} raised & confirmed for ${item.material} (${item.workOrderNo}). Sent to Purchasing & Planner.`
+          : `Confirmed "${item.material}" is in stock for ${item.workOrderNo}.`
+      })
+      await loadData()
+    } catch (err: any) {
+      setToastMsg({ type: 'error', text: err?.message || 'Failed to confirm material in Stores.' })
+    } finally {
+      setConfirmingKey(null)
+    }
+  }
+
+  const handleStoresConfirmAllPlan = async (wo: any) => {
+    try {
+      setConfirmingKey(`plan-${wo.id}`)
+      await storesConfirmMaterial(wo.id, {
+        action: 'confirm_plan',
+        confirmedBy: user?.name || 'Storekeeper',
+      })
+      setToastMsg({
+        type: 'success',
+        text: `Material Plan confirmed in Stores for ${wo.orderNo || wo.id}.`
+      })
+      await loadData()
+    } catch (err: any) {
+      setToastMsg({ type: 'error', text: err?.message || 'Failed to confirm Material Plan.' })
+    } finally {
+      setConfirmingKey(null)
     }
   }
 
@@ -788,6 +934,7 @@ export const MaterialIssueHub: React.FC = () => {
               <div className="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0">
                 {[
                   { id: 'all', label: 'All Items', count: allBomRequirements.length },
+                  { id: 'pending_stores', label: 'Pending Stores Confirm', count: storeMetrics.pendingStoresItems },
                   { id: 'pending', label: 'Fully Pending', count: allBomRequirements.filter(i => i.status === 'Pending').length },
                   { id: 'partial', label: 'Partially Issued', count: allBomRequirements.filter(i => i.status === 'Partial').length },
                   { id: 'shortage', label: 'Shortage Alert', count: storeMetrics.shortageItems },
@@ -914,6 +1061,15 @@ export const MaterialIssueHub: React.FC = () => {
                               <CheckCircle2 size={10}/> All Materials Issued
                             </span>
                           )}
+                          {wo.storesConfirmed ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.2 rounded-none bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-500/30">
+                              <CheckCircle2 size={10}/> {wo.mrRaised ? 'Stores Confirmed · MR Raised' : 'Stores Confirmed ✓'}
+                            </span>
+                          ) : items.some(i => !i.storesStatus || i.storesStatus === 'Pending') ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.2 rounded-none bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30">
+                              <Clock size={10}/> Pending Stores Confirmation
+                            </span>
+                          ) : null}
                         </div>
 
                         <h3 className="text-sm font-bold text-primary">
@@ -948,6 +1104,19 @@ export const MaterialIssueHub: React.FC = () => {
                         </div>
 
                         <div className="flex items-center gap-1.5">
+                          {items.some(i => (!i.storesStatus || i.storesStatus === 'Pending') && i.hasStock) && (
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              disabled={confirmingKey === `plan-${wo.id}`}
+                              onClick={() => handleStoresConfirmAllPlan(wo)}
+                              className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white rounded-none font-bold"
+                              title="Confirm all remaining in-stock materials for this Work Order"
+                            >
+                              <CheckCircle2 size={12} className="mr-1"/>
+                              {confirmingKey === `plan-${wo.id}` ? 'Confirming...' : 'Confirm Available'}
+                            </Button>
+                          )}
                           <Button
                             variant="outline"
                             size="sm"
@@ -983,6 +1152,7 @@ export const MaterialIssueHub: React.FC = () => {
                             <th className="py-2.5 px-3 text-right">Already Issued</th>
                             <th className="py-2.5 px-3 text-right">Pending Balance</th>
                             <th className="py-2.5 px-3 text-center">Available Stock</th>
+                            <th className="py-2.5 px-3 text-center">Stores Confirm / MR</th>
                             <th className="py-2.5 px-3 text-right">Actions</th>
                           </tr>
                         </thead>
@@ -1043,6 +1213,43 @@ export const MaterialIssueHub: React.FC = () => {
                                   )
                                 ) : (
                                   <span className="text-[10px] text-muted italic">Non-catalog item</span>
+                                )}
+                              </td>
+                              <td className="py-2 px-3 text-center">
+                                {item.storesStatus === 'MR Raised' || item.mrNo ? (
+                                  <span className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded-none bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                                    <ShoppingCart size={10} /> {item.mrNo || 'MR Raised'}
+                                  </span>
+                                ) : item.storesStatus === 'Confirmed In Stock' ? (
+                                  <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-none bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                                    <CheckCircle2 size={10} /> Confirmed In Stock
+                                  </span>
+                                ) : (
+                                  <div className="flex items-center justify-center gap-1 flex-wrap">
+                                    {item.hasStock && (
+                                      <Button
+                                        variant="outline"
+                                        size="sm"
+                                        disabled={confirmingKey === item.id}
+                                        onClick={() => handleStoresConfirmItem(item, 'confirm_stock')}
+                                        className="text-[10px] py-0.5 px-2 h-auto bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-500/40 rounded-none font-bold"
+                                        title="Confirm material is available in Stores"
+                                      >
+                                        <Check size={10} className="mr-0.5" /> Confirm Stock
+                                      </Button>
+                                    )}
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      disabled={confirmingKey === item.id}
+                                      onClick={() => handleStoresConfirmItem(item, 'raise_mr')}
+                                      className="text-[10px] py-0.5 px-2 h-auto bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-300 border-rose-500/40 rounded-none font-bold"
+                                      title="Material not available — raise MR & confirm"
+                                    >
+                                      <ShoppingCart size={10} className="mr-0.5" />
+                                      {confirmingKey === item.id ? 'Saving...' : 'Raise MR & Confirm'}
+                                    </Button>
+                                  </div>
                                 )}
                               </td>
                               <td className="py-2 px-3 text-right">

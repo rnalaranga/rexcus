@@ -272,6 +272,7 @@ export const DesignerDashboard: React.FC = () => {
   const [drawingModalWo, setDrawingModalWo] = useState<any | null>(null);
   const [drawingFiles, setDrawingFiles] = useState<any[]>([]);
   const [savingDrawings, setSavingDrawings] = useState(false);
+  const [materialPlanModalWo, setMaterialPlanModalWo] = useState<any | null>(null);
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
   const [categoryFilter, setCategoryFilter] = useState<'all' | 'custom' | 'product'>('all');
   const [bomStatusFilter, setBomStatusFilter] = useState<
@@ -1271,7 +1272,59 @@ export const DesignerDashboard: React.FC = () => {
       });
   }, [workOrdersList, enrichWorkOrder, search]);
 
-  // Planning-routed Work Orders (Only WOs sent to Planning, excluding Dispatched)
+  // Helper to extract planned material lines from a Work Order BOM
+  const extractMaterialPlanLines = useCallback((wo: any) => {
+    let rawBom: any[] = [];
+    try {
+      rawBom = typeof wo.bom === 'string' ? JSON.parse(wo.bom || '[]') : (Array.isArray(wo.bom) ? wo.bom : []);
+    } catch {
+      rawBom = [];
+    }
+    const lines: any[] = [];
+    const isStructured = Array.isArray(rawBom) && rawBom.some((b: any) => b && (Array.isArray(b.allMaterials) || Array.isArray(b.autoMats) || Array.isArray(b.manualMats)));
+    if (isStructured) {
+      rawBom.forEach((b: any, bIdx: number) => {
+        const partTitle = b.title || b.partName || `Part ${bIdx + 1}`;
+        const mats = Array.isArray(b.allMaterials) && b.allMaterials.length > 0
+          ? b.allMaterials
+          : [...(b.autoMats || []), ...(b.manualMats || [])];
+        mats.forEach((m: any) => {
+          const name = String(m?.material || m?.name || '').trim();
+          if (!name) return;
+          lines.push({
+            partTitle,
+            material: name,
+            profile: m.profile || 'Raw Stock',
+            spec: m.rawSpec || m.spec || m.notes || '',
+            qty: Number(m.qty || 1),
+            unit: m.unit || m.uom || 'pcs',
+            storesStatus: m.storesStatus || (m.mrNo || m.substituteRequest?.mrNo ? 'MR Raised' : 'Pending'),
+            mrNo: m.mrNo || m.substituteRequest?.mrNo || null,
+            mrQty: m.mrQty || null,
+          });
+        });
+      });
+    } else if (Array.isArray(rawBom)) {
+      rawBom.forEach((b: any) => {
+        const name = String(b?.material || b?.name || '').trim();
+        if (!name) return;
+        lines.push({
+          partTitle: b.partTitle || 'General',
+          material: name,
+          profile: b.profile || 'Raw Stock',
+          spec: b.rawSpec || b.spec || b.notes || '',
+          qty: Number(b.qty || 1),
+          unit: b.unit || b.uom || 'pcs',
+          storesStatus: b.storesStatus || (b.mrNo || b.substituteRequest?.mrNo ? 'MR Raised' : 'Pending'),
+          mrNo: b.mrNo || b.substituteRequest?.mrNo || null,
+          mrQty: b.mrQty || null,
+        });
+      });
+    }
+    return lines;
+  }, []);
+
+  // Planning-routed Work Orders (Appears ONLY after Stores MR is raised or Stores confirms materials)
   const planningQueueWorkOrders = useMemo(() => {
     return workOrdersList
       .filter((wo: any) => {
@@ -1286,6 +1339,16 @@ export const DesignerDashboard: React.FC = () => {
           Number(wo.dispatchedQty || 0) >= Math.max(1, Number(wo.jobQty || 1)) ||
           ['dispatched', 'fully dispatched', 'closed', 'cancelled'].includes(st);
         if (isDispatched) return false;
+
+        // Gate: must have MR raised (or Stores confirmation of all materials) before showing to Planner
+        const readyForPlanner = Boolean(
+          wo.mrRaised ||
+          wo.storesConfirmed ||
+          wo.materialStatus === 'Purchase MR Raised' ||
+          wo.storesPlanStatus === 'MR Raised' ||
+          wo.storesPlanStatus === 'Confirmed'
+        );
+        if (!readyForPlanner) return false;
 
         if (!search.trim()) return true;
         const q = search.trim().toLowerCase();
@@ -1302,15 +1365,19 @@ export const DesignerDashboard: React.FC = () => {
         try {
           atts = typeof wo.attachments === 'string' ? JSON.parse(wo.attachments || '[]') : (Array.isArray(wo.attachments) ? wo.attachments : []);
         } catch { atts = []; }
+        const materialLines = extractMaterialPlanLines(wo);
+        const mrNumbers = Array.from(new Set(materialLines.map((l: any) => l.mrNo).filter(Boolean)));
         return {
           ...enriched,
           woAttachments: atts,
+          materialLines,
+          mrNumbers,
           hasDrawings: Boolean(wo.drawingsUploaded) || atts.length > 0,
           hasMaterialPlan: Boolean(wo.materialPlanned || wo.bomSubmitted),
           hasWorkflowPlan: Boolean(wo.workflowPlanned || wo.bomSubmitted),
         };
       });
-  }, [workOrdersList, enrichWorkOrder, search]);
+  }, [workOrdersList, enrichWorkOrder, extractMaterialPlanLines, search]);
 
   const openDrawingModal = (wo: any) => {
     let atts: any[] = [];
@@ -1486,9 +1553,9 @@ export const DesignerDashboard: React.FC = () => {
           {planningQueueWorkOrders.length === 0 ? (
             <GlassCard className="p-12 text-center rounded-xl border border-theme-subtle">
               <FileText size={32} className="mx-auto mb-2 opacity-30 text-muted" />
-              <p className="text-sm font-semibold text-primary">No Work Orders in Planning Queue</p>
+              <p className="text-sm font-semibold text-primary">No Work Orders Ready for Planning Yet</p>
               <p className="text-xs text-muted mt-1">
-                Work Orders routed to <strong>Planning</strong> when created will appear here for Drawing Upload, Material Planning, and Workflow Planning.
+                Work Orders appear here once <strong>Material Planning</strong> is completed and <strong>Stores</strong> has confirmed stock or raised an <strong>MR</strong> for missing materials.
               </p>
             </GlassCard>
           ) : (
@@ -1524,6 +1591,17 @@ export const DesignerDashboard: React.FC = () => {
                           2. Materials: {wo.hasMaterialPlan ? 'Planned ✓' : 'Pending'}
                         </span>
                         <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                          wo.mrNumbers?.length > 0 || wo.mrRaised
+                            ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30'
+                            : 'bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/30'
+                        }`}>
+                          {wo.mrNumbers?.length > 0
+                            ? `MR Raised: ${wo.mrNumbers.join(', ')}`
+                            : wo.mrRaised
+                            ? 'Stores: MR Raised ✓'
+                            : 'Stores: All In Stock ✓'}
+                        </span>
+                        <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${
                           wo.hasWorkflowPlan
                             ? 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border-indigo-500/30'
                             : 'bg-surface2 text-muted border-theme-subtle'
@@ -1539,11 +1617,26 @@ export const DesignerDashboard: React.FC = () => {
                         <p className="text-xs text-secondary mt-0.5">
                           {wo.customerCompany || wo.customerName || 'Customer'} &middot; Batch Qty:{' '}
                           <strong className="font-mono text-primary">{wo.jobQty || 1} pcs</strong>
+                          {wo.materialLines?.length > 0 && (
+                            <span className="ml-2 text-emerald-600 dark:text-emerald-400 font-semibold">
+                              &middot; {wo.materialLines.length} Planned Material(s)
+                            </span>
+                          )}
                         </p>
                       </div>
                     </div>
 
                     <div className="flex items-center gap-2 flex-wrap shrink-0">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        icon={Eye}
+                        onClick={() => setMaterialPlanModalWo(wo)}
+                        className="text-xs font-bold border-emerald-500/40 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10"
+                      >
+                        View Material Plan ({wo.materialLines?.length || 0})
+                      </Button>
+
                       <Button
                         variant="outline"
                         size="sm"
@@ -1559,9 +1652,9 @@ export const DesignerDashboard: React.FC = () => {
                         size="sm"
                         icon={Layers}
                         onClick={() => navigate(`/production/work-orders/${wo.id}/material-plan`)}
-                        className="text-xs font-bold border-emerald-500/40 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10"
+                        className="text-xs font-bold border-theme-subtle text-secondary hover:bg-surface2"
                       >
-                        {wo.hasMaterialPlan ? 'Edit Material Plan' : 'Plan Materials'}
+                        Edit Materials
                       </Button>
 
                       <Button
@@ -3880,6 +3973,110 @@ export const DesignerDashboard: React.FC = () => {
                 className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
               >
                 Save Drawings &amp; Plan Materials
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Planned Material Plan Modal for Planner */}
+      <Modal
+        isOpen={Boolean(materialPlanModalWo)}
+        onClose={() => setMaterialPlanModalWo(null)}
+        title={`Planned Material Plan — ${materialPlanModalWo?.orderNo || materialPlanModalWo?.id || ''}`}
+        size="xl"
+      >
+        {materialPlanModalWo && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-lg bg-surface2/60 border border-theme-subtle text-xs">
+              <div>
+                <div className="font-bold text-primary text-sm">{materialPlanModalWo.title || 'Work Order'}</div>
+                <div className="text-secondary mt-0.5">
+                  {materialPlanModalWo.customerCompany || materialPlanModalWo.customerName || 'Customer'} &middot; Batch:{' '}
+                  <strong className="font-mono text-primary">{materialPlanModalWo.jobQty || 1} pcs</strong>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                  materialPlanModalWo.mrRaised
+                    ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30'
+                    : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
+                }`}>
+                  {materialPlanModalWo.mrRaised ? 'Stores: MR Raised ✓' : 'Stores: Confirmed In Stock ✓'}
+                </span>
+              </div>
+            </div>
+
+            {(!materialPlanModalWo.materialLines || materialPlanModalWo.materialLines.length === 0) ? (
+              <div className="p-8 text-center text-xs text-muted border border-dashed border-theme-subtle rounded-lg">
+                No material lines found in this Work Order&apos;s BOM.
+              </div>
+            ) : (
+              <div className="overflow-x-auto border border-theme-subtle rounded-lg">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="bg-surface2/70 border-b border-theme-subtle text-left text-muted font-bold">
+                      <th className="py-2 px-3">#</th>
+                      <th className="py-2 px-3">Part</th>
+                      <th className="py-2 px-3">Material</th>
+                      <th className="py-2 px-3">Profile / Spec</th>
+                      <th className="py-2 px-3 text-right">Required Qty</th>
+                      <th className="py-2 px-3 text-center">Stores / MR Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-theme-subtle">
+                    {materialPlanModalWo.materialLines.map((line: any, idx: number) => (
+                      <tr key={idx} className="hover:bg-surface2/30">
+                        <td className="py-2 px-3 font-mono text-muted">{idx + 1}</td>
+                        <td className="py-2 px-3 font-medium text-secondary">{line.partTitle}</td>
+                        <td className="py-2 px-3 font-bold text-primary">{line.material}</td>
+                        <td className="py-2 px-3 font-mono text-secondary">
+                          {line.profile}{line.spec ? ` · ${line.spec}` : ''}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono font-bold text-primary">
+                          {line.qty} {line.unit}
+                        </td>
+                        <td className="py-2 px-3 text-center">
+                          {line.storesStatus === 'MR Raised' || line.mrNo ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-mono font-bold text-[10.5px]">
+                              MR Raised: {line.mrNo || 'MR'}
+                            </span>
+                          ) : line.storesStatus === 'Confirmed In Stock' ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 font-bold text-[10.5px]">
+                              <CheckCircle2 size={11} /> Confirmed In Stock
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded bg-surface2 text-muted border border-theme-subtle text-[10.5px]">
+                              {line.storesStatus || 'Pending'}
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-theme-subtle">
+              <Button
+                variant="outline"
+                size="sm"
+                icon={Layers}
+                onClick={() => {
+                  const woId = materialPlanModalWo.id;
+                  setMaterialPlanModalWo(null);
+                  navigate(`/production/work-orders/${woId}/material-plan`);
+                }}
+              >
+                Open Full Material Plan
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => setMaterialPlanModalWo(null)}
+              >
+                Close
               </Button>
             </div>
           </div>

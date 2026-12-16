@@ -2021,6 +2021,10 @@ async function runDatabaseSync() {
     "ALTER TABLE work_orders ADD COLUMN drawingsUploaded TINYINT(1) DEFAULT 0",
     "ALTER TABLE work_orders ADD COLUMN drawingsUploadedAt DATETIME DEFAULT NULL",
     "ALTER TABLE work_orders ADD COLUMN drawingsUploadedBy VARCHAR(150) DEFAULT NULL",
+    "ALTER TABLE work_orders ADD COLUMN storesConfirmed TINYINT(1) DEFAULT 0",
+    "ALTER TABLE work_orders ADD COLUMN storesConfirmedAt DATETIME DEFAULT NULL",
+    "ALTER TABLE work_orders ADD COLUMN storesConfirmedBy VARCHAR(150) DEFAULT NULL",
+    "ALTER TABLE work_orders ADD COLUMN storesPlanStatus VARCHAR(60) DEFAULT NULL",
     "ALTER TABLE finished_goods_orders ADD COLUMN dispatchedQty INT DEFAULT 0",
     "ALTER TABLE finished_goods_orders ADD COLUMN dispatches LONGTEXT DEFAULT NULL",
     "ALTER TABLE finished_goods_orders ADD COLUMN soChangeInfo LONGTEXT DEFAULT NULL",
@@ -21796,6 +21800,18 @@ app.get('/api/production/work-orders', async (req, res) => {
       const matPlanned = Boolean(wo.materialPlanned === 1 || wo.materialPlanned === true || wo.bomSubmitted === 1 || wo.bomSubmitted === true);
       const wfPlanned = Boolean(wo.workflowPlanned === 1 || wo.workflowPlanned === true || wo.bomSubmitted === 1 || wo.bomSubmitted === true);
       const drwUploaded = Boolean(wo.drawingsUploaded === 1 || wo.drawingsUploaded === true);
+      const storesConf = Boolean(wo.storesConfirmed === 1 || wo.storesConfirmed === true);
+      const hasBomMr = Array.isArray(bomItems) && bomItems.some((b: any) =>
+        b?.mrNo || b?.storesStatus === 'MR Raised' || b?.substituteRequest?.mrNo ||
+        (Array.isArray(b?.allMaterials) && b.allMaterials.some((m: any) => m?.mrNo || m?.storesStatus === 'MR Raised')) ||
+        (Array.isArray(b?.autoMats) && b.autoMats.some((m: any) => m?.mrNo || m?.storesStatus === 'MR Raised')) ||
+        (Array.isArray(b?.manualMats) && b.manualMats.some((m: any) => m?.mrNo || m?.storesStatus === 'MR Raised'))
+      );
+      const mrRaisedFlag = Boolean(
+        hasBomMr ||
+        wo.materialStatus === 'Purchase MR Raised' ||
+        wo.storesPlanStatus === 'MR Raised'
+      );
       const resolvedSalesOrderStatus =
         (wo.salesOrderNo && soStatusMap[wo.salesOrderNo]) ||
         (wo.orderNo && soStatusMap[wo.orderNo]) ||
@@ -21815,6 +21831,11 @@ app.get('/api/production/work-orders', async (req, res) => {
         drawingsUploaded: drwUploaded,
         drawingsUploadedAt: wo.drawingsUploadedAt || null,
         drawingsUploadedBy: wo.drawingsUploadedBy || null,
+        storesConfirmed: storesConf,
+        storesConfirmedAt: wo.storesConfirmedAt || null,
+        storesConfirmedBy: wo.storesConfirmedBy || null,
+        storesPlanStatus: wo.storesPlanStatus || (storesConf ? (mrRaisedFlag ? 'MR Raised' : 'Confirmed') : matPlanned ? 'Pending Stores' : null),
+        mrRaised: mrRaisedFlag,
         isFullyDispatched,
         bomSubmitted: Boolean(wo.bomSubmitted === 1 || wo.bomSubmitted === true || (matPlanned && wfPlanned)),
         qcReadyForFloor: Boolean(wo.qcReadyForFloor === 1 || wo.qcReadyForFloor === true),
@@ -22075,6 +22096,18 @@ app.get('/api/production/work-orders/:id', async (req, res) => {
     const matPlannedOne = Boolean(wo.materialPlanned === 1 || wo.materialPlanned === true || wo.bomSubmitted === 1 || wo.bomSubmitted === true);
     const wfPlannedOne = Boolean(wo.workflowPlanned === 1 || wo.workflowPlanned === true || wo.bomSubmitted === 1 || wo.bomSubmitted === true);
     const drwUploadedOne = Boolean(wo.drawingsUploaded === 1 || wo.drawingsUploaded === true);
+    const storesConfOne = Boolean(wo.storesConfirmed === 1 || wo.storesConfirmed === true);
+    const hasBomMrOne = Array.isArray(parsedBom) && parsedBom.some((b: any) =>
+      b?.mrNo || b?.storesStatus === 'MR Raised' || b?.substituteRequest?.mrNo ||
+      (Array.isArray(b?.allMaterials) && b.allMaterials.some((m: any) => m?.mrNo || m?.storesStatus === 'MR Raised')) ||
+      (Array.isArray(b?.autoMats) && b.autoMats.some((m: any) => m?.mrNo || m?.storesStatus === 'MR Raised')) ||
+      (Array.isArray(b?.manualMats) && b.manualMats.some((m: any) => m?.mrNo || m?.storesStatus === 'MR Raised'))
+    );
+    const mrRaisedOne = Boolean(
+      hasBomMrOne ||
+      wo.materialStatus === 'Purchase MR Raised' ||
+      wo.storesPlanStatus === 'MR Raised'
+    );
 
     res.json({
       ...wo,
@@ -22088,6 +22121,11 @@ app.get('/api/production/work-orders/:id', async (req, res) => {
       drawingsUploaded: drwUploadedOne,
       drawingsUploadedAt: wo.drawingsUploadedAt || null,
       drawingsUploadedBy: wo.drawingsUploadedBy || null,
+      storesConfirmed: storesConfOne,
+      storesConfirmedAt: wo.storesConfirmedAt || null,
+      storesConfirmedBy: wo.storesConfirmedBy || null,
+      storesPlanStatus: wo.storesPlanStatus || (storesConfOne ? (mrRaisedOne ? 'MR Raised' : 'Confirmed') : matPlannedOne ? 'Pending Stores' : null),
+      mrRaised: mrRaisedOne,
       bomSubmitted: Boolean(wo.bomSubmitted === 1 || wo.bomSubmitted === true || (matPlannedOne && wfPlannedOne)),
       bomSubmittedAt: wo.bomSubmittedAt || null,
       bomSubmittedBy: wo.bomSubmittedBy || null,
@@ -23124,7 +23162,7 @@ app.post('/api/production/work-orders/:id/adjust-full-bom', async (req, res) => 
     // Save to database and update scope-specific planning flags (materialPlanned, workflowPlanned, bomSubmitted)
     const bomJson = JSON.stringify(processedBoms);
     const matSql = effectiveScope === 'material' || effectiveScope === 'all'
-      ? 'materialPlanned = 1, materialPlannedAt = NOW(), materialPlannedBy = ?,'
+      ? "materialPlanned = 1, materialPlannedAt = NOW(), materialPlannedBy = ?, storesPlanStatus = COALESCE(NULLIF(storesPlanStatus, ''), 'Pending Stores'),"
       : '';
     const wfSql = effectiveScope === 'workflow' || effectiveScope === 'all'
       ? 'workflowPlanned = 1, workflowPlannedAt = NOW(), workflowPlannedBy = ?,'
@@ -23499,6 +23537,257 @@ app.post('/api/production/work-orders/:id/create-mr-shortage', async (req, res) 
     res.json({ success: true, mrId, mrNo, bom: bomItems });
   } catch (error: any) {
     console.error('Error creating MR for shortage:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Stores Confirmation of Material Plan (Confirm In Stock or Raise MR & Confirm)
+app.post('/api/production/work-orders/:id/stores-confirm-material', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const {
+      action,
+      partIndex,
+      matId,
+      bomIndex,
+      materialName,
+      itemId,
+      qty,
+      unit,
+      unitCost,
+      confirmedBy,
+      notes,
+      priority,
+    } = req.body;
+
+    const [wos]: any = await db.query('SELECT * FROM work_orders WHERE id = ?', [id]);
+    if (!wos.length) return res.status(404).json({ error: 'Work order not found' });
+    const wo = wos[0];
+
+    let bomItems: any[] = [];
+    try {
+      bomItems = typeof wo.bom === 'string' ? JSON.parse(wo.bom || '[]') : (Array.isArray(wo.bom) ? wo.bom : []);
+    } catch {
+      bomItems = [];
+    }
+
+    const actor = confirmedBy || 'Storekeeper';
+    const nowIso = new Date().toISOString();
+    let createdMrId: string | null = null;
+    let createdMrNo: string | null = null;
+    let targetMatName = String(materialName || '').trim();
+
+    const isStructuredBom = Array.isArray(bomItems) && bomItems.some(
+      (b: any) => b && (Array.isArray(b.allMaterials) || Array.isArray(b.autoMats) || Array.isArray(b.manualMats))
+    );
+
+    const applyLineStatus = (line: any, statusVal: 'Confirmed In Stock' | 'MR Raised', mrInfo?: { mrId: string; mrNo: string; mrQty: number }) => {
+      if (!line || typeof line !== 'object') return line;
+      line.storesStatus = statusVal;
+      line.storesConfirmedBy = actor;
+      line.storesConfirmedAt = nowIso;
+      if (mrInfo) {
+        line.mrId = mrInfo.mrId;
+        line.mrNo = mrInfo.mrNo;
+        line.mrQty = mrInfo.mrQty;
+      }
+      return line;
+    };
+
+    const matchesLine = (line: any) => {
+      if (!line || typeof line !== 'object') return false;
+      if (matId && line.id && String(line.id) === String(matId)) return true;
+      if (targetMatName && String(line.material || line.name || '').trim().toLowerCase() === targetMatName.toLowerCase()) return true;
+      return false;
+    };
+
+    let mrInfo: { mrId: string; mrNo: string; mrQty: number } | undefined;
+
+    if (action === 'raise_mr') {
+      const mrQty = Math.max(0.01, Number(qty || 1));
+      const mrId = 'MR-' + Date.now().toString().slice(-6) + '-' + Math.random().toString(36).slice(2, 4).toUpperCase();
+      const mrNo = `MR-${new Date().getFullYear()}-${Date.now().toString().slice(-4)}`;
+      const matLabel = targetMatName || 'Raw Material';
+
+      const mrItems = [
+        {
+          id: 'MRI-1',
+          materialName: matLabel,
+          inventoryId: itemId || null,
+          description: `Stores MR for Work Order ${wo.orderNo || id} (${wo.title || ''})`,
+          qty: mrQty,
+          uom: unit || 'pcs',
+          estimatedUnitCost: Number(unitCost || 0),
+          estimatedTotal: mrQty * Number(unitCost || 0),
+          requiredDate: wo.plannedStartDate || new Date().toISOString().slice(0, 10)
+        }
+      ];
+
+      const mrData = {
+        id: mrId,
+        mrNo,
+        department: 'Stores',
+        priority: priority || wo.priority || 'High',
+        status: 'Pending',
+        workOrderNo: wo.orderNo || id,
+        workOrderNos: JSON.stringify([wo.orderNo || id]),
+        items: JSON.stringify(mrItems),
+        requestedBy: actor,
+        notes: notes || `Stores Material Requisition for Work Order ${wo.orderNo || id} (${matLabel})`,
+        createdAt: new Date().toISOString().slice(0, 19).replace('T', ' '),
+        updatedAt: new Date().toISOString().slice(0, 19).replace('T', ' ')
+      };
+
+      await db.query('INSERT INTO material_requests SET ?', mrData);
+      createdMrId = mrId;
+      createdMrNo = mrNo;
+      mrInfo = { mrId, mrNo, mrQty };
+    }
+
+    if (action === 'confirm_plan') {
+      if (isStructuredBom) {
+        bomItems.forEach((b: any) => {
+          ['autoMats', 'manualMats', 'allMaterials'].forEach((key) => {
+            if (Array.isArray(b[key])) {
+              b[key].forEach((m: any) => {
+                if (!m.storesStatus || m.storesStatus === 'Pending') {
+                  applyLineStatus(m, 'Confirmed In Stock');
+                }
+              });
+            }
+          });
+        });
+      } else {
+        bomItems.forEach((b: any) => {
+          if (!b.storesStatus || b.storesStatus === 'Pending') {
+            applyLineStatus(b, 'Confirmed In Stock');
+          }
+        });
+      }
+    } else if (action === 'confirm_stock' || action === 'raise_mr') {
+      const targetStatus = action === 'raise_mr' ? 'MR Raised' : 'Confirmed In Stock';
+      if (isStructuredBom) {
+        let updated = false;
+        bomItems.forEach((b: any, bIdx: number) => {
+          if (partIndex !== undefined && partIndex !== null && Number(partIndex) !== bIdx) return;
+          ['autoMats', 'manualMats', 'allMaterials'].forEach((key) => {
+            if (Array.isArray(b[key])) {
+              b[key].forEach((m: any) => {
+                if (matchesLine(m)) {
+                  applyLineStatus(m, targetStatus, mrInfo);
+                  updated = true;
+                }
+              });
+            }
+          });
+        });
+        if (!updated && targetMatName) {
+          bomItems.forEach((b: any) => {
+            ['autoMats', 'manualMats', 'allMaterials'].forEach((key) => {
+              if (Array.isArray(b[key])) {
+                b[key].forEach((m: any) => {
+                  if (matchesLine(m)) {
+                    applyLineStatus(m, targetStatus, mrInfo);
+                  }
+                });
+              }
+            });
+          });
+        }
+      } else {
+        if (bomIndex !== undefined && bomIndex !== null && bomItems[Number(bomIndex)]) {
+          applyLineStatus(bomItems[Number(bomIndex)], targetStatus, mrInfo);
+        } else {
+          bomItems.forEach((b: any) => {
+            if (matchesLine(b)) applyLineStatus(b, targetStatus, mrInfo);
+          });
+        }
+      }
+    }
+
+    // Evaluate overall stores confirmation across all BOM material lines
+    const allLines: any[] = [];
+    if (isStructuredBom) {
+      bomItems.forEach((b: any) => {
+        const list = Array.isArray(b.allMaterials) && b.allMaterials.length > 0
+          ? b.allMaterials
+          : [...(b.autoMats || []), ...(b.manualMats || [])];
+        list.forEach((m: any) => {
+          if (m && String(m.material || m.name || '').trim()) allLines.push(m);
+        });
+      });
+    } else {
+      bomItems.forEach((b: any) => {
+        if (b && String(b.material || b.name || '').trim()) allLines.push(b);
+      });
+    }
+
+    const totalLines = allLines.length;
+    const handledLines = allLines.filter((l: any) => l.storesStatus === 'Confirmed In Stock' || l.storesStatus === 'MR Raised').length;
+    const anyMr = allLines.some((l: any) => l.storesStatus === 'MR Raised' || Boolean(l.mrNo));
+    const allHandled = totalLines > 0 && handledLines >= totalLines;
+    const finalStoresConfirmed = action === 'confirm_plan' ? true : allHandled;
+    const finalStoresPlanStatus = finalStoresConfirmed
+      ? (anyMr ? 'MR Raised' : 'Confirmed')
+      : (anyMr ? 'MR Raised (Partial)' : handledLines > 0 ? 'In Progress' : 'Pending Stores');
+
+    const matStatusUpdate = anyMr ? 'Purchase MR Raised' : finalStoresConfirmed ? 'In Stock (Confirmed)' : (wo.materialStatus || null);
+    const alertUpdate = createdMrNo
+      ? `Stores raised MR ${createdMrNo} for ${targetMatName || 'material'}`
+      : finalStoresConfirmed
+      ? `Stores confirmed all materials for ${wo.orderNo || id}`
+      : (wo.materialAlert || null);
+
+    try {
+      await db.query(
+        `UPDATE work_orders
+         SET bom = ?,
+             storesConfirmed = ?,
+             storesConfirmedAt = CASE WHEN ? = 1 THEN COALESCE(storesConfirmedAt, NOW()) ELSE storesConfirmedAt END,
+             storesConfirmedBy = CASE WHEN ? = 1 THEN ? ELSE storesConfirmedBy END,
+             storesPlanStatus = ?,
+             materialStatus = COALESCE(?, materialStatus),
+             materialAlert = COALESCE(?, materialAlert),
+             updatedAt = NOW()
+         WHERE id = ?`,
+        [
+          JSON.stringify(bomItems),
+          finalStoresConfirmed ? 1 : 0,
+          finalStoresConfirmed ? 1 : 0,
+          finalStoresConfirmed ? 1 : 0,
+          actor,
+          finalStoresPlanStatus,
+          matStatusUpdate,
+          alertUpdate,
+          id
+        ]
+      );
+    } catch {
+      const healCols = [
+        "ALTER TABLE work_orders ADD COLUMN storesConfirmed TINYINT(1) DEFAULT 0",
+        "ALTER TABLE work_orders ADD COLUMN storesConfirmedAt DATETIME DEFAULT NULL",
+        "ALTER TABLE work_orders ADD COLUMN storesConfirmedBy VARCHAR(150) DEFAULT NULL",
+        "ALTER TABLE work_orders ADD COLUMN storesPlanStatus VARCHAR(60) DEFAULT NULL",
+      ];
+      for (const hq of healCols) { try { await db.query(hq); } catch {} }
+      await db.query(
+        `UPDATE work_orders
+         SET bom = ?, storesConfirmed = ?, storesPlanStatus = ?, updatedAt = NOW()
+         WHERE id = ?`,
+        [JSON.stringify(bomItems), finalStoresConfirmed ? 1 : 0, finalStoresPlanStatus, id]
+      );
+    }
+
+    res.json({
+      success: true,
+      mrId: createdMrId,
+      mrNo: createdMrNo,
+      storesConfirmed: finalStoresConfirmed,
+      storesPlanStatus: finalStoresPlanStatus,
+      bom: bomItems
+    });
+  } catch (error: any) {
+    console.error('Error confirming material in stores:', error);
     res.status(500).json({ error: error.message });
   }
 });

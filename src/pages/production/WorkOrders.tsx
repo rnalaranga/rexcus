@@ -577,6 +577,15 @@ export const WorkOrders: React.FC = () => {
                 Mat ✓
               </span>
             )}
+            {row.materialPlanned && (
+              <span className={`text-[9px] font-semibold px-1 py-0.2 border ${
+                row.storesConfirmed
+                  ? 'bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/20'
+                  : 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20'
+              }`}>
+                {row.mrRaised ? 'MR Raised ✓' : row.storesConfirmed ? 'Stores ✓' : 'Pending Stores'}
+              </span>
+            )}
             {row.workflowPlanned && (
               <span className="text-[9px] font-semibold px-1 py-0.2 bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20">
                 Flow ✓
@@ -805,6 +814,7 @@ export const WorkOrders: React.FC = () => {
             {/* Clean Segmented Plan Controls */}
             {(() => {
               const isLockedByFinance = isWoPendingFinanceApproval(row)
+              const isWorkflowLocked = isLockedByFinance || !row.materialPlanned
               return (
             <div className="inline-flex items-center rounded-md border border-theme-subtle bg-surface overflow-hidden shadow-2xs">
               <button
@@ -820,30 +830,36 @@ export const WorkOrders: React.FC = () => {
                     ? 'opacity-45 cursor-not-allowed text-muted'
                     : row.materialPlanned
                     ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 cursor-pointer'
-                    : 'text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 cursor-pointer'
+                    : 'bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer'
                 }`}
-                title={isLockedByFinance ? 'Locked until Finance approves Sales Order' : 'Material Planning (BOM, Stock, Reserved & Inline MR)'}
+                title={isLockedByFinance ? 'Locked until Finance approves Sales Order' : 'Step 1: Material Planning (Add & plan materials, then send to Stores)'}
               >
                 <Layers size={12} />
-                <span>Material</span>
+                <span>Material Plan</span>
                 {row.materialPlanned && <CheckCircle2 size={11} className="text-emerald-500" />}
               </button>
               <button
                 type="button"
-                disabled={isLockedByFinance}
+                disabled={isWorkflowLocked}
                 onClick={() => {
-                  if (isLockedByFinance) return
+                  if (isWorkflowLocked) return
                   setOpenActionWoId(null)
                   navigate(`/production/work-orders/${row.id}/workflow-plan`)
                 }}
                 className={`h-7 px-2.5 text-[11px] font-bold flex items-center gap-1 transition-colors ${
-                  isLockedByFinance
+                  isWorkflowLocked
                     ? 'opacity-45 cursor-not-allowed text-muted'
                     : row.workflowPlanned
                     ? 'bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/20 cursor-pointer'
                     : 'text-indigo-600 dark:text-indigo-400 hover:bg-indigo-500/10 cursor-pointer'
                 }`}
-                title={isLockedByFinance ? 'Locked until Finance approves Sales Order' : 'Workflow Planning (MS Project Gantt Schedule)'}
+                title={
+                  isLockedByFinance
+                    ? 'Locked until Finance approves Sales Order'
+                    : !row.materialPlanned
+                    ? 'Complete Material Plan first before planning Workflow'
+                    : 'Step 2: Workflow Planning (MS Project Gantt Schedule)'
+                }
               >
                 <GitBranch size={12} />
                 <span>Workflow</span>
@@ -920,10 +936,20 @@ export const WorkOrders: React.FC = () => {
                     </button>
                     <button
                       type="button"
-                      onClick={() => { setOpenActionWoId(null); navigate(`/production/work-orders/${row.id}/workflow-plan`) }}
-                      className="w-full px-3 py-1.5 text-xs flex items-center gap-2 hover:bg-surface2 text-primary font-medium"
+                      disabled={!row.materialPlanned}
+                      onClick={() => {
+                        if (!row.materialPlanned) return
+                        setOpenActionWoId(null)
+                        navigate(`/production/work-orders/${row.id}/workflow-plan`)
+                      }}
+                      className={`w-full px-3 py-1.5 text-xs flex items-center gap-2 font-medium ${
+                        row.materialPlanned
+                          ? 'hover:bg-surface2 text-primary'
+                          : 'opacity-45 cursor-not-allowed text-muted'
+                      }`}
                     >
                       <GitBranch size={13} className="text-indigo-500" /> Workflow Planning (Gantt)
+                      {!row.materialPlanned && <span className="ml-auto text-[10px] text-amber-500">Mat. first</span>}
                     </button>
 
                     <div className="my-1 border-t border-theme-subtle/70" />
