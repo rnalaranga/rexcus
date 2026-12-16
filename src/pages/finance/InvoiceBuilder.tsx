@@ -1274,7 +1274,15 @@ export const InvoiceBuilder: React.FC = () => {
                                (paramQuoteId && inv.quotationNo === paramQuoteId);
             return matchOrder || matchQuote;
           })
-          .reduce((sum: number, inv: any) => sum + Number(inv.advanceDeducted || 0), 0);
+          .reduce((sum: number, inv: any) => {
+            const invTotal = Number(inv.total || inv.amount || 0);
+            const advDed = Number(inv.advanceDeducted || 0);
+            const paid = Number(inv.paidAmount || 0);
+            const usedOnInv = advDed > 0
+              ? (invTotal > 0 ? Math.min(invTotal, advDed) : advDed)
+              : (paid > 0 ? (invTotal > 0 ? Math.min(invTotal, paid) : paid) : 0);
+            return sum + usedOnInv;
+          }, 0);
         setAlreadyUsedAdvance(usedSum);
       })
       .catch(() => {});
