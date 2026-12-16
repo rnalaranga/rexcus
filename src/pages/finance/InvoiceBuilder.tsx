@@ -1256,20 +1256,35 @@ export const InvoiceBuilder: React.FC = () => {
         if (matchedPi) {
           setLinkedProformaInvoice(matchedPi);
         }
+        const usedSum = invs
+          .filter((inv: any) => {
+            const isProf = Boolean(
+              inv.isProforma ||
+              inv.invoiceType === 'proforma' ||
+              inv.status === 'proforma' ||
+              String(inv.id || inv.invoiceNo || '').startsWith('PI-')
+            );
+            if (isProf) return false;
+            const st = String(inv.status || '').toLowerCase();
+            if (st === 'void' || st === 'cancelled' || st === 'canceled' || st === 'draft') return false;
+            if (originalInvoiceId && (inv.id === originalInvoiceId || inv.invoiceNo === originalInvoiceId)) return false;
+            const matchOrder = (oNo && (inv.orderNo === oNo || inv.orderId === oNo)) ||
+                               (paramOrderId && (inv.orderId === paramOrderId || inv.orderNo === paramOrderId));
+            const matchQuote = (qNo && inv.quotationNo === qNo) ||
+                               (paramQuoteId && inv.quotationNo === paramQuoteId);
+            return matchOrder || matchQuote;
+          })
+          .reduce((sum: number, inv: any) => sum + Number(inv.advanceDeducted || 0), 0);
+        setAlreadyUsedAdvance(usedSum);
       })
       .catch(() => {});
-  }, [quotationNo, orderNo, paramQuoteId, paramOrderId]);
+  }, [quotationNo, orderNo, paramQuoteId, paramOrderId, originalInvoiceId]);
 
   useEffect(() => {
     refreshAdvanceReceipts();
   }, [refreshAdvanceReceipts]);
 
-  const advanceDeducted = useMemo(() => {
-    const receiptsSum = advanceReceipts.reduce((sum, r) => sum + Number(r.amount || 0), 0);
-    const proformaPaid = Number(linkedProformaInvoice?.paidAmount || 0);
-    const orderPaid = Number(loadedOrderPaidAmount || 0);
-    return Math.max(receiptsSum, proformaPaid, orderPaid);
-  }, [advanceReceipts, linkedProformaInvoice, loadedOrderPaidAmount]);
+  const [alreadyUsedAdvance, setAlreadyUsedAdvance] = useState(0);
 
   const receiptNos = useMemo(() => {
     const nos = advanceReceipts.map(r => r.receiptNo).filter(Boolean);
@@ -1674,6 +1689,15 @@ export const InvoiceBuilder: React.FC = () => {
   }
   
   const total = isTaxInclusive ? netGross : (subtotal + taxAmount);
+
+  const advanceDeducted = useMemo(() => {
+    const receiptsSum = advanceReceipts.reduce((sum, r) => sum + Number(r.amount || 0), 0);
+    const proformaPaid = Number(linkedProformaInvoice?.paidAmount || 0);
+    const orderPaid = Number(loadedOrderPaidAmount || 0);
+    const totalAdvance = Math.max(receiptsSum, proformaPaid, orderPaid);
+    const remainingAdvance = Math.max(0, totalAdvance - alreadyUsedAdvance);
+    return total > 0 ? Math.min(total, remainingAdvance) : remainingAdvance;
+  }, [advanceReceipts, linkedProformaInvoice, loadedOrderPaidAmount, alreadyUsedAdvance, total]);
   const isTaxShownSeparately = Boolean(
     taxEnabled && !isVatHidden && (
       (isVatSeparate && (taxBreakdown.tax2Amount > 0 || taxAmount > 0)) ||

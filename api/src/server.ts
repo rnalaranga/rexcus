@@ -11808,11 +11808,11 @@ app.post('/api/purchasing/bills', async (req, res) => {
       }
     }
 
-    // Duplicate Vendor Bill Prevention (same GRN or same normalized Supplier Invoice No)
+    // Duplicate Vendor Bill Prevention (same GRN or same normalized Supplier Invoice No, excluding current bill)
     if (data.grnId) {
       const [dupGrn]: any = await db.query(
-        "SELECT id, invoiceNo FROM supplier_bills WHERE grnId = ? AND (status IS NULL OR LOWER(status) NOT IN ('cancelled', 'canceled', 'void')) LIMIT 1",
-        [data.grnId]
+        "SELECT id, invoiceNo FROM supplier_bills WHERE grnId = ? AND id != ? AND (status IS NULL OR LOWER(status) NOT IN ('cancelled', 'canceled', 'void')) LIMIT 1",
+        [data.grnId, req.params.id]
       );
       if (dupGrn && dupGrn.length > 0) {
         return res.status(409).json({
@@ -11825,8 +11825,8 @@ app.post('/api/purchasing/bills', async (req, res) => {
       const normInv = String(data.invoiceNo).replace(/[\s\-_/]+/g, '').toUpperCase();
       if (normInv) {
         const [supBills]: any = await db.query(
-          "SELECT id, invoiceNo FROM supplier_bills WHERE supplierId = ? AND invoiceNo IS NOT NULL AND invoiceNo != '' AND (status IS NULL OR LOWER(status) NOT IN ('cancelled', 'canceled', 'void'))",
-          [data.supplierId]
+          "SELECT id, invoiceNo FROM supplier_bills WHERE supplierId = ? AND id != ? AND invoiceNo IS NOT NULL AND invoiceNo != '' AND (status IS NULL OR LOWER(status) NOT IN ('cancelled', 'canceled', 'void'))",
+          [data.supplierId, req.params.id]
         );
         const dupInv = (supBills || []).find(
           (b: any) => String(b.invoiceNo || '').replace(/[\s\-_/]+/g, '').toUpperCase() === normInv
@@ -12087,11 +12087,11 @@ app.put('/api/purchasing/bills/:id', async (req, res) => {
       }
     }
 
-    // Duplicate Vendor Bill Prevention (same GRN or same normalized Supplier Invoice No)
+    // Duplicate Vendor Bill Prevention (same GRN or same normalized Supplier Invoice No, excluding current bill)
     if (data.grnId) {
       const [dupGrn]: any = await db.query(
-        "SELECT id, invoiceNo FROM supplier_bills WHERE grnId = ? AND (status IS NULL OR LOWER(status) NOT IN ('cancelled', 'canceled', 'void')) LIMIT 1",
-        [data.grnId]
+        "SELECT id, invoiceNo FROM supplier_bills WHERE grnId = ? AND id != ? AND (status IS NULL OR LOWER(status) NOT IN ('cancelled', 'canceled', 'void')) LIMIT 1",
+        [data.grnId, req.params.id]
       );
       if (dupGrn && dupGrn.length > 0) {
         return res.status(409).json({
@@ -12104,8 +12104,8 @@ app.put('/api/purchasing/bills/:id', async (req, res) => {
       const normInv = String(data.invoiceNo).replace(/[\s\-_/]+/g, '').toUpperCase();
       if (normInv) {
         const [supBills]: any = await db.query(
-          "SELECT id, invoiceNo FROM supplier_bills WHERE supplierId = ? AND invoiceNo IS NOT NULL AND invoiceNo != '' AND (status IS NULL OR LOWER(status) NOT IN ('cancelled', 'canceled', 'void'))",
-          [data.supplierId]
+          "SELECT id, invoiceNo FROM supplier_bills WHERE supplierId = ? AND id != ? AND invoiceNo IS NOT NULL AND invoiceNo != '' AND (status IS NULL OR LOWER(status) NOT IN ('cancelled', 'canceled', 'void'))",
+          [data.supplierId, req.params.id]
         );
         const dupInv = (supBills || []).find(
           (b: any) => String(b.invoiceNo || '').replace(/[\s\-_/]+/g, '').toUpperCase() === normInv
