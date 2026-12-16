@@ -1159,8 +1159,8 @@ export const CreateAdvanceProformaModal: React.FC<Props> = ({
               </span>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              {/* Option: Advance Deposit (No Additional Tax) */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {/* Option 1: No VAT */}
               <div
                 onClick={() => setTaxOption('none')}
                 className={`p-2.5 border rounded-none cursor-pointer transition-all ${
@@ -1170,7 +1170,7 @@ export const CreateAdvanceProformaModal: React.FC<Props> = ({
                 }`}
               >
                 <div className="flex items-center justify-between">
-                  <span className="font-bold text-[11px] text-blue-600 dark:text-blue-400">Advance Deposit</span>
+                  <span className="font-bold text-[11px] text-blue-600 dark:text-blue-400">No VAT</span>
                   <input
                     type="radio"
                     name="taxOpt"
@@ -1179,34 +1179,11 @@ export const CreateAdvanceProformaModal: React.FC<Props> = ({
                     className="text-blue-600"
                   />
                 </div>
-                <p className="font-semibold text-primary mt-1 text-[11px]">No Extra Tax</p>
-                <p className="text-[10px] text-muted">Deposit against quote</p>
+                <p className="font-semibold text-primary mt-1 text-[11px]">No VAT</p>
+                <p className="text-[10px] text-muted">Proforma Invoice (No tax)</p>
               </div>
 
-              {/* Option 1: VAT Absorbed */}
-              <div
-                onClick={() => setTaxOption('opt1')}
-                className={`p-2.5 border rounded-none cursor-pointer transition-all ${
-                  taxOption === 'opt1'
-                    ? 'border-blue-600 bg-blue-500/10 text-primary shadow-xs'
-                    : 'border-theme-subtle bg-surface2/30 hover:bg-surface2 text-secondary'
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-[11px]">VAT Absorbed</span>
-                  <input
-                    type="radio"
-                    name="taxOpt"
-                    checked={taxOption === 'opt1'}
-                    onChange={() => setTaxOption('opt1')}
-                    className="text-blue-600"
-                  />
-                </div>
-                <p className="font-semibold text-primary mt-1 text-[11px]">VAT Absorbed</p>
-                <p className="text-[10px] text-muted">Proforma Invoice</p>
-              </div>
-
-              {/* Option 2: VAT Included */}
+              {/* Option 2: VAT Included (not shown separately on PI) */}
               <div
                 onClick={() => setTaxOption('vat_included')}
                 className={`p-2.5 border rounded-none cursor-pointer transition-all ${
@@ -1225,8 +1202,8 @@ export const CreateAdvanceProformaModal: React.FC<Props> = ({
                     className="text-blue-600"
                   />
                 </div>
-                <p className="font-semibold text-primary mt-1 text-[11px]">VAT 18% Included</p>
-                <p className="text-[10px] text-muted">Proforma Invoice</p>
+                <p className="font-semibold text-primary mt-1 text-[11px]">VAT Included</p>
+                <p className="text-[10px] text-muted">Included, not shown separately</p>
               </div>
 
               {/* Option 3: VAT Separated -> Proforma Tax Invoice */}
@@ -1248,7 +1225,7 @@ export const CreateAdvanceProformaModal: React.FC<Props> = ({
                     className="text-blue-600"
                   />
                 </div>
-                <p className="font-semibold text-primary mt-1 text-[11px]">VAT 18% Separated</p>
+                <p className="font-semibold text-primary mt-1 text-[11px]">VAT Separated (18%)</p>
                 <p className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold">Proforma Tax Invoice</p>
               </div>
             </div>
