@@ -23558,6 +23558,13 @@ app.post('/api/production/work-orders/:id/stores-confirm-material', async (req, 
       confirmedBy,
       notes,
       priority,
+      alternateMaterial,
+      alternateInventoryId,
+      alternateQty,
+      alternateUnit,
+      alternateUnitCost,
+      alternateSpec,
+      alternateReason,
     } = req.body;
 
     const [wos]: any = await db.query('SELECT * FROM work_orders WHERE id = ?', [id]);
@@ -23583,6 +23590,30 @@ app.post('/api/production/work-orders/:id/stores-confirm-material', async (req, 
 
     const applyLineStatus = (line: any, statusVal: 'Confirmed In Stock' | 'MR Raised', mrInfo?: { mrId: string; mrNo: string; mrQty: number }) => {
       if (!line || typeof line !== 'object') return line;
+      if (action === 'alternate' && alternateMaterial) {
+        const origName = line.originalMaterial || line.material || line.name || targetMatName;
+        line.originalMaterial = origName;
+        line.material = String(alternateMaterial).trim();
+        if (alternateInventoryId) line.inventoryId = alternateInventoryId;
+        if (alternateQty !== undefined && Number(alternateQty) > 0) line.qty = Number(alternateQty);
+        if (alternateUnit) line.unit = String(alternateUnit);
+        if (alternateUnitCost !== undefined) {
+          line.unitCost = Number(alternateUnitCost);
+          line.unitPrice = Number(alternateUnitCost);
+        }
+        if (alternateSpec !== undefined) {
+          line.rawSpec = String(alternateSpec);
+          line.spec = String(alternateSpec);
+        }
+        line.isSubstituted = true;
+        line.substitutionDetails = {
+          originalMaterial: origName,
+          newMaterial: line.material,
+          reason: alternateReason || 'Alternate material confirmed by Stores',
+          substitutedBy: actor,
+          substitutedAt: nowIso,
+        };
+      }
       line.storesStatus = statusVal;
       line.storesConfirmedBy = actor;
       line.storesConfirmedAt = nowIso;
@@ -23664,7 +23695,7 @@ app.post('/api/production/work-orders/:id/stores-confirm-material', async (req, 
           }
         });
       }
-    } else if (action === 'confirm_stock' || action === 'raise_mr') {
+    } else if (action === 'confirm_stock' || action === 'raise_mr' || action === 'alternate') {
       const targetStatus = action === 'raise_mr' ? 'MR Raised' : 'Confirmed In Stock';
       if (isStructuredBom) {
         let updated = false;

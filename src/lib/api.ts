@@ -1744,7 +1744,7 @@ export const createMRForShortage = async (woId: string, data: {
 };
 
 export const storesConfirmMaterial = async (woId: string, data: {
-  action: 'confirm_stock' | 'raise_mr' | 'confirm_plan';
+  action: 'confirm_stock' | 'raise_mr' | 'confirm_plan' | 'alternate';
   partIndex?: number;
   matId?: string;
   bomIndex?: number;
@@ -1756,6 +1756,13 @@ export const storesConfirmMaterial = async (woId: string, data: {
   confirmedBy?: string;
   notes?: string;
   priority?: string;
+  alternateMaterial?: string;
+  alternateInventoryId?: string;
+  alternateQty?: number;
+  alternateUnit?: string;
+  alternateUnitCost?: number;
+  alternateSpec?: string;
+  alternateReason?: string;
 }) => {
   const res = await fetch(`${API_URL}/production/work-orders/${woId}/stores-confirm-material`, {
     method: 'POST',

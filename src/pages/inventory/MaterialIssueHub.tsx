@@ -5,7 +5,7 @@ import {
   Search, Filter, CheckCircle2, AlertTriangle, Plus, RefreshCw, 
   FileText, Building, ArrowRight, History, Sparkles, Clock, 
   ChevronRight, Boxes, User, Calendar, Check, X, Layers, Factory,
-  ExternalLink, BarChart3, AlertCircle, ShoppingCart
+  ExternalLink, BarChart3, AlertCircle, ShoppingCart, ArrowLeftRight
 } from 'lucide-react'
 import { GlassCard } from '@/components/ui/GlassCard'
 import { Button } from '@/components/ui/Button'
@@ -93,6 +93,16 @@ export const MaterialIssueHub: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending_stores' | 'pending' | 'partial' | 'issued' | 'shortage'>('all')
   const [woFilter, setWoFilter] = useState<string>('all')
   const [confirmingKey, setConfirmingKey] = useState<string | null>(null)
+  const [altModalItem, setAltModalItem] = useState<PlannedBomItem | null>(null)
+  const [altForm, setAltForm] = useState({
+    inventoryId: '',
+    materialName: '',
+    qty: 1,
+    unit: 'pcs',
+    unitCost: 0,
+    spec: '',
+    reason: 'Using Available Alternate Material in Stores',
+  })
 
   // Issue Material Modal State
   const [showIssueModal, setShowIssueModal] = useState(false)
@@ -176,6 +186,9 @@ export const MaterialIssueHub: React.FC = () => {
     const items: PlannedBomItem[] = []
 
     workOrders.forEach(wo => {
+      // Only show Work Orders that have completed & saved Material Planning
+      if (!wo.materialPlanned && !wo.bomSubmitted) return
+
       // Skip closed or completed work orders if needed, or keep for full audit
       const isClosed = wo.status === 'Completed' || wo.status === 'Closed'
       const issuedList = wo.issuedMaterials || []
@@ -730,6 +743,56 @@ export const MaterialIssueHub: React.FC = () => {
     }
   }
 
+  const handleOpenAlternateModal = (item: PlannedBomItem) => {
+    setAltModalItem(item)
+    setAltForm({
+      inventoryId: '',
+      materialName: '',
+      qty: item.requiredQty || 1,
+      unit: item.unit || 'pcs',
+      unitCost: item.unitCost || 0,
+      spec: item.spec || '',
+      reason: 'Using Available Alternate Material in Stores',
+    })
+  }
+
+  const handleAlternateSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!altModalItem) return
+    if (!altForm.materialName.trim()) {
+      setToastMsg({ type: 'error', text: 'Please select or enter an alternate material.' })
+      return
+    }
+    try {
+      setConfirmingKey(altModalItem.id)
+      await storesConfirmMaterial(altModalItem.workOrderId, {
+        action: 'alternate',
+        partIndex: altModalItem.partIndex,
+        matId: altModalItem.matId,
+        bomIndex: altModalItem.bomIndex,
+        materialName: altModalItem.material,
+        confirmedBy: user?.name || 'Storekeeper',
+        alternateMaterial: altForm.materialName.trim(),
+        alternateInventoryId: altForm.inventoryId || undefined,
+        alternateQty: Number(altForm.qty) || altModalItem.requiredQty,
+        alternateUnit: altForm.unit || altModalItem.unit,
+        alternateUnitCost: Number(altForm.unitCost) || 0,
+        alternateSpec: altForm.spec,
+        alternateReason: altForm.reason || 'Alternate material confirmed by Stores',
+      })
+      setToastMsg({
+        type: 'success',
+        text: `Alternate material "${altForm.materialName.trim()}" confirmed for "${altModalItem.material}" (${altModalItem.workOrderNo}).`
+      })
+      setAltModalItem(null)
+      await loadData()
+    } catch (err: any) {
+      setToastMsg({ type: 'error', text: err?.message || 'Failed to confirm alternate material.' })
+    } finally {
+      setConfirmingKey(null)
+    }
+  }
+
   const handleStoresConfirmAllPlan = async (wo: any) => {
     try {
       setConfirmingKey(`plan-${wo.id}`)
@@ -967,8 +1030,8 @@ export const MaterialIssueHub: React.FC = () => {
                     onChange={(e) => setWoFilter(e.target.value)}
                     className="w-full bg-surface border border-theme-subtle rounded-none px-2.5 py-1.5 text-primary text-xs font-medium focus:border-rex-600 outline-none"
                   >
-                    <option value="all">All Work Orders ({workOrders.length})</option>
-                    {workOrders.map(wo => (
+                    <option value="all">Planned Work Orders ({workOrders.filter(w => w.materialPlanned || w.bomSubmitted).length})</option>
+                    {workOrders.filter(w => w.materialPlanned || w.bomSubmitted).map(wo => (
                       <option key={wo.id} value={wo.id}>
                         {wo.orderNo || wo.id} - {wo.title?.slice(0, 24)}
                       </option>
@@ -1242,12 +1305,22 @@ export const MaterialIssueHub: React.FC = () => {
                                       variant="outline"
                                       size="sm"
                                       disabled={confirmingKey === item.id}
+                                      onClick={() => handleOpenAlternateModal(item)}
+                                      className="text-[10px] py-0.5 px-2 h-auto bg-purple-500/10 hover:bg-purple-500/20 text-purple-700 dark:text-purple-300 border-purple-500/40 rounded-none font-bold"
+                                      title="Use an available alternate material from Stores"
+                                    >
+                                      <ArrowLeftRight size={10} className="mr-0.5" /> Alternate
+                                    </Button>
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      disabled={confirmingKey === item.id}
                                       onClick={() => handleStoresConfirmItem(item, 'raise_mr')}
                                       className="text-[10px] py-0.5 px-2 h-auto bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-300 border-rose-500/40 rounded-none font-bold"
                                       title="Material not available — raise MR & confirm"
                                     >
                                       <ShoppingCart size={10} className="mr-0.5" />
-                                      {confirmingKey === item.id ? 'Saving...' : 'Raise MR & Confirm'}
+                                      {confirmingKey === item.id ? 'Saving...' : 'Raise MR'}
                                     </Button>
                                   </div>
                                 )}
@@ -1874,6 +1947,108 @@ export const MaterialIssueHub: React.FC = () => {
           </>
         </Modal>
       )}
+
+      {/* ── ALTERNATE MATERIAL MODAL ───────────────────────────────────────────── */}
+      <Modal
+        isOpen={Boolean(altModalItem)}
+        onClose={() => setAltModalItem(null)}
+        title={`Use Alternate Material — ${altModalItem?.workOrderNo || ''}`}
+        size="lg"
+      >
+        {altModalItem && (
+          <form onSubmit={handleAlternateSubmit} className="space-y-4 text-xs">
+            <div className="p-3 bg-surface2/60 border border-theme-subtle rounded-none space-y-1">
+              <div className="text-[10px] font-bold uppercase text-muted">Original Planned Material</div>
+              <div className="font-bold text-primary text-sm">{altModalItem.material}</div>
+              <div className="text-secondary font-mono">
+                Part: {altModalItem.partTitle} · Required: {altModalItem.requiredQty} {altModalItem.unit}
+                {altModalItem.spec ? ` · ${altModalItem.spec}` : ''}
+              </div>
+            </div>
+
+            <div>
+              <label className="block font-bold text-secondary mb-1">Select Alternate Material from Stores *</label>
+              <ProductAutocomplete
+                value={altForm.inventoryId}
+                products={inventory}
+                showStock={true}
+                placeholder="Search available inventory item..."
+                onChange={(id, inv) => {
+                  if (inv) {
+                    setAltForm(f => ({
+                      ...f,
+                      inventoryId: inv.id || id,
+                      materialName: inv.name || '',
+                      unit: inv.unit || inv.uom || f.unit,
+                      unitCost: Number(inv.unitCost || inv.costPrice || f.unitCost || 0),
+                      spec: inv.sku ? `SKU: ${inv.sku}` : f.spec,
+                    }))
+                  } else {
+                    setAltForm(f => ({ ...f, inventoryId: id }))
+                  }
+                }}
+              />
+            </div>
+
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label className="block font-bold text-secondary mb-1">Quantity *</label>
+                <input
+                  type="number"
+                  min={0.01}
+                  step="any"
+                  required
+                  value={altForm.qty}
+                  onChange={(e) => setAltForm(f => ({ ...f, qty: Number(e.target.value) }))}
+                  className="w-full px-2.5 py-1.5 bg-surface border border-theme-subtle rounded-none font-mono text-primary outline-none focus:border-purple-500"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-secondary mb-1">Unit</label>
+                <input
+                  value={altForm.unit}
+                  onChange={(e) => setAltForm(f => ({ ...f, unit: e.target.value }))}
+                  className="w-full px-2.5 py-1.5 bg-surface border border-theme-subtle rounded-none font-mono text-primary outline-none focus:border-purple-500"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-secondary mb-1">Spec / Dimensions</label>
+                <input
+                  value={altForm.spec}
+                  onChange={(e) => setAltForm(f => ({ ...f, spec: e.target.value }))}
+                  placeholder="Optional spec"
+                  className="w-full px-2.5 py-1.5 bg-surface border border-theme-subtle rounded-none font-mono text-primary outline-none focus:border-purple-500"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block font-bold text-secondary mb-1">Reason / Notes</label>
+              <input
+                value={altForm.reason}
+                onChange={(e) => setAltForm(f => ({ ...f, reason: e.target.value }))}
+                className="w-full px-2.5 py-1.5 bg-surface border border-theme-subtle rounded-none text-primary outline-none focus:border-purple-500"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-theme-subtle">
+              <Button type="button" variant="outline" size="sm" onClick={() => setAltModalItem(null)} className="rounded-none">
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                size="sm"
+                disabled={confirmingKey === altModalItem.id}
+                className="rounded-none bg-purple-600 hover:bg-purple-700 text-white font-bold"
+              >
+                <ArrowLeftRight size={12} className="mr-1" />
+                {confirmingKey === altModalItem.id ? 'Confirming...' : 'Confirm Alternate Material'}
+              </Button>
+            </div>
+          </form>
+        )}
+      </Modal>
     </div>
   )
 }
