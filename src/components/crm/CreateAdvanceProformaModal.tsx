@@ -533,43 +533,48 @@ export const CreateAdvanceProformaModal: React.FC<Props> = ({
   // Tax MUST NOT be added on top of the advance payment (prevent double taxation).
   // Total payable equals exactly the advanceBaseAmount.
   const calculation = useMemo(() => {
-    const totalPayable = Math.max(0, advanceBaseAmount);
-    let subtotal = totalPayable;
+    const baseAmount = Math.max(0, advanceBaseAmount);
+    let subtotal = baseAmount;
     let ssclAmount = 0;
     let vatAmount = 0;
+    let totalPayable = baseAmount;
     let actualTaxProfileId = '';
 
     if (taxOption === 'none') {
       // Advance Proforma is an advance deposit - No tax on proforma
       actualTaxProfileId = '';
-      subtotal = totalPayable;
+      subtotal = baseAmount;
       ssclAmount = 0;
       vatAmount = 0;
+      totalPayable = baseAmount;
     } else if (taxOption === 'opt1') {
       // VAT Absorbed (Total Value includes taxes, no separate VAT line)
       actualTaxProfileId = 'tp_opt1_absorbed';
-      subtotal = totalPayable;
+      subtotal = baseAmount;
       ssclAmount = 0;
       vatAmount = 0;
+      totalPayable = baseAmount;
     } else if (taxOption === 'vat_included') {
-      // VAT Included (18% VAT included in total, shown as included)
+      // VAT Included (18% VAT already included in total)
       actualTaxProfileId = 'tp_vat18_absorbed';
       ssclAmount = 0;
-      vatAmount = Math.round((totalPayable * (18 / 118)) * 100) / 100;
-      subtotal = Math.round((totalPayable - vatAmount) * 100) / 100;
+      vatAmount = Math.round((baseAmount * (18 / 118)) * 100) / 100;
+      subtotal = Math.round((baseAmount - vatAmount) * 100) / 100;
+      totalPayable = baseAmount;
     } else if (taxOption === 'opt2') {
-      // VAT Separated (18% VAT shown separately -> PROFORMA TAX INVOICE)
+      // VAT Separated (18% VAT ADDED on top of Supply Value, just like Invoices -> PROFORMA TAX INVOICE)
       actualTaxProfileId = 'tp_opt2_sscl_absorbed_vat_sep';
+      subtotal = baseAmount;
       ssclAmount = 0;
-      vatAmount = Math.round((totalPayable * (18 / 118)) * 100) / 100;
-      subtotal = Math.round((totalPayable - vatAmount) * 100) / 100;
+      vatAmount = Math.round((subtotal * 0.18) * 100) / 100;
+      totalPayable = Math.round((subtotal + vatAmount) * 100) / 100;
     } else if (taxOption === 'opt3') {
-      // Option 3: Both SSCL (2.5%) and VAT (18%) Extracted (Not added on top)
+      // Option 3: Both SSCL (2.5%) and VAT (18%) Added on top
       actualTaxProfileId = 'tp_opt3_both_separate';
-      const base = totalPayable / 1.2095;
-      ssclAmount = Math.round((base * 0.025) * 100) / 100;
-      vatAmount = Math.round(((base + ssclAmount) * 0.18) * 100) / 100;
-      subtotal = Math.round((totalPayable - ssclAmount - vatAmount) * 100) / 100;
+      subtotal = baseAmount;
+      ssclAmount = Math.round((subtotal * 0.025) * 100) / 100;
+      vatAmount = Math.round(((subtotal + ssclAmount) * 0.18) * 100) / 100;
+      totalPayable = Math.round((subtotal + ssclAmount + vatAmount) * 100) / 100;
     }
 
     const totalTax = ssclAmount + vatAmount;
@@ -1250,7 +1255,9 @@ export const CreateAdvanceProformaModal: React.FC<Props> = ({
 
             {/* Note alert */}
             <div className="p-2 bg-blue-500/10 border border-blue-500/20 text-[11px] text-blue-700 dark:text-blue-300 font-medium">
-              💡 Advance payment is a deposit towards total quotation value. Tax is NOT added on top of the advance amount. Total payable is strictly {formatCurrency(calculation.totalPayable, false, currency)}.
+              {taxOption === 'opt2' || taxOption === 'opt3'
+                ? `💡 VAT Separated: 18% VAT is added on top of the Supply Subtotal (${formatCurrency(calculation.subtotal, false, currency)} + ${formatCurrency(calculation.vatAmount, false, currency)} VAT = ${formatCurrency(calculation.totalPayable, false, currency)}). Document prints as PROFORMA TAX INVOICE.`
+                : `💡 Advance payment is a deposit towards total quotation value. Total payable is ${formatCurrency(calculation.totalPayable, false, currency)}.`}
             </div>
 
             {/* Live Financial Breakdown */}
