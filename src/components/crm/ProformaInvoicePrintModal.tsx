@@ -210,7 +210,11 @@ export const ProformaInvoicePrintModal: React.FC<Props> = ({
             <InvoicePreview
               isProforma={true}
               invoiceType="proforma"
-              docTitle="PROFORMA INVOICE"
+              docTitle={
+                (invoice.taxProfileId === 'tp_opt2_sscl_absorbed_vat_sep' || invoice.taxProfileId === 'tp_opt3_both_separate')
+                  ? 'PROFORMA TAX INVOICE'
+                  : 'PROFORMA INVOICE'
+              }
               docNo={invoice.invoiceNo || invoice.id}
               date={invoiceDate}
               deliveryDate={deliveryDate}

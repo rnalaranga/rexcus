@@ -173,8 +173,8 @@ export const CreateAdvanceProformaModal: React.FC<Props> = ({
   const [advanceBaseAmount, setAdvanceBaseAmount] = useState<number>(0);
   const [proformaLines, setProformaLines] = useState<ProformaLineItem[]>([]);
   
-  // Tax Options: 'none' (Advance Deposit - No extra tax) | 'opt1' (Absorbed) | 'opt2' (SSCL Absorbed + VAT 18% Extracted) | 'opt3' (SSCL + VAT Extracted)
-  const [taxOption, setTaxOption] = useState<'opt1' | 'opt2' | 'opt3' | 'none'>('none');
+  // Tax Options: 'none' (Advance Deposit - No extra tax) | 'opt1' (VAT Absorbed) | 'vat_included' (VAT 18% Included) | 'opt2' (VAT 18% Separated -> Proforma Tax Invoice)
+  const [taxOption, setTaxOption] = useState<'opt1' | 'vat_included' | 'opt2' | 'opt3' | 'none'>('none');
   const [itemDescription, setItemDescription] = useState<string>('');
   const [itemSpecification, setItemSpecification] = useState<string>('');
 
@@ -539,20 +539,26 @@ export const CreateAdvanceProformaModal: React.FC<Props> = ({
     let vatAmount = 0;
     let actualTaxProfileId = '';
 
-    if (true) {
+    if (taxOption === 'none') {
       // Advance Proforma is an advance deposit - No tax on proforma
       actualTaxProfileId = '';
       subtotal = totalPayable;
       ssclAmount = 0;
       vatAmount = 0;
     } else if (taxOption === 'opt1') {
-      // Option 1: VAT & SSCL Absorbed (Total Value includes taxes)
+      // VAT Absorbed (Total Value includes taxes, no separate VAT line)
       actualTaxProfileId = 'tp_opt1_absorbed';
       subtotal = totalPayable;
       ssclAmount = 0;
       vatAmount = 0;
+    } else if (taxOption === 'vat_included') {
+      // VAT Included (18% VAT included in total, shown as included)
+      actualTaxProfileId = 'tp_vat18_absorbed';
+      ssclAmount = 0;
+      vatAmount = Math.round((totalPayable * (18 / 118)) * 100) / 100;
+      subtotal = Math.round((totalPayable - vatAmount) * 100) / 100;
     } else if (taxOption === 'opt2') {
-      // Option 2: SSCL (2.5%) Absorbed, VAT 18% Extracted from Advance (Not added on top)
+      // VAT Separated (18% VAT shown separately -> PROFORMA TAX INVOICE)
       actualTaxProfileId = 'tp_opt2_sscl_absorbed_vat_sep';
       ssclAmount = 0;
       vatAmount = Math.round((totalPayable * (18 / 118)) * 100) / 100;
@@ -623,7 +629,7 @@ export const CreateAdvanceProformaModal: React.FC<Props> = ({
           originalUnitPrice: Number(line.unitPrice),
           originalAmount: Number(line.amount),
           advancePercent: advancePercent,
-          taxRate: (taxOption === 'opt2' || taxOption === 'opt3') ? 18 : 0
+          taxRate: (taxOption === 'opt2' || taxOption === 'opt3' || taxOption === 'vat_included') ? 18 : 0
         };
       });
 
@@ -646,8 +652,8 @@ export const CreateAdvanceProformaModal: React.FC<Props> = ({
         date: toDateOnly(date) || new Date().toISOString().slice(0, 10),
         dueDate: null,
         deliveryDate: supplyType === 'weeks' ? supplyWeeks : (toDateOnly(supplySpecificDate) || supplySpecificDate),
-        subtotal: calculation.totalPayable,
-        taxAmount: 0,
+        subtotal: calculation.subtotal,
+        taxAmount: calculation.totalTax,
         total: calculation.totalPayable,
         amount: calculation.totalPayable,
         grossAmount: currentLinesTotal,
@@ -658,9 +664,19 @@ export const CreateAdvanceProformaModal: React.FC<Props> = ({
         priceBasis: priceBasis,
         isProforma: 1,
         invoiceType: 'proforma',
-        taxProfileId: currency === 'USD' ? 'tp_export_zero_rated' : null,
-        taxType: currency === 'USD' ? 'exempt' : 'none',
-        taxBreakdown: null,
+        isTaxInclusive: (taxOption === 'vat_included' || taxOption === 'opt1') ? 1 : 0,
+        taxProfileId: currency === 'USD' ? 'tp_export_zero_rated' : (calculation.actualTaxProfileId || null),
+        taxType: currency === 'USD' ? 'exempt' : (calculation.actualTaxProfileId ? 'profile' : 'none'),
+        taxBreakdown: calculation.totalTax > 0 ? JSON.stringify({
+          tax1Name: 'SSCL',
+          tax1Rate: calculation.ssclAmount > 0 ? 2.5 : 0,
+          tax1Amount: calculation.ssclAmount,
+          tax2Name: 'VAT',
+          tax2Rate: calculation.vatAmount > 0 ? 18 : 0,
+          tax2Amount: calculation.vatAmount,
+          hideVatSeparately: taxOption === 'opt1' || taxOption === 'vat_included',
+          vatMode: taxOption,
+        }) : null,
         modeOfPayment: modeOfPayment,
         bankDetailId: selectedBankId || null,
         bankDetails: selectedBank ? JSON.stringify({
@@ -1162,7 +1178,7 @@ export const CreateAdvanceProformaModal: React.FC<Props> = ({
                 <p className="text-[10px] text-muted">Deposit against quote</p>
               </div>
 
-              {/* Option 1 */}
+              {/* Option 1: VAT Absorbed */}
               <div
                 onClick={() => setTaxOption('opt1')}
                 className={`p-2.5 border rounded-none cursor-pointer transition-all ${
@@ -1172,7 +1188,7 @@ export const CreateAdvanceProformaModal: React.FC<Props> = ({
                 }`}
               >
                 <div className="flex items-center justify-between">
-                  <span className="font-bold text-[11px]">Option 1</span>
+                  <span className="font-bold text-[11px]">VAT Absorbed</span>
                   <input
                     type="radio"
                     name="taxOpt"
@@ -1181,11 +1197,34 @@ export const CreateAdvanceProformaModal: React.FC<Props> = ({
                     className="text-blue-600"
                   />
                 </div>
-                <p className="font-semibold text-primary mt-1 text-[11px]">VAT & SSCL Absorbed</p>
-                <p className="text-[10px] text-muted">Taxes bundled in total</p>
+                <p className="font-semibold text-primary mt-1 text-[11px]">VAT Absorbed</p>
+                <p className="text-[10px] text-muted">Proforma Invoice</p>
               </div>
 
-              {/* Option 2 (Standard) */}
+              {/* Option 2: VAT Included */}
+              <div
+                onClick={() => setTaxOption('vat_included')}
+                className={`p-2.5 border rounded-none cursor-pointer transition-all ${
+                  taxOption === 'vat_included'
+                    ? 'border-blue-600 bg-blue-500/10 text-primary shadow-xs'
+                    : 'border-theme-subtle bg-surface2/30 hover:bg-surface2 text-secondary'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-[11px]">VAT Included</span>
+                  <input
+                    type="radio"
+                    name="taxOpt"
+                    checked={taxOption === 'vat_included'}
+                    onChange={() => setTaxOption('vat_included')}
+                    className="text-blue-600"
+                  />
+                </div>
+                <p className="font-semibold text-primary mt-1 text-[11px]">VAT 18% Included</p>
+                <p className="text-[10px] text-muted">Proforma Invoice</p>
+              </div>
+
+              {/* Option 3: VAT Separated -> Proforma Tax Invoice */}
               <div
                 onClick={() => setTaxOption('opt2')}
                 className={`p-2.5 border rounded-none cursor-pointer transition-all ${
@@ -1195,7 +1234,7 @@ export const CreateAdvanceProformaModal: React.FC<Props> = ({
                 }`}
               >
                 <div className="flex items-center justify-between">
-                  <span className="font-bold text-[11px]">Option 2</span>
+                  <span className="font-bold text-[11px] text-emerald-600 dark:text-emerald-400">VAT Separated</span>
                   <input
                     type="radio"
                     name="taxOpt"
@@ -1204,31 +1243,8 @@ export const CreateAdvanceProformaModal: React.FC<Props> = ({
                     className="text-blue-600"
                   />
                 </div>
-                <p className="font-semibold text-primary mt-1 text-[11px]">VAT 18% Extracted</p>
-                <p className="text-[10px] text-muted">Extracted from advance</p>
-              </div>
-
-              {/* Option 3 */}
-              <div
-                onClick={() => setTaxOption('opt3')}
-                className={`p-2.5 border rounded-none cursor-pointer transition-all ${
-                  taxOption === 'opt3'
-                    ? 'border-blue-600 bg-blue-500/10 text-primary shadow-xs'
-                    : 'border-theme-subtle bg-surface2/30 hover:bg-surface2 text-secondary'
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-[11px]">Option 3</span>
-                  <input
-                    type="radio"
-                    name="taxOpt"
-                    checked={taxOption === 'opt3'}
-                    onChange={() => setTaxOption('opt3')}
-                    className="text-blue-600"
-                  />
-                </div>
-                <p className="font-semibold text-primary mt-1 text-[11px]">SSCL + VAT Extracted</p>
-                <p className="text-[10px] text-muted">2 statutory lines</p>
+                <p className="font-semibold text-primary mt-1 text-[11px]">VAT 18% Separated</p>
+                <p className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold">Proforma Tax Invoice</p>
               </div>
             </div>
 
@@ -1249,7 +1265,7 @@ export const CreateAdvanceProformaModal: React.FC<Props> = ({
                   <span className="font-bold text-primary">{formatCurrency(calculation.ssclAmount, false, currency)}</span>
                 </div>
               )}
-              {(taxOption === 'opt2' || taxOption === 'opt3') && (
+              {(taxOption === 'opt2' || taxOption === 'opt3' || taxOption === 'vat_included') && (
                 <div>
                   <span className="text-[10px] text-muted block uppercase">VAT (18%)</span>
                   <span className="font-bold text-primary">{formatCurrency(calculation.vatAmount, false, currency)}</span>

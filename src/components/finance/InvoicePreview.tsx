@@ -722,7 +722,7 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
   );
 
   const invoiceTitle = isProforma
-    ? 'PROFORMA INVOICE'
+    ? (isTaxShownSeparately ? 'PROFORMA TAX INVOICE' : 'PROFORMA INVOICE')
     : (invoiceType === 'invoice'
       ? 'INVOICE'
       : ((invoiceType === 'tax_invoice' && (isTaxShownSeparately || isForeignExport || isUSD)) || isTaxShownSeparately ? 'TAX INVOICE' : 'INVOICE'));
@@ -1094,7 +1094,27 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
                 </tr>
               )}
 
-              {/* 2. Advance Requested */}
+              {/* 2. Advance Requested (with separated VAT lines when VAT Separated) */}
+              {isTaxShownSeparately && (
+                <>
+                  <tr style={{ borderBottom: tableBorder }}>
+                    <td colSpan={4} style={{ padding: '6px 10px', textAlign: 'left', fontWeight: '600', color: '#475569', borderRight: tableBorder }}>
+                      {`Proforma Supply Value (Excl. VAT):`}
+                    </td>
+                    <td style={{ padding: '6px 8px', textAlign: 'right', fontWeight: '600', color: '#334155' }}>
+                      {subtotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </td>
+                  </tr>
+                  <tr style={{ borderBottom: tableBorder }}>
+                    <td colSpan={4} style={{ padding: '6px 10px', textAlign: 'left', fontWeight: '700', color: '#0f766e', borderRight: tableBorder }}>
+                      {`VAT (${t2Rate}%):`}
+                    </td>
+                    <td style={{ padding: '6px 8px', textAlign: 'right', fontWeight: '700', color: '#0f766e' }}>
+                      {Number(taxBreakdown?.tax2Amount || taxAmount || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </td>
+                  </tr>
+                </>
+              )}
               <tr style={{ borderBottom: tableBorder, backgroundColor: '#eff6ff' }}>
                 <td colSpan={4} style={{ padding: '7px 10px', textAlign: 'left', fontWeight: '700', color: '#1d4ed8', borderRight: tableBorder }}>
                   {`Current Proforma Payment Requested ${proformaAdvancePercent ? `(${proformaAdvancePercent}%)` : ''}:`}
