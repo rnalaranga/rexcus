@@ -21820,6 +21820,7 @@ app.get('/api/production/work-orders', async (req, res) => {
 
       return {
         ...wo,
+        bom: bomItems,
         salesOrderStatus: resolvedSalesOrderStatus,
         routingType: inferredRoutingType,
         materialPlanned: matPlanned,
