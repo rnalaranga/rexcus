@@ -6,7 +6,7 @@ const dataCache: Record<string, { data: any[]; timestamp: number }> = {};
 const inFlight: Record<string, Promise<any[]> | undefined> = {};
 const listeners: Record<string, Set<() => void>> = {};
 const DEFAULT_STALE_MS = 4000;
-const REALTIME_POLL_MS = 5000;
+const REALTIME_POLL_MS = 30000;
 
 export function invalidateDataCache(key?: string) {
   if (key) {

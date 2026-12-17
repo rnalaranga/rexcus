@@ -2524,11 +2524,10 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
                 <label className="text-[10px] font-semibold text-secondary uppercase tracking-wider">
                   Company / Business Name <span className="text-rex-500">*</span> (BLOCK CAPITALS)
                 </label>
-                <BufferedInput
+                <input
                   required
-                  uppercase
                   value={formData.company}
-                  onCommit={val => setFormData((prev: any) => ({ ...prev, company: val }))}
+                  onChange={e => setFormData((prev: any) => ({ ...prev, company: e.target.value.toUpperCase() }))}
                   className="w-full input-base uppercase font-semibold"
                   placeholder="E.G. TECHNOVA PVT LTD"
                 />
@@ -2538,10 +2537,10 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
                 <label className="text-[10px] font-semibold text-secondary uppercase tracking-wider">
                   Contact Person Name <span className="text-rex-500">*</span>
                 </label>
-                <BufferedInput
+                <input
                   required
                   value={formData.name}
-                  onCommit={val => setFormData((prev: any) => ({ ...prev, name: val }))}
+                  onChange={e => setFormData((prev: any) => ({ ...prev, name: e.target.value }))}
                   className="w-full input-base"
                   placeholder="e.g. Kasun Herath"
                 />
