@@ -206,6 +206,14 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
     user?.permissions?.includes('*') ||
     user?.permissions?.includes('admin')
   )
+  const [showRegNotice, setShowRegNotice] = useState(true)
+  const isCrmOrAdmin = Boolean(
+    isAdmin ||
+    String(user?.role || '').toLowerCase().includes('crm') ||
+    String(user?.role || '').toLowerCase().includes('sales') ||
+    String(user?.roleName || '').toLowerCase().includes('crm') ||
+    String(user?.roleName || '').toLowerCase().includes('sales')
+  )
   const [deletedGrnIds, setDeletedGrnIds] = useState<string[]>([])
   const [updatingStage, setUpdatingStage] = useState(false)
   const [activeViewingPhotos, setActiveViewingPhotos] = useState<{ photos: any[], title?: string } | null>(null)
@@ -1209,6 +1217,36 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
 
   return (
     <div className="space-y-4 animate-fade-in pb-12">
+      {isCrmOrAdmin && showRegNotice && (
+        <div className="w-full px-4 py-2.5 bg-gradient-to-r from-amber-500/15 via-amber-500/10 to-blue-500/10 border border-amber-500/35 rounded-lg flex items-center justify-between gap-3 text-xs shadow-xs">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <AlertCircle size={16} className="text-amber-600 dark:text-amber-400 shrink-0" />
+            <div className="text-primary leading-snug">
+              <strong className="font-bold text-amber-700 dark:text-amber-300">Customer Registration &amp; Tax Documents Reminder:</strong>{' '}
+              <span className="text-secondary">
+                Please complete customer registrations by submitting Tax Documents (VAT Certificate, SVAT, BR) so quotations &amp; sales orders can be approved smoothly.
+              </span>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => navigate('/crm/customers')}
+              className="px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold whitespace-nowrap cursor-pointer transition-colors"
+            >
+              Complete Registrations →
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowRegNotice(false)}
+              className="p-1 rounded text-muted hover:text-primary hover:bg-surface2/60 cursor-pointer"
+              title="Dismiss"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        </div>
+      )}
       {view === 'reporting' ? (
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-theme-subtle">
           <div className="flex items-center gap-3">
