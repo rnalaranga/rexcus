@@ -20,7 +20,7 @@ import * as XLSX from 'xlsx';
 // @ts-ignore
 import html2pdf from 'html2pdf.js';
 
-type MainTab = 'invoices' | 'unpaid' | 'vendor_bills' | 'cashbook' | 'tax' | 'account_ledger' | 'pnl' | 'bs' | 'tb' | 'exp';
+type MainTab = 'invoices' | 'unpaid' | 'vendor_bills' | 'po_payments' | 'purchasing_payments' | 'supplier_summary' | 'grn_reconciliation' | 'cashbook' | 'tax' | 'account_ledger' | 'pnl' | 'bs' | 'tb' | 'exp';
 
 export const FinancialReports: React.FC = () => {
   const { settings } = useSettings();
@@ -48,6 +48,8 @@ export const FinancialReports: React.FC = () => {
   // Data states
   const [reportData, setReportData] = useState<any>(null);
   const [previewAttachment, setPreviewAttachment] = useState<{ url: string; title: string } | null>(null);
+  const [expandedArCustomers, setExpandedArCustomers] = useState<Record<string, boolean>>({});
+  const [expandedApSuppliers, setExpandedApSuppliers] = useState<Record<string, boolean>>({});
   const [financialStatementData, setFinancialStatementData] = useState<any>(null);
   const [customers, setCustomers] = useState<any[]>([]);
   const [suppliers, setSuppliers] = useState<any[]>([]);
@@ -97,7 +99,7 @@ export const FinancialReports: React.FC = () => {
   useEffect(() => {
     setLoading(true);
 
-    if (['invoices', 'unpaid', 'vendor_bills', 'cashbook', 'tax'].includes(activeTab)) {
+    if (['invoices', 'unpaid', 'vendor_bills', 'po_payments', 'purchasing_payments', 'supplier_summary', 'grn_reconciliation', 'cashbook', 'tax'].includes(activeTab)) {
       const backendReportType = activeTab === 'unpaid' ? 'unpaid_invoices' : (activeTab === 'tax' ? 'invoices' : activeTab);
       fetchAdvancedReport({
         reportType: backendReportType as any,
@@ -157,6 +159,23 @@ export const FinancialReports: React.FC = () => {
     if (!reportData?.rows) return [];
     
     // Normalize rows:
+    if (['po_payments', 'purchasing_payments', 'supplier_summary', 'grn_reconciliation'].includes(activeTab)) {
+      if (!search.trim()) return reportData.rows;
+      const q = search.toLowerCase();
+      return reportData.rows.filter((r: any) =>
+        (r.poNo && String(r.poNo).toLowerCase().includes(q)) ||
+        (r.grnNo && String(r.grnNo).toLowerCase().includes(q)) ||
+        (r.voucherNo && String(r.voucherNo).toLowerCase().includes(q)) ||
+        (r.supplierName && String(r.supplierName).toLowerCase().includes(q)) ||
+        (r.billNos && String(r.billNos).toLowerCase().includes(q)) ||
+        (r.relatedBillNo && String(r.relatedBillNo).toLowerCase().includes(q)) ||
+        (r.relatedPoId && String(r.relatedPoId).toLowerCase().includes(q)) ||
+        (r.chequeNo && String(r.chequeNo).toLowerCase().includes(q)) ||
+        (r.description && String(r.description).toLowerCase().includes(q)) ||
+        (r.id && String(r.id).toLowerCase().includes(q))
+      );
+    }
+
     // 1. Exclude any proforma invoices from commercial tax invoices
     let rowsToProcess = reportData.rows.filter((r: any) => {
       if (['invoices', 'unpaid', 'tax'].includes(activeTab)) {
@@ -440,6 +459,110 @@ export const FinancialReports: React.FC = () => {
         const ws = XLSX.utils.json_to_sheet(billRows);
         XLSX.utils.book_append_sheet(wb, ws, 'Vendor_Aging_AP');
         XLSX.writeFile(wb, `Rex_Vendor_Aging_AP_${dateRangeLabel}.xlsx`);
+      } else if (activeTab === 'po_payments') {
+        const poRows = (filteredRows || []).map((r: any, idx: number) => ({
+          '#': idx + 1,
+          'PO No': r.poNo,
+          'PO Date': r.date || '',
+          'Expected Date': r.expectedDate || '',
+          'Supplier': r.supplierName || '',
+          'PO Status': r.status || '',
+          'Currency': r.originalCurrency || 'LKR',
+          'PO Subtotal (LKR)': r.subtotal || 0,
+          'PO Tax (LKR)': r.tax || 0,
+          'Total PO Value (LKR)': r.totalAmount || 0,
+          'GRN Value (LKR)': r.grnValue || 0,
+          'Billed Value (LKR)': r.billedAmount || 0,
+          'Unbilled PO (LKR)': r.unbilledAmount || 0,
+          'Advance Paid (LKR)': r.advancePaid || 0,
+          'Advance Vouchers': r.advanceVouchers || '',
+          'Bill Cash Paid (LKR)': r.billCashPaid || 0,
+          'Total Paid (LKR)': r.totalPaid || 0,
+          'Remaining Payable (LKR)': r.remainingPayable || 0,
+          'Paid %': `${r.paidPct || 0}%`,
+          'Linked Bills': r.billNos || ''
+        }));
+        if (reportData?.summary) {
+          poRows.push({
+            '#': '',
+            'PO No': 'TOTALS',
+            'PO Date': '',
+            'Expected Date': '',
+            'Supplier': `${reportData.summary.totalPOs || 0} POs`,
+            'PO Status': '',
+            'Currency': 'LKR',
+            'PO Subtotal (LKR)': '',
+            'PO Tax (LKR)': '',
+            'Total PO Value (LKR)': reportData.summary.totalPoValue || 0,
+            'GRN Value (LKR)': reportData.summary.totalGrnValue || 0,
+            'Billed Value (LKR)': reportData.summary.totalBilled || 0,
+            'Unbilled PO (LKR)': reportData.summary.totalUnbilled || 0,
+            'Advance Paid (LKR)': reportData.summary.totalAdvancePaid || 0,
+            'Advance Vouchers': '',
+            'Bill Cash Paid (LKR)': reportData.summary.totalBillCashPaid || 0,
+            'Total Paid (LKR)': reportData.summary.totalPaid || 0,
+            'Remaining Payable (LKR)': reportData.summary.totalRemaining || 0,
+            'Paid %': '',
+            'Linked Bills': ''
+          } as any);
+        }
+        const ws = XLSX.utils.json_to_sheet(poRows);
+        XLSX.utils.book_append_sheet(wb, ws, 'PO_Value_Payments');
+        XLSX.writeFile(wb, `Rex_PO_Payments_Report_${dateRangeLabel}.xlsx`);
+      } else if (activeTab === 'purchasing_payments') {
+        const pvRows = (filteredRows || []).map((r: any, idx: number) => ({
+          '#': idx + 1,
+          'Voucher No': r.voucherNo,
+          'Date': r.date || '',
+          'Supplier': r.supplierName || '',
+          'Payment Type': r.paymentType || '',
+          'PO Ref': r.relatedPoId || '',
+          'Bill Ref': r.relatedBillNo || r.relatedBillId || '',
+          'Method': r.paymentMethod || '',
+          'Cheque No': r.chequeNo || '',
+          'Cheque Status': r.chequeStatus || '',
+          'Description': r.description || '',
+          'Amount Paid (LKR)': r.amount || 0,
+          'Status': r.status || 'Paid'
+        }));
+        const ws = XLSX.utils.json_to_sheet(pvRows);
+        XLSX.utils.book_append_sheet(wb, ws, 'Supplier_Payments');
+        XLSX.writeFile(wb, `Rex_Supplier_Payments_${dateRangeLabel}.xlsx`);
+      } else if (activeTab === 'supplier_summary') {
+        const supRows = (filteredRows || []).map((r: any, idx: number) => ({
+          '#': idx + 1,
+          'Supplier': r.supplierName,
+          'PO Count': r.poCount || 0,
+          'Total PO Value (LKR)': r.totalPoValue || 0,
+          'Total Billed (LKR)': r.totalBilled || 0,
+          'Advance Paid (LKR)': r.advancePaid || 0,
+          'Bill Payments (LKR)': r.billCashPaid || 0,
+          'Total Paid (LKR)': r.totalPaid || 0,
+          'PO Remaining (LKR)': r.poRemaining || 0,
+          'AP Balance Due (LKR)': r.apBalanceDue || 0,
+          'Unpaid Bills': r.unpaidBillCount || 0
+        }));
+        const ws = XLSX.utils.json_to_sheet(supRows);
+        XLSX.utils.book_append_sheet(wb, ws, 'Supplier_Purchasing_Summary');
+        XLSX.writeFile(wb, `Rex_Supplier_Purchasing_Summary_${dateRangeLabel}.xlsx`);
+      } else if (activeTab === 'grn_reconciliation') {
+        const grnRows = (filteredRows || []).map((r: any, idx: number) => ({
+          '#': idx + 1,
+          'GRN No': r.grnNo,
+          'Date': r.date || '',
+          'PO No': r.poNo || '',
+          'Supplier': r.supplierName || '',
+          'Items': r.itemCount || 0,
+          'GRN Value (LKR)': r.grnValue || 0,
+          'Matched Bill(s)': r.billNos || 'Unbilled',
+          'Billed Subtotal (LKR)': r.billedSubtotal || 0,
+          'Billed Gross (LKR)': r.billedValue || 0,
+          'Variance (LKR)': r.variance || 0,
+          'Status': r.status
+        }));
+        const ws = XLSX.utils.json_to_sheet(grnRows);
+        XLSX.utils.book_append_sheet(wb, ws, 'GRN_Bill_Reconciliation');
+        XLSX.writeFile(wb, `Rex_GRN_Reconciliation_${dateRangeLabel}.xlsx`);
       } else if (activeTab === 'cashbook') {
         if (cashbookView === 'by_account') {
           const accRows = (filteredAccountSummaries || []).map((a: any, idx: number) => ({
@@ -549,7 +672,7 @@ export const FinancialReports: React.FC = () => {
   const exportToPdf = () => {
     const element = document.getElementById('report-print-container');
     if (!element) return;
-    const isLandscape = ['invoices', 'unpaid', 'cashbook', 'tax', 'account_ledger'].includes(activeTab);
+    const isLandscape = ['invoices', 'unpaid', 'vendor_bills', 'po_payments', 'purchasing_payments', 'supplier_summary', 'grn_reconciliation', 'cashbook', 'tax', 'account_ledger'].includes(activeTab);
     const opt: any = {
       margin: 8,
       filename: `Rex_Report_${activeTab}_${startDate || 'all'}.pdf`,
@@ -579,141 +702,523 @@ export const FinancialReports: React.FC = () => {
     );
   };
 
-  const renderArAgingSection = (arData: any, arRows: any[], sectionTitle?: string) => (
-    <div className="overflow-x-auto">
-      {sectionTitle && (
-        <div className="mb-2 flex items-center justify-between border-b-2 border-rose-500/40 pb-1.5">
-          <h3 className="text-xs font-black uppercase tracking-wider text-rose-700">
-            {sectionTitle}
-          </h3>
-          {arData?.summary && (
-            <span className="text-[11px] font-mono font-bold text-rose-700">
-              Total Receivable: {formatCurrency(arData.summary.totalBalanceDue || 0)}
-            </span>
-          )}
-        </div>
-      )}
-      {arData?.summary?.agingBuckets && (
-        <div className="mb-4 p-3 bg-slate-50 border border-slate-200 rounded text-xs flex items-center justify-between flex-wrap gap-2">
-          <span className="font-bold text-slate-700 uppercase tracking-wider text-[11px]">
-            AR Aging Schedule (Customer Receivables):
-          </span>
-          <div className="flex items-center gap-4 text-xs font-mono flex-wrap">
-            <div>Current: <strong className="text-emerald-700">{formatCurrency(arData.summary.agingBuckets.current || 0)}</strong></div>
-            <div>1-30d: <strong className="text-amber-600">{formatCurrency(arData.summary.agingBuckets.days1_30 || 0)}</strong></div>
-            <div>31-60d: <strong className="text-amber-700">{formatCurrency(arData.summary.agingBuckets.days31_60 || 0)}</strong></div>
-            <div>61-90d: <strong className="text-rose-600">{formatCurrency(arData.summary.agingBuckets.days61_90 || 0)}</strong></div>
-            <div>90d+: <strong className="text-rose-700 font-black">{formatCurrency(arData.summary.agingBuckets.days90plus || 0)}</strong></div>
+  const renderArAgingSection = (arData: any, arRows: any[], sectionTitle?: string) => {
+    const customerMap = new Map<string, {
+      key: string;
+      customerName: string;
+      invoices: any[];
+      current: number;
+      days1_30: number;
+      days31_60: number;
+      days61_90: number;
+      days90plus: number;
+      totalGross: number;
+      totalPaid: number;
+      totalBalanceDue: number;
+      maxOverdueDays: number;
+    }>();
+
+    (arRows || []).forEach((r: any) => {
+      const custLabel = String(r.customerCompany || r.customerName || 'Walk-in Customer').trim();
+      const key = String(r.customerId || r.leadId || custLabel).trim();
+      if (!customerMap.has(key)) {
+        customerMap.set(key, {
+          key,
+          customerName: custLabel,
+          invoices: [],
+          current: 0,
+          days1_30: 0,
+          days31_60: 0,
+          days61_90: 0,
+          days90plus: 0,
+          totalGross: 0,
+          totalPaid: 0,
+          totalBalanceDue: 0,
+          maxOverdueDays: 0
+        });
+      }
+      const grp = customerMap.get(key)!;
+      grp.invoices.push(r);
+      const bal = Number(r.balanceDue || 0);
+      grp.totalGross += Number(r.total || 0);
+      grp.totalPaid += Number(r.paidAmount || 0);
+      grp.totalBalanceDue += bal;
+      const od = Number(r.daysOverdue || 0);
+      if (od > grp.maxOverdueDays) grp.maxOverdueDays = od;
+
+      if (r.agingBucket === '1-30 Days') grp.days1_30 += bal;
+      else if (r.agingBucket === '31-60 Days') grp.days31_60 += bal;
+      else if (r.agingBucket === '61-90 Days') grp.days61_90 += bal;
+      else if (r.agingBucket === '90+ Days') grp.days90plus += bal;
+      else grp.current += bal;
+    });
+
+    const customerGroups = Array.from(customerMap.values()).sort((a, b) => b.totalBalanceDue - a.totalBalanceDue);
+    const allExpanded = customerGroups.length > 0 && customerGroups.every(g => expandedArCustomers[g.key]);
+
+    const toggleCustomer = (key: string) => {
+      setExpandedArCustomers(prev => ({ ...prev, [key]: !prev[key] }));
+    };
+
+    const toggleAll = () => {
+      if (allExpanded) {
+        setExpandedArCustomers({});
+      } else {
+        const next: Record<string, boolean> = {};
+        customerGroups.forEach(g => { next[g.key] = true; });
+        setExpandedArCustomers(next);
+      }
+    };
+
+    return (
+      <div className="overflow-x-auto">
+        {sectionTitle && (
+          <div className="mb-2 flex items-center justify-between border-b-2 border-rose-500/40 pb-1.5">
+            <h3 className="text-xs font-black uppercase tracking-wider text-rose-700">
+              {sectionTitle}
+            </h3>
+            {arData?.summary && (
+              <span className="text-[11px] font-mono font-bold text-rose-700">
+                Total Receivable: {formatCurrency(arData.summary.totalBalanceDue || 0)}
+              </span>
+            )}
           </div>
-        </div>
-      )}
+        )}
+        {arData?.summary?.agingBuckets && (
+          <div className="mb-4 p-3 bg-slate-50 border border-slate-200 rounded text-xs flex items-center justify-between flex-wrap gap-2">
+            <div className="flex items-center gap-3 flex-wrap">
+              <span className="font-bold text-slate-700 uppercase tracking-wider text-[11px]">
+                AR Aging Schedule ({customerGroups.length} Customers · {arRows.length} Invoices):
+              </span>
+              <div className="flex items-center gap-4 text-xs font-mono flex-wrap">
+                <div>Current: <strong className="text-emerald-700">{formatCurrency(arData.summary.agingBuckets.current || 0)}</strong></div>
+                <div>1-30d: <strong className="text-amber-600">{formatCurrency(arData.summary.agingBuckets.days1_30 || 0)}</strong></div>
+                <div>31-60d: <strong className="text-amber-700">{formatCurrency(arData.summary.agingBuckets.days31_60 || 0)}</strong></div>
+                <div>61-90d: <strong className="text-rose-600">{formatCurrency(arData.summary.agingBuckets.days61_90 || 0)}</strong></div>
+                <div>90d+: <strong className="text-rose-700 font-black">{formatCurrency(arData.summary.agingBuckets.days90plus || 0)}</strong></div>
+              </div>
+            </div>
+            {customerGroups.length > 0 && (
+              <button
+                type="button"
+                onClick={toggleAll}
+                className="px-2.5 py-1 text-[11px] font-bold bg-white border border-slate-300 rounded hover:bg-slate-100 text-slate-700 cursor-pointer print:hidden"
+              >
+                {allExpanded ? 'Collapse All' : 'Expand All'}
+              </button>
+            )}
+          </div>
+        )}
 
-      <table className="w-full text-left border-collapse text-xs">
-        <thead>
-          <tr className="bg-slate-100 border-y border-slate-300 text-slate-700 uppercase text-[10px] tracking-wider">
-            <th className="py-2.5 px-2">Invoice #</th>
-            <th className="py-2.5 px-2">Inv Date</th>
-            <th className="py-2.5 px-2">Due Date</th>
-            <th className="py-2.5 px-3">Customer / Company</th>
-            <th className="py-2.5 px-2">PO / Ref</th>
-            <th className="py-2.5 px-2 text-right">Net Subtotal</th>
-            <th className="py-2.5 px-2 text-right text-amber-700">SSCL</th>
-            <th className="py-2.5 px-2 text-right text-emerald-700">VAT (18%)</th>
-            <th className="py-2.5 px-2 text-right font-bold">Gross Total</th>
-            <th className="py-2.5 px-2 text-right text-emerald-700">Paid</th>
-            <th className="py-2.5 px-3 text-right font-bold text-rose-700">Balance Due</th>
-            <th className="py-2.5 px-2 text-center">Aging</th>
-            <th className="py-2.5 px-2 text-center">Status</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-slate-200 text-slate-800">
-          {arRows.length === 0 ? (
-            <tr>
-              <td colSpan={13} className="py-12 text-center text-slate-400 font-medium">
-                No unpaid customer invoices match the selected date range and filter criteria.
-              </td>
+        <table className="w-full text-left border-collapse text-xs">
+          <thead>
+            <tr className="bg-slate-100 border-y border-slate-300 text-slate-700 uppercase text-[10px] tracking-wider">
+              <th className="py-2.5 px-2 w-7"></th>
+              <th className="py-2.5 px-3">Customer / Company</th>
+              <th className="py-2.5 px-2 text-center">Invoices</th>
+              <th className="py-2.5 px-2 text-right text-emerald-700">Current</th>
+              <th className="py-2.5 px-2 text-right text-amber-600">1-30 Days</th>
+              <th className="py-2.5 px-2 text-right text-amber-700">31-60 Days</th>
+              <th className="py-2.5 px-2 text-right text-rose-600">61-90 Days</th>
+              <th className="py-2.5 px-2 text-right text-rose-700 font-bold">90+ Days</th>
+              <th className="py-2.5 px-2 text-right">Invoiced</th>
+              <th className="py-2.5 px-2 text-right text-emerald-700">Paid</th>
+              <th className="py-2.5 px-3 text-right font-bold text-rose-700">Balance Due</th>
             </tr>
-          ) : (
-            arRows.map((r: any) => {
-              const displayCompany = r.customerCompany || r.customerName;
-              return (
-                <tr key={r.id} className="hover:bg-slate-50 transition-colors">
-                  <td className="py-2 px-2 font-mono font-bold text-slate-900">{r.invoiceNo}</td>
-                  <td className="py-2 px-2 text-slate-600 font-mono text-[11px] whitespace-nowrap">
-                    {r.date ? r.date.slice(0, 10) : '—'}
-                  </td>
-                  <td className="py-2 px-2 font-mono text-[11px] whitespace-nowrap">
-                    <span className={r.isOverdue ? 'text-rose-600 font-bold' : 'text-slate-600'}>
-                      {r.dueDate ? r.dueDate.slice(0, 10) : '—'}
-                    </span>
-                  </td>
-                  <td className="py-2 px-3">
-                    <div className="font-bold text-slate-900">{displayCompany}</div>
-                    {r.customerCompany && r.customerName && r.customerName !== r.customerCompany && (
-                      <div className="text-[10px] text-slate-500">Attn: {r.customerName}</div>
+          </thead>
+          <tbody className="divide-y divide-slate-200 text-slate-800">
+            {customerGroups.length === 0 ? (
+              <tr>
+                <td colSpan={11} className="py-12 text-center text-slate-400 font-medium">
+                  No unpaid customer invoices match the selected date range and filter criteria.
+                </td>
+              </tr>
+            ) : (
+              customerGroups.map((grp) => {
+                const isOpen = Boolean(expandedArCustomers[grp.key]);
+                return (
+                  <React.Fragment key={grp.key}>
+                    <tr
+                      onClick={() => toggleCustomer(grp.key)}
+                      className={`cursor-pointer transition-colors ${isOpen ? 'bg-blue-50/70' : 'hover:bg-slate-50'}`}
+                      title="Click to expand/collapse customer invoices"
+                    >
+                      <td className="py-2.5 px-2 text-center text-slate-500">
+                        <ChevronRight
+                          size={14}
+                          className={`inline-block transition-transform duration-150 ${isOpen ? 'rotate-90 text-blue-600' : ''}`}
+                        />
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <div className="font-bold text-slate-900">{grp.customerName}</div>
+                        {grp.maxOverdueDays > 0 && (
+                          <div className="text-[10px] text-rose-600 font-semibold">Max overdue: {grp.maxOverdueDays}d</div>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-2 text-center">
+                        <span className="px-2 py-0.5 rounded-full bg-slate-200/80 text-slate-700 font-mono text-[10px] font-bold">
+                          {grp.invoices.length}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-2 text-right font-mono text-emerald-700">{grp.current > 0 ? formatCurrency(grp.current) : '—'}</td>
+                      <td className="py-2.5 px-2 text-right font-mono text-amber-600">{grp.days1_30 > 0 ? formatCurrency(grp.days1_30) : '—'}</td>
+                      <td className="py-2.5 px-2 text-right font-mono text-amber-700">{grp.days31_60 > 0 ? formatCurrency(grp.days31_60) : '—'}</td>
+                      <td className="py-2.5 px-2 text-right font-mono text-rose-600">{grp.days61_90 > 0 ? formatCurrency(grp.days61_90) : '—'}</td>
+                      <td className="py-2.5 px-2 text-right font-mono font-bold text-rose-700">{grp.days90plus > 0 ? formatCurrency(grp.days90plus) : '—'}</td>
+                      <td className="py-2.5 px-2 text-right font-mono text-slate-700">{formatCurrency(grp.totalGross)}</td>
+                      <td className="py-2.5 px-2 text-right font-mono text-emerald-600">{grp.totalPaid > 0 ? formatCurrency(grp.totalPaid) : '—'}</td>
+                      <td className="py-2.5 px-3 text-right font-mono font-black text-rose-700">{formatCurrency(grp.totalBalanceDue)}</td>
+                    </tr>
+
+                    {isOpen && (
+                      <tr className="bg-slate-50/90">
+                        <td colSpan={11} className="p-0">
+                          <div className="px-6 py-3 border-y border-blue-200/70 bg-slate-50/90">
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-2">
+                              Unpaid Invoices Breakdown — {grp.customerName} ({grp.invoices.length})
+                            </div>
+                            <table className="w-full text-left border-collapse text-[11px] bg-white border border-slate-200 rounded">
+                              <thead>
+                                <tr className="bg-slate-100/80 border-b border-slate-200 text-slate-600 uppercase text-[9.5px]">
+                                  <th className="py-1.5 px-2">Invoice #</th>
+                                  <th className="py-1.5 px-2">Inv Date</th>
+                                  <th className="py-1.5 px-2">Due Date</th>
+                                  <th className="py-1.5 px-2">PO / Ref</th>
+                                  <th className="py-1.5 px-2 text-right">Subtotal</th>
+                                  <th className="py-1.5 px-2 text-right">Tax (SSCL+VAT)</th>
+                                  <th className="py-1.5 px-2 text-right font-bold">Gross Total</th>
+                                  <th className="py-1.5 px-2 text-right text-emerald-700">Paid</th>
+                                  <th className="py-1.5 px-2 text-right font-bold text-rose-700">Balance Due</th>
+                                  <th className="py-1.5 px-2 text-center">Aging</th>
+                                  <th className="py-1.5 px-2 text-center">Status</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100">
+                                {grp.invoices.map((r: any) => (
+                                  <tr key={r.id} className="hover:bg-blue-50/30">
+                                    <td className="py-1.5 px-2 font-mono font-bold text-slate-900">{r.invoiceNo}</td>
+                                    <td className="py-1.5 px-2 font-mono text-slate-600 whitespace-nowrap">{r.date ? r.date.slice(0, 10) : '—'}</td>
+                                    <td className="py-1.5 px-2 font-mono whitespace-nowrap">
+                                      <span className={r.isOverdue ? 'text-rose-600 font-bold' : 'text-slate-600'}>
+                                        {r.dueDate ? r.dueDate.slice(0, 10) : '—'}
+                                      </span>
+                                    </td>
+                                    <td className="py-1.5 px-2 font-mono text-slate-600">{r.poNo || '—'}</td>
+                                    <td className="py-1.5 px-2 text-right font-mono">{renderReportAmount(r.subtotal, r)}</td>
+                                    <td className="py-1.5 px-2 text-right font-mono text-slate-600">{renderReportAmount(r.taxAmount, r, true)}</td>
+                                    <td className="py-1.5 px-2 text-right font-mono font-bold text-slate-900">{renderReportAmount(r.total, r)}</td>
+                                    <td className="py-1.5 px-2 text-right font-mono text-emerald-600">{renderReportAmount(r.paidAmount, r, true)}</td>
+                                    <td className="py-1.5 px-2 text-right font-mono font-bold text-rose-700">{renderReportAmount(r.balanceDue, r)}</td>
+                                    <td className="py-1.5 px-2 text-center text-[10px] font-semibold whitespace-nowrap">
+                                      <span className={`px-1.5 py-0.5 rounded ${
+                                        r.agingBucket === 'Current' ? 'bg-emerald-100 text-emerald-800' :
+                                        r.agingBucket === '1-30 Days' ? 'bg-amber-100 text-amber-800' :
+                                        'bg-rose-100 text-rose-800 font-bold'
+                                      }`}>
+                                        {r.agingBucket}{r.daysOverdue > 0 ? ` (${r.daysOverdue}d)` : ''}
+                                      </span>
+                                    </td>
+                                    <td className="py-1.5 px-2 text-center">
+                                      <span className={`inline-block px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                                        r.status === 'paid' ? 'bg-emerald-100 text-emerald-800' :
+                                        r.status === 'partial' ? 'bg-amber-100 text-amber-800' :
+                                        r.status === 'overdue' ? 'bg-rose-100 text-rose-800' :
+                                        'bg-slate-100 text-slate-700'
+                                      }`}>
+                                        {r.status}
+                                      </span>
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </td>
+                      </tr>
                     )}
-                  </td>
-                  <td className="py-2 px-2 font-mono text-[11px] text-slate-600">{r.poNo || '—'}</td>
-                  <td className="py-2 px-2 text-right font-mono">
-                    {renderReportAmount(r.subtotal, r)}
-                  </td>
-                  <td className="py-2 px-2 text-right font-mono text-amber-700 font-medium">
-                    {renderReportAmount(r.ssclAmount, r, true)}
-                  </td>
-                  <td className="py-2 px-2 text-right font-mono text-emerald-700 font-medium">
-                    {renderReportAmount(r.vatAmount, r, true)}
-                  </td>
-                  <td className="py-2 px-2 text-right font-mono font-bold text-slate-900">
-                    {renderReportAmount(r.total, r)}
-                  </td>
-                  <td className="py-2 px-2 text-right font-mono text-emerald-600">
-                    {renderReportAmount(r.paidAmount, r, true)}
-                  </td>
-                  <td className="py-2 px-3 text-right font-mono font-black text-rose-700">
-                    {renderReportAmount(r.balanceDue, r)}
-                  </td>
-                  <td className="py-2 px-2 text-center text-[10.5px] font-semibold whitespace-nowrap">
-                    <span className={`px-1.5 py-0.5 rounded ${
-                      r.agingBucket === 'Current' ? 'bg-emerald-100 text-emerald-800' :
-                      r.agingBucket === '1-30 Days' ? 'bg-amber-100 text-amber-800' :
-                      'bg-rose-100 text-rose-800 font-bold'
-                    }`}>
-                      {r.agingBucket}{r.daysOverdue > 0 ? ` (${r.daysOverdue}d)` : ''}
-                    </span>
-                  </td>
-                  <td className="py-2 px-2 text-center">
-                    <span className={`inline-block px-2 py-0.5 rounded text-[9px] font-bold uppercase ${
-                      r.status === 'paid' ? 'bg-emerald-100 text-emerald-800' :
-                      r.status === 'partial' ? 'bg-amber-100 text-amber-800' :
-                      r.status === 'overdue' ? 'bg-rose-100 text-rose-800' :
-                      'bg-slate-100 text-slate-700'
-                    }`}>
-                      {r.status}
-                    </span>
-                  </td>
-                </tr>
-              );
-            })
-          )}
+                  </React.Fragment>
+                );
+              })
+            )}
 
-          {arRows.length > 0 && arData?.summary && (
-            <tr className="bg-slate-100 font-black border-t-2 border-slate-400 text-slate-900">
-              <td className="py-2.5 px-2" colSpan={5}>
-                TOTAL SUMMARY ({arRows.length} Customer Invoices)
-              </td>
-              <td className="py-2.5 px-2 text-right font-mono font-bold">{formatCurrency(arData.summary.totalSubtotal)}</td>
-              <td className="py-2.5 px-2 text-right font-mono font-bold text-amber-700">{formatCurrency(arData.summary.totalSscl)}</td>
-              <td className="py-2.5 px-2 text-right font-mono font-bold text-emerald-700">{formatCurrency(arData.summary.totalVat)}</td>
-              <td className="py-2.5 px-2 text-right font-mono font-black text-slate-900">{formatCurrency(arData.summary.totalGross)}</td>
-              <td className="py-2.5 px-2 text-right font-mono font-bold text-emerald-700">{formatCurrency(arData.summary.totalPaid)}</td>
-              <td className="py-2.5 px-3 text-right font-mono font-black text-rose-700 text-sm">{formatCurrency(arData.summary.totalBalanceDue)}</td>
-              <td className="py-2.5 px-2 text-center" colSpan={2}>—</td>
+            {customerGroups.length > 0 && arData?.summary && (
+              <tr className="bg-slate-100 font-black border-t-2 border-slate-400 text-slate-900">
+                <td className="py-2.5 px-2" colSpan={2}>
+                  TOTAL SUMMARY ({customerGroups.length} Customers)
+                </td>
+                <td className="py-2.5 px-2 text-center font-mono">{arRows.length}</td>
+                <td className="py-2.5 px-2 text-right font-mono text-emerald-700">{formatCurrency(arData.summary.agingBuckets?.current || 0)}</td>
+                <td className="py-2.5 px-2 text-right font-mono text-amber-600">{formatCurrency(arData.summary.agingBuckets?.days1_30 || 0)}</td>
+                <td className="py-2.5 px-2 text-right font-mono text-amber-700">{formatCurrency(arData.summary.agingBuckets?.days31_60 || 0)}</td>
+                <td className="py-2.5 px-2 text-right font-mono text-rose-600">{formatCurrency(arData.summary.agingBuckets?.days61_90 || 0)}</td>
+                <td className="py-2.5 px-2 text-right font-mono text-rose-700">{formatCurrency(arData.summary.agingBuckets?.days90plus || 0)}</td>
+                <td className="py-2.5 px-2 text-right font-mono">{formatCurrency(arData.summary.totalGross)}</td>
+                <td className="py-2.5 px-2 text-right font-mono text-emerald-700">{formatCurrency(arData.summary.totalPaid)}</td>
+                <td className="py-2.5 px-3 text-right font-mono font-black text-rose-700 text-sm">{formatCurrency(arData.summary.totalBalanceDue)}</td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    );
+  };
+
+  const renderApAgingSection = (apData: any, apRows: any[]) => {
+    const supplierMap = new Map<string, {
+      key: string;
+      supplierName: string;
+      bills: any[];
+      current: number;
+      days1_30: number;
+      days31_60: number;
+      days61_90: number;
+      days90plus: number;
+      totalGross: number;
+      totalPaid: number;
+      totalDue: number;
+      maxOverdueDays: number;
+    }>();
+
+    (apRows || []).forEach((r: any) => {
+      const supLabel = String(r.resolvedSupplierCompany || r.resolvedSupplierName || 'Unknown Vendor').trim();
+      const key = String(r.resolvedSupplierId || r.supplierId || supLabel).trim();
+      if (!supplierMap.has(key)) {
+        supplierMap.set(key, {
+          key,
+          supplierName: supLabel,
+          bills: [],
+          current: 0,
+          days1_30: 0,
+          days31_60: 0,
+          days61_90: 0,
+          days90plus: 0,
+          totalGross: 0,
+          totalPaid: 0,
+          totalDue: 0,
+          maxOverdueDays: 0
+        });
+      }
+      const grp = supplierMap.get(key)!;
+      grp.bills.push(r);
+      const due = Number(r.balanceDue || 0);
+      grp.totalGross += Number(r.totalAmount || 0);
+      grp.totalPaid += Number(r.paidAmount || 0);
+      grp.totalDue += due;
+      const od = Number(r.overdueDays || 0);
+      if (od > grp.maxOverdueDays) grp.maxOverdueDays = od;
+
+      if (due > 0) {
+        if (r.agingBucket === '1-30 Days') grp.days1_30 += due;
+        else if (r.agingBucket === '31-60 Days') grp.days31_60 += due;
+        else if (r.agingBucket === '61-90 Days') grp.days61_90 += due;
+        else if (r.agingBucket === '90+ Days') grp.days90plus += due;
+        else grp.current += due;
+      }
+    });
+
+    const supplierGroups = Array.from(supplierMap.values()).sort((a, b) => b.totalDue - a.totalDue || b.totalGross - a.totalGross);
+    const allExpanded = supplierGroups.length > 0 && supplierGroups.every(g => expandedApSuppliers[g.key]);
+
+    const toggleSupplier = (key: string) => {
+      setExpandedApSuppliers(prev => ({ ...prev, [key]: !prev[key] }));
+    };
+
+    const toggleAll = () => {
+      if (allExpanded) {
+        setExpandedApSuppliers({});
+      } else {
+        const next: Record<string, boolean> = {};
+        supplierGroups.forEach(g => { next[g.key] = true; });
+        setExpandedApSuppliers(next);
+      }
+    };
+
+    return (
+      <div className="overflow-x-auto">
+        {apData?.summary?.agingBuckets && (
+          <div className="mb-4 p-3 bg-slate-50 border border-slate-200 rounded text-xs flex items-center justify-between flex-wrap gap-2">
+            <div className="flex items-center gap-3 flex-wrap">
+              <span className="font-bold text-slate-700 uppercase tracking-wider text-[11px]">
+                Vendor AP Aging Schedule ({supplierGroups.length} Suppliers · {apRows.length} Bills):
+              </span>
+              <div className="flex items-center gap-4 text-xs font-mono flex-wrap">
+                <div>Current: <strong className="text-slate-800">{formatCurrency(apData.summary.agingBuckets.current || 0)}</strong></div>
+                <div>1-30d: <strong className="text-amber-600">{formatCurrency(apData.summary.agingBuckets.days1_30 || 0)}</strong></div>
+                <div>31-60d: <strong className="text-amber-700">{formatCurrency(apData.summary.agingBuckets.days31_60 || 0)}</strong></div>
+                <div>61-90d: <strong className="text-rose-600">{formatCurrency(apData.summary.agingBuckets.days61_90 || 0)}</strong></div>
+                <div>90d+: <strong className="text-rose-700 font-black">{formatCurrency(apData.summary.agingBuckets.days90plus || 0)}</strong></div>
+              </div>
+            </div>
+            {supplierGroups.length > 0 && (
+              <button
+                type="button"
+                onClick={toggleAll}
+                className="px-2.5 py-1 text-[11px] font-bold bg-white border border-slate-300 rounded hover:bg-slate-100 text-slate-700 cursor-pointer print:hidden"
+              >
+                {allExpanded ? 'Collapse All' : 'Expand All'}
+              </button>
+            )}
+          </div>
+        )}
+
+        <table className="w-full text-left border-collapse text-xs">
+          <thead>
+            <tr className="bg-slate-100 border-y border-slate-300 text-slate-700 uppercase text-[10px] tracking-wider">
+              <th className="py-2.5 px-2 w-7"></th>
+              <th className="py-2.5 px-3">Vendor / Supplier</th>
+              <th className="py-2.5 px-2 text-center">Bills</th>
+              <th className="py-2.5 px-2 text-right text-emerald-700">Current</th>
+              <th className="py-2.5 px-2 text-right text-amber-600">1-30 Days</th>
+              <th className="py-2.5 px-2 text-right text-amber-700">31-60 Days</th>
+              <th className="py-2.5 px-2 text-right text-rose-600">61-90 Days</th>
+              <th className="py-2.5 px-2 text-right text-rose-700 font-bold">90+ Days</th>
+              <th className="py-2.5 px-2 text-right">Billed Total</th>
+              <th className="py-2.5 px-2 text-right text-emerald-700">Paid</th>
+              <th className="py-2.5 px-3 text-right font-bold text-amber-700">Balance Due</th>
             </tr>
-          )}
-        </tbody>
-      </table>
-    </div>
-  );
+          </thead>
+          <tbody className="divide-y divide-slate-200 text-slate-800">
+            {supplierGroups.length === 0 ? (
+              <tr>
+                <td colSpan={11} className="py-12 text-center text-slate-400 font-medium">
+                  No vendor bills found matching the selected filters.
+                </td>
+              </tr>
+            ) : (
+              supplierGroups.map((grp) => {
+                const isOpen = Boolean(expandedApSuppliers[grp.key]);
+                return (
+                  <React.Fragment key={grp.key}>
+                    <tr
+                      onClick={() => toggleSupplier(grp.key)}
+                      className={`cursor-pointer transition-colors ${isOpen ? 'bg-amber-50/70' : 'hover:bg-slate-50'}`}
+                      title="Click to expand/collapse supplier vendor bills"
+                    >
+                      <td className="py-2.5 px-2 text-center text-slate-500">
+                        <ChevronRight
+                          size={14}
+                          className={`inline-block transition-transform duration-150 ${isOpen ? 'rotate-90 text-amber-600' : ''}`}
+                        />
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <div className="font-bold text-slate-900">{grp.supplierName}</div>
+                        {grp.maxOverdueDays > 0 && grp.totalDue > 0 && (
+                          <div className="text-[10px] text-rose-600 font-semibold">Max overdue: {grp.maxOverdueDays}d</div>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-2 text-center">
+                        <span className="px-2 py-0.5 rounded-full bg-slate-200/80 text-slate-700 font-mono text-[10px] font-bold">
+                          {grp.bills.length}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-2 text-right font-mono text-emerald-700">{grp.current > 0 ? formatCurrency(grp.current) : '—'}</td>
+                      <td className="py-2.5 px-2 text-right font-mono text-amber-600">{grp.days1_30 > 0 ? formatCurrency(grp.days1_30) : '—'}</td>
+                      <td className="py-2.5 px-2 text-right font-mono text-amber-700">{grp.days31_60 > 0 ? formatCurrency(grp.days31_60) : '—'}</td>
+                      <td className="py-2.5 px-2 text-right font-mono text-rose-600">{grp.days61_90 > 0 ? formatCurrency(grp.days61_90) : '—'}</td>
+                      <td className="py-2.5 px-2 text-right font-mono font-bold text-rose-700">{grp.days90plus > 0 ? formatCurrency(grp.days90plus) : '—'}</td>
+                      <td className="py-2.5 px-2 text-right font-mono text-slate-700">{formatCurrency(grp.totalGross)}</td>
+                      <td className="py-2.5 px-2 text-right font-mono text-emerald-600">{grp.totalPaid > 0 ? formatCurrency(grp.totalPaid) : '—'}</td>
+                      <td className="py-2.5 px-3 text-right font-mono font-black text-amber-700">{formatCurrency(grp.totalDue)}</td>
+                    </tr>
+
+                    {isOpen && (
+                      <tr className="bg-slate-50/90">
+                        <td colSpan={11} className="p-0">
+                          <div className="px-6 py-3 border-y border-amber-200/70 bg-slate-50/90">
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-2">
+                              Vendor Bills Breakdown — {grp.supplierName} ({grp.bills.length})
+                            </div>
+                            <table className="w-full text-left border-collapse text-[11px] bg-white border border-slate-200 rounded">
+                              <thead>
+                                <tr className="bg-slate-100/80 border-b border-slate-200 text-slate-600 uppercase text-[9.5px]">
+                                  <th className="py-1.5 px-2">Bill #</th>
+                                  <th className="py-1.5 px-2">Bill Date</th>
+                                  <th className="py-1.5 px-2">Due Date</th>
+                                  <th className="py-1.5 px-2">Inv Ref</th>
+                                  <th className="py-1.5 px-2">Category</th>
+                                  <th className="py-1.5 px-2">Source</th>
+                                  <th className="py-1.5 px-2 text-right">Subtotal</th>
+                                  <th className="py-1.5 px-2 text-right">Tax</th>
+                                  <th className="py-1.5 px-2 text-right font-bold">Gross Total</th>
+                                  <th className="py-1.5 px-2 text-right text-emerald-700">Paid</th>
+                                  <th className="py-1.5 px-2 text-right font-bold text-amber-700">Balance Due</th>
+                                  <th className="py-1.5 px-2 text-center">Aging</th>
+                                  <th className="py-1.5 px-2 text-center">Status</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100">
+                                {grp.bills.map((r: any) => (
+                                  <tr key={r.id} className="hover:bg-amber-50/30">
+                                    <td className="py-1.5 px-2 font-mono font-bold text-slate-900">{r.displayNo}</td>
+                                    <td className="py-1.5 px-2 font-mono text-slate-600 whitespace-nowrap">{r.date ? r.date.slice(0, 10) : '-'}</td>
+                                    <td className="py-1.5 px-2 font-mono whitespace-nowrap">
+                                      <span className={r.isOverdue ? 'text-rose-600 font-bold' : 'text-slate-600'}>
+                                        {r.dueDate ? r.dueDate.slice(0, 10) : '-'}
+                                      </span>
+                                    </td>
+                                    <td className="py-1.5 px-2 font-mono text-slate-600">{r.invoiceNo || '—'}</td>
+                                    <td className="py-1.5 px-2 text-slate-600">{r.billCategory || 'General'}</td>
+                                    <td className="py-1.5 px-2">
+                                      <span className={`px-1.5 py-0.5 rounded text-[9.5px] font-semibold ${r.grnId || r.poId ? 'bg-blue-100 text-blue-700' : 'bg-amber-100 text-amber-700'}`}>
+                                        {r.billSource}
+                                      </span>
+                                    </td>
+                                    <td className="py-1.5 px-2 text-right font-mono">{formatCurrency(r.subtotal || 0)}</td>
+                                    <td className="py-1.5 px-2 text-right font-mono text-slate-600">{r.taxAmount > 0 ? formatCurrency(r.taxAmount) : '—'}</td>
+                                    <td className="py-1.5 px-2 text-right font-mono font-bold text-slate-900">{formatCurrency(r.totalAmount)}</td>
+                                    <td className="py-1.5 px-2 text-right font-mono text-emerald-700">{formatCurrency(r.paidAmount)}</td>
+                                    <td className="py-1.5 px-2 text-right font-mono font-bold text-amber-700">{formatCurrency(r.balanceDue)}</td>
+                                    <td className="py-1.5 px-2 text-center text-[10px] font-semibold whitespace-nowrap">
+                                      <span className={`px-1.5 py-0.5 rounded ${
+                                        r.agingBucket === 'Current' ? 'bg-emerald-100 text-emerald-800' :
+                                        r.agingBucket === '1-30 Days' ? 'bg-amber-100 text-amber-800' :
+                                        'bg-rose-100 text-rose-800 font-bold'
+                                      }`}>
+                                        {r.agingBucket}{r.overdueDays > 0 ? ` (${r.overdueDays}d)` : ''}
+                                      </span>
+                                    </td>
+                                    <td className="py-1.5 px-2 text-center uppercase text-[9px] font-bold">
+                                      <span className={`px-1.5 py-0.5 rounded ${
+                                        r.balanceDue <= 0 ? 'bg-emerald-100 text-emerald-800' :
+                                        r.paidAmount > 0 ? 'bg-amber-100 text-amber-800' : 'bg-rose-100 text-rose-800'
+                                      }`}>
+                                        {r.balanceDue <= 0 ? 'Paid' : r.paidAmount > 0 ? 'Partial' : 'Unpaid'}
+                                      </span>
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </React.Fragment>
+                );
+              })
+            )}
+
+            {supplierGroups.length > 0 && apData?.summary && (
+              <tr className="bg-slate-100 font-black border-t-2 border-slate-400 text-slate-900">
+                <td className="py-2.5 px-2" colSpan={2}>
+                  TOTAL SUMMARY ({supplierGroups.length} Suppliers)
+                </td>
+                <td className="py-2.5 px-2 text-center font-mono">{apRows.length}</td>
+                <td className="py-2.5 px-2 text-right font-mono text-emerald-700">{formatCurrency(apData.summary.agingBuckets?.current || 0)}</td>
+                <td className="py-2.5 px-2 text-right font-mono text-amber-600">{formatCurrency(apData.summary.agingBuckets?.days1_30 || 0)}</td>
+                <td className="py-2.5 px-2 text-right font-mono text-amber-700">{formatCurrency(apData.summary.agingBuckets?.days31_60 || 0)}</td>
+                <td className="py-2.5 px-2 text-right font-mono text-rose-600">{formatCurrency(apData.summary.agingBuckets?.days61_90 || 0)}</td>
+                <td className="py-2.5 px-2 text-right font-mono text-rose-700">{formatCurrency(apData.summary.agingBuckets?.days90plus || 0)}</td>
+                <td className="py-2.5 px-2 text-right font-mono">{formatCurrency(apData.summary.totalGross)}</td>
+                <td className="py-2.5 px-2 text-right font-mono text-emerald-700">{formatCurrency(apData.summary.totalPaid)}</td>
+                <td className="py-2.5 px-3 text-right font-mono font-black text-amber-700 text-sm">{formatCurrency(apData.summary.totalDue)}</td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    );
+  };
 
   return (
     <div className="space-y-4 animate-fade-in w-full pb-12">
@@ -776,12 +1281,20 @@ export const FinancialReports: React.FC = () => {
             onChange={e => setActiveTab(e.target.value as MainTab)}
             className="text-xs sm:text-sm font-bold bg-surface border border-theme rounded-lg px-3.5 py-2 text-primary outline-none focus:ring-2 focus:ring-rex-500/40 focus:border-rex-500 min-w-[260px] sm:min-w-[320px] shadow-sm cursor-pointer"
           >
-            <optgroup label="Registers &amp; Aging Reports">
+            <optgroup label="Sales &amp; Tax Registers">
               <option value="invoices">Invoice Sales &amp; Tax Register</option>
               <option value="unpaid">Customer Aging (AR)</option>
-              <option value="vendor_bills">Vendor Aging (AP)</option>
-              <option value="cashbook">Daily Cashbook Movement</option>
               <option value="tax">Tax Liability (RAMIS)</option>
+            </optgroup>
+            <optgroup label="Purchasing &amp; Payables Reports">
+              <option value="po_payments">PO Value &amp; Payments Tracking</option>
+              <option value="vendor_bills">Vendor Bills &amp; Aging (AP)</option>
+              <option value="purchasing_payments">Supplier Payments &amp; Vouchers</option>
+              <option value="supplier_summary">Supplier-wise Purchasing Summary</option>
+              <option value="grn_reconciliation">GRN vs Vendor Bill Reconciliation</option>
+            </optgroup>
+            <optgroup label="Cashbook &amp; Ledger">
+              <option value="cashbook">Daily Cashbook Movement</option>
               <option value="account_ledger">Account Ledger (COA)</option>
             </optgroup>
             <optgroup label="Financial Statements">
@@ -794,7 +1307,7 @@ export const FinancialReports: React.FC = () => {
       </div>
 
       {/* QuickBooks-Style Dynamic Filter Bar */}
-      {['invoices', 'unpaid', 'vendor_bills', 'cashbook', 'tax', 'account_ledger', 'pnl', 'bs', 'tb', 'exp'].includes(activeTab) && (
+      {['invoices', 'unpaid', 'vendor_bills', 'po_payments', 'purchasing_payments', 'supplier_summary', 'grn_reconciliation', 'cashbook', 'tax', 'account_ledger', 'pnl', 'bs', 'tb', 'exp'].includes(activeTab) && (
         <GlassCard className="p-4 space-y-3">
           {/* Top Row: Quick Preset Buttons */}
           <div className="flex items-center justify-between flex-wrap gap-2">
@@ -955,6 +1468,69 @@ export const FinancialReports: React.FC = () => {
               </div>
             )}
 
+            {/* Purchasing Reports Filters */}
+            {['po_payments', 'purchasing_payments', 'supplier_summary', 'grn_reconciliation'].includes(activeTab) && (
+              <>
+                <div className="flex items-center gap-1.5 min-w-[200px] max-w-[240px]">
+                  <span className="text-xs text-muted font-medium shrink-0">Supplier:</span>
+                  <div className="flex-1">
+                    <SupplierAutocomplete
+                      value={supplierId === 'all' ? '' : supplierId}
+                      onChange={(sId) => setSupplierId(sId || 'all')}
+                      suppliers={suppliers}
+                      placeholder="All Suppliers..."
+                      showClear={true}
+                      className="text-xs"
+                    />
+                  </div>
+                </div>
+                {activeTab === 'po_payments' && (
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-muted font-medium">Payment Status:</span>
+                    <select
+                      value={statusFilter}
+                      onChange={e => setStatusFilter(e.target.value)}
+                      className="text-xs bg-surface border border-theme rounded-lg px-2.5 py-1.5 text-primary font-medium outline-none focus:ring-1 focus:ring-rex-500"
+                    >
+                      <option value="all">All POs</option>
+                      <option value="unpaid">Unpaid (0%)</option>
+                      <option value="partial">Partially Paid</option>
+                      <option value="paid">Fully Paid (100%)</option>
+                    </select>
+                  </div>
+                )}
+                {activeTab === 'purchasing_payments' && (
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-muted font-medium">Method:</span>
+                    <select
+                      value={statusFilter}
+                      onChange={e => setStatusFilter(e.target.value)}
+                      className="text-xs bg-surface border border-theme rounded-lg px-2.5 py-1.5 text-primary font-medium outline-none focus:ring-1 focus:ring-rex-500"
+                    >
+                      <option value="all">All Methods</option>
+                      <option value="Cash">Cash</option>
+                      <option value="Bank Transfer">Bank Transfer</option>
+                      <option value="Cheque">Cheque</option>
+                    </select>
+                  </div>
+                )}
+                {activeTab === 'grn_reconciliation' && (
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-muted font-medium">Billing:</span>
+                    <select
+                      value={statusFilter}
+                      onChange={e => setStatusFilter(e.target.value)}
+                      className="text-xs bg-surface border border-theme rounded-lg px-2.5 py-1.5 text-primary font-medium outline-none focus:ring-1 focus:ring-rex-500"
+                    >
+                      <option value="all">All GRNs</option>
+                      <option value="unbilled">Unbilled GRNs Only</option>
+                      <option value="billed">Billed GRNs Only</option>
+                    </select>
+                  </div>
+                )}
+              </>
+            )}
+
             {/* Vendor Bills Filters */}
             {activeTab === 'vendor_bills' && (
               <>
@@ -1094,6 +1670,140 @@ export const FinancialReports: React.FC = () => {
             <span className="text-[10px] uppercase font-bold text-rose-600 dark:text-rose-400 block">Outstanding Balance Due</span>
             <div className="text-lg font-black text-rose-600 dark:text-rose-400 mt-1">{formatCurrency(reportData.summary.totalBalanceDue)}</div>
             <span className="text-[10px] text-muted block mt-0.5">Pending Collection</span>
+          </GlassCard>
+        </div>
+      )}
+
+      {/* PO Payments KPI Cards */}
+      {activeTab === 'po_payments' && reportData?.summary && (
+        <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
+          <GlassCard className="p-3 border-l-4 border-l-blue-500">
+            <span className="text-[10px] uppercase font-bold text-muted block">Total POs</span>
+            <div className="text-lg font-black text-primary mt-1">{reportData.summary.totalPOs}</div>
+            <span className="text-[10px] text-muted block mt-0.5">Active Orders</span>
+          </GlassCard>
+          <GlassCard className="p-3 border-l-4 border-l-indigo-500">
+            <span className="text-[10px] uppercase font-bold text-indigo-600 block">Total PO Value</span>
+            <div className="text-lg font-black text-primary mt-1">{formatCurrency(reportData.summary.totalPoValue)}</div>
+            <span className="text-[10px] text-muted block mt-0.5">Committed (LKR)</span>
+          </GlassCard>
+          <GlassCard className="p-3 border-l-4 border-l-amber-500">
+            <span className="text-[10px] uppercase font-bold text-amber-600 block">Advance Paid</span>
+            <div className="text-lg font-black text-amber-600 mt-1">{formatCurrency(reportData.summary.totalAdvancePaid)}</div>
+            <span className="text-[10px] text-muted block mt-0.5">PO Advances</span>
+          </GlassCard>
+          <GlassCard className="p-3 border-l-4 border-l-teal-500">
+            <span className="text-[10px] uppercase font-bold text-teal-600 block">Bill Cash Paid</span>
+            <div className="text-lg font-black text-teal-600 mt-1">{formatCurrency(reportData.summary.totalBillCashPaid)}</div>
+            <span className="text-[10px] text-muted block mt-0.5">Post-Bill Settlements</span>
+          </GlassCard>
+          <GlassCard className="p-3 border-l-4 border-l-emerald-500">
+            <span className="text-[10px] uppercase font-bold text-emerald-600 block">Total Paid on POs</span>
+            <div className="text-lg font-black text-emerald-600 mt-1">{formatCurrency(reportData.summary.totalPaid)}</div>
+            <span className="text-[10px] text-muted block mt-0.5">Advance + Settlements</span>
+          </GlassCard>
+          <GlassCard className="p-3 border-l-4 border-l-rose-500 bg-rose-500/5">
+            <span className="text-[10px] uppercase font-bold text-rose-600 block">Remaining PO Balance</span>
+            <div className="text-lg font-black text-rose-600 mt-1">{formatCurrency(reportData.summary.totalRemaining)}</div>
+            <span className="text-[10px] text-muted block mt-0.5">Unbilled: {formatCurrency(reportData.summary.totalUnbilled)}</span>
+          </GlassCard>
+        </div>
+      )}
+
+      {/* Supplier Payments & Vouchers KPI Cards */}
+      {activeTab === 'purchasing_payments' && reportData?.summary && (
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+          <GlassCard className="p-3 border-l-4 border-l-blue-500">
+            <span className="text-[10px] uppercase font-bold text-muted block">Total Vouchers</span>
+            <div className="text-lg font-black text-primary mt-1">{reportData.summary.totalVouchers}</div>
+            <span className="text-[10px] text-muted block mt-0.5">Supplier Payments</span>
+          </GlassCard>
+          <GlassCard className="p-3 border-l-4 border-l-emerald-500">
+            <span className="text-[10px] uppercase font-bold text-emerald-600 block">Total Paid Out</span>
+            <div className="text-lg font-black text-emerald-600 mt-1">{formatCurrency(reportData.summary.totalPaid)}</div>
+            <span className="text-[10px] text-muted block mt-0.5">All Methods</span>
+          </GlassCard>
+          <GlassCard className="p-3 border-l-4 border-l-amber-500">
+            <span className="text-[10px] uppercase font-bold text-amber-600 block">PO Advances</span>
+            <div className="text-lg font-black text-amber-600 mt-1">{formatCurrency(reportData.summary.totalAdvances)}</div>
+            <span className="text-[10px] text-muted block mt-0.5">Prepayments</span>
+          </GlassCard>
+          <GlassCard className="p-3 border-l-4 border-l-indigo-500">
+            <span className="text-[10px] uppercase font-bold text-indigo-600 block">Bill Settlements</span>
+            <div className="text-lg font-black text-indigo-600 mt-1">{formatCurrency(reportData.summary.totalBillSettlements)}</div>
+            <span className="text-[10px] text-muted block mt-0.5">Against Bills</span>
+          </GlassCard>
+          <GlassCard className="p-3 border-l-4 border-l-rose-500 bg-rose-500/5">
+            <span className="text-[10px] uppercase font-bold text-rose-600 block">Pending Cheques</span>
+            <div className="text-lg font-black text-rose-600 mt-1">{formatCurrency(reportData.summary.pendingCheques)}</div>
+            <span className="text-[10px] text-muted block mt-0.5">Total Cheques: {formatCurrency(reportData.summary.totalCheques)}</span>
+          </GlassCard>
+        </div>
+      )}
+
+      {/* Supplier-wise Purchasing Summary KPI Cards */}
+      {activeTab === 'supplier_summary' && reportData?.summary && (
+        <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
+          <GlassCard className="p-3 border-l-4 border-l-blue-500">
+            <span className="text-[10px] uppercase font-bold text-muted block">Active Suppliers</span>
+            <div className="text-lg font-black text-primary mt-1">{reportData.summary.totalSuppliers}</div>
+            <span className="text-[10px] text-muted block mt-0.5">With POs / Bills</span>
+          </GlassCard>
+          <GlassCard className="p-3 border-l-4 border-l-indigo-500">
+            <span className="text-[10px] uppercase font-bold text-indigo-600 block">Total PO Value</span>
+            <div className="text-lg font-black text-primary mt-1">{formatCurrency(reportData.summary.totalPoValue)}</div>
+            <span className="text-[10px] text-muted block mt-0.5">Ordered</span>
+          </GlassCard>
+          <GlassCard className="p-3 border-l-4 border-l-purple-500">
+            <span className="text-[10px] uppercase font-bold text-purple-600 block">Total Billed</span>
+            <div className="text-lg font-black text-purple-600 mt-1">{formatCurrency(reportData.summary.totalBilled)}</div>
+            <span className="text-[10px] text-muted block mt-0.5">Vendor Bills</span>
+          </GlassCard>
+          <GlassCard className="p-3 border-l-4 border-l-amber-500">
+            <span className="text-[10px] uppercase font-bold text-amber-600 block">Advance Paid</span>
+            <div className="text-lg font-black text-amber-600 mt-1">{formatCurrency(reportData.summary.totalAdvancePaid)}</div>
+            <span className="text-[10px] text-muted block mt-0.5">PO Advances</span>
+          </GlassCard>
+          <GlassCard className="p-3 border-l-4 border-l-emerald-500">
+            <span className="text-[10px] uppercase font-bold text-emerald-600 block">Total Paid</span>
+            <div className="text-lg font-black text-emerald-600 mt-1">{formatCurrency(reportData.summary.totalPaid)}</div>
+            <span className="text-[10px] text-muted block mt-0.5">Settled to Date</span>
+          </GlassCard>
+          <GlassCard className="p-3 border-l-4 border-l-rose-500 bg-rose-500/5">
+            <span className="text-[10px] uppercase font-bold text-rose-600 block">Net AP Balance Due</span>
+            <div className="text-lg font-black text-rose-600 mt-1">{formatCurrency(reportData.summary.totalApDue)}</div>
+            <span className="text-[10px] text-muted block mt-0.5">Unpaid Vendor Bills</span>
+          </GlassCard>
+        </div>
+      )}
+
+      {/* GRN Reconciliation KPI Cards */}
+      {activeTab === 'grn_reconciliation' && reportData?.summary && (
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+          <GlassCard className="p-3 border-l-4 border-l-blue-500">
+            <span className="text-[10px] uppercase font-bold text-muted block">Total GRNs</span>
+            <div className="text-lg font-black text-primary mt-1">{reportData.summary.totalGrns}</div>
+            <span className="text-[10px] text-muted block mt-0.5">Unbilled: {reportData.summary.unbilledCount}</span>
+          </GlassCard>
+          <GlassCard className="p-3 border-l-4 border-l-indigo-500">
+            <span className="text-[10px] uppercase font-bold text-indigo-600 block">Total GRN Value</span>
+            <div className="text-lg font-black text-primary mt-1">{formatCurrency(reportData.summary.totalGrnValue)}</div>
+            <span className="text-[10px] text-muted block mt-0.5">Goods Received</span>
+          </GlassCard>
+          <GlassCard className="p-3 border-l-4 border-l-emerald-500">
+            <span className="text-[10px] uppercase font-bold text-emerald-600 block">Matched Billed Value</span>
+            <div className="text-lg font-black text-emerald-600 mt-1">{formatCurrency(reportData.summary.totalBilledValue)}</div>
+            <span className="text-[10px] text-muted block mt-0.5">Invoiced by Vendors</span>
+          </GlassCard>
+          <GlassCard className="p-3 border-l-4 border-l-amber-500 bg-amber-500/5">
+            <span className="text-[10px] uppercase font-bold text-amber-600 block">Unbilled GRN Liability</span>
+            <div className="text-lg font-black text-amber-600 mt-1">{formatCurrency(reportData.summary.totalUnbilledGrnValue)}</div>
+            <span className="text-[10px] text-muted block mt-0.5">Received, No Bill Yet</span>
+          </GlassCard>
+          <GlassCard className="p-3 border-l-4 border-l-rose-500">
+            <span className="text-[10px] uppercase font-bold text-rose-600 block">Net Price Variance</span>
+            <div className="text-lg font-black text-rose-600 mt-1">{formatCurrency(reportData.summary.totalVariance)}</div>
+            <span className="text-[10px] text-muted block mt-0.5">Bill Sub − GRN Value</span>
           </GlassCard>
         </div>
       )}
@@ -1265,6 +1975,10 @@ export const FinancialReports: React.FC = () => {
                     {activeTab === 'invoices' && 'INVOICE SALES & TAX BREAKDOWN REGISTER'}
                     {activeTab === 'unpaid' && 'ACCOUNTS RECEIVABLE & UNPAID INVOICES AGING REPORT'}
                     {activeTab === 'vendor_bills' && 'ACCOUNTS PAYABLE & VENDOR BILLS AGING REGISTER'}
+                    {activeTab === 'po_payments' && 'PURCHASE ORDER VALUE, ADVANCE & SETTLEMENT TRACKING REPORT'}
+                    {activeTab === 'purchasing_payments' && 'SUPPLIER PAYMENT VOUCHERS & DISBURSEMENT REGISTER'}
+                    {activeTab === 'supplier_summary' && 'SUPPLIER-WISE PURCHASING, PAYMENTS & PAYABLES SUMMARY'}
+                    {activeTab === 'grn_reconciliation' && 'GRN VS VENDOR BILL RECONCILIATION & UNBILLED LIABILITY REPORT'}
                     {activeTab === 'cashbook' && 'DAILY CASHBOOK INFLOW & OUTFLOW ANALYSIS'}
                     {activeTab === 'tax' && 'INLAND REVENUE DEPARTMENT (RAMIS) OUTPUT TAX REPORT'}
                     {activeTab === 'account_ledger' && (accountLedgerData?.mode === 'single' ? `GENERAL LEDGER — ${accountLedgerData?.account?.code} ${accountLedgerData?.account?.name?.toUpperCase()}` : 'CHART OF ACCOUNTS — GENERAL LEDGER SUMMARY')}
@@ -1405,110 +2119,231 @@ export const FinancialReports: React.FC = () => {
               {activeTab === 'unpaid' && renderArAgingSection(reportData, filteredRows)}
 
               {/* 1.5 VENDOR BILLS REGISTER / VENDOR AGING (AP) REPORT TABLE */}
-              {activeTab === 'vendor_bills' && (
-                <div className="overflow-x-auto">
-                  {/* Aging Schedule Summary Bar */}
-                  {reportData?.summary?.agingBuckets && (
-                    <div className="mb-4 p-3 bg-slate-50 border border-slate-200 rounded text-xs flex items-center justify-between flex-wrap gap-2">
-                      <span className="font-bold text-slate-700 uppercase tracking-wider text-[11px]">
-                        Vendor AP Aging Schedule:
-                      </span>
-                      <div className="flex items-center gap-4 text-xs font-mono">
-                        <div>Current: <strong className="text-slate-800">{formatCurrency(reportData.summary.agingBuckets.current || 0)}</strong></div>
-                        <div>1-30d: <strong className="text-amber-600">{formatCurrency(reportData.summary.agingBuckets.days1_30 || 0)}</strong></div>
-                        <div>31-60d: <strong className="text-amber-700">{formatCurrency(reportData.summary.agingBuckets.days31_60 || 0)}</strong></div>
-                        <div>61-90d: <strong className="text-rose-600">{formatCurrency(reportData.summary.agingBuckets.days61_90 || 0)}</strong></div>
-                        <div>90d+: <strong className="text-rose-700 font-black">{formatCurrency(reportData.summary.agingBuckets.days90plus || 0)}</strong></div>
-                      </div>
-                    </div>
-                  )}
+              {activeTab === 'vendor_bills' && renderApAgingSection(reportData, filteredRows)}
 
+              {/* 1.6 PO VALUE & PAYMENTS TRACKING */}
+              {activeTab === 'po_payments' && (
+                <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-slate-100 border-y border-slate-300 text-slate-700 uppercase text-[10px] tracking-wider">
-                        <th className="py-2.5 px-2">Bill #</th>
-                        <th className="py-2.5 px-2">Bill Date</th>
-                        <th className="py-2.5 px-2">Due Date</th>
-                        <th className="py-2.5 px-3">Vendor / Supplier</th>
-                        <th className="py-2.5 px-2">Category</th>
-                        <th className="py-2.5 px-2">Source</th>
-                        <th className="py-2.5 px-2 text-right">Net Subtotal</th>
-                        <th className="py-2.5 px-2 text-right text-amber-700">SSCL</th>
-                        <th className="py-2.5 px-2 text-right text-emerald-700">VAT (18%)</th>
-                        <th className="py-2.5 px-2 text-right font-bold">Gross Total</th>
-                        <th className="py-2.5 px-2 text-right text-emerald-700">Paid</th>
-                        <th className="py-2.5 px-3 text-right text-amber-700">Balance Due</th>
-                        <th className="py-2.5 px-2 text-center">Aging</th>
+                        <th className="py-2.5 px-2">PO #</th>
+                        <th className="py-2.5 px-2">PO Date</th>
+                        <th className="py-2.5 px-3">Supplier</th>
+                        <th className="py-2.5 px-2 text-right font-bold">PO Value (LKR)</th>
+                        <th className="py-2.5 px-2 text-right">GRN Value</th>
+                        <th className="py-2.5 px-2 text-right">Billed Value</th>
+                        <th className="py-2.5 px-2 text-right text-amber-700">Advance Paid</th>
+                        <th className="py-2.5 px-2 text-right text-teal-700">Bill Cash Paid</th>
+                        <th className="py-2.5 px-2 text-right font-bold text-emerald-700">Total Paid</th>
+                        <th className="py-2.5 px-3 text-right font-bold text-rose-700">Remaining</th>
+                        <th className="py-2.5 px-2 text-center">Paid %</th>
+                        <th className="py-2.5 px-2">Linked Bills / Vouchers</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {filteredRows.length === 0 ? (
+                        <tr><td colSpan={12} className="py-12 text-center text-slate-400">No purchase orders found matching filters.</td></tr>
+                      ) : filteredRows.map((r: any) => (
+                        <tr key={r.id} className="hover:bg-slate-50">
+                          <td className="py-2 px-2 font-mono font-bold text-slate-900 whitespace-nowrap">
+                            {r.poNo}
+                            {r.isConverted && <span className="ml-1 text-[9px] px-1 bg-indigo-100 text-indigo-700 rounded">{r.originalCurrency}</span>}
+                          </td>
+                          <td className="py-2 px-2 text-slate-600 whitespace-nowrap">{r.date || '-'}</td>
+                          <td className="py-2 px-3 font-semibold text-slate-800">{r.supplierName}</td>
+                          <td className="py-2 px-2 text-right font-mono font-bold text-slate-900">{formatCurrency(r.totalAmount)}</td>
+                          <td className="py-2 px-2 text-right font-mono text-slate-600">{formatCurrency(r.grnValue)}</td>
+                          <td className="py-2 px-2 text-right font-mono text-purple-700">{formatCurrency(r.billedAmount)}</td>
+                          <td className="py-2 px-2 text-right font-mono text-amber-700">{formatCurrency(r.advancePaid)}</td>
+                          <td className="py-2 px-2 text-right font-mono text-teal-700">{formatCurrency(r.billCashPaid)}</td>
+                          <td className="py-2 px-2 text-right font-mono font-bold text-emerald-700">{formatCurrency(r.totalPaid)}</td>
+                          <td className="py-2 px-3 text-right font-mono font-black text-rose-700">{formatCurrency(r.remainingPayable)}</td>
+                          <td className="py-2 px-2 text-center">
+                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                              r.paidPct >= 99.9 ? 'bg-emerald-100 text-emerald-800' :
+                              r.paidPct > 0 ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'
+                            }`}>{r.paidPct}%</span>
+                          </td>
+                          <td className="py-2 px-2 text-[10px] font-mono text-slate-500">
+                            {r.billNos && <div>Bills: {r.billNos}</div>}
+                            {r.advanceVouchers && <div>Adv: {r.advanceVouchers}</div>}
+                            {!r.billNos && !r.advanceVouchers && '-'}
+                          </td>
+                        </tr>
+                      ))}
+                      {filteredRows.length > 0 && reportData?.summary && (
+                        <tr className="bg-slate-100 font-black border-t-2 border-slate-400 text-slate-900">
+                          <td className="py-2.5 px-2" colSpan={3}>TOTALS ({reportData.summary.totalPOs} POs)</td>
+                          <td className="py-2.5 px-2 text-right font-mono">{formatCurrency(reportData.summary.totalPoValue)}</td>
+                          <td className="py-2.5 px-2 text-right font-mono">{formatCurrency(reportData.summary.totalGrnValue)}</td>
+                          <td className="py-2.5 px-2 text-right font-mono text-purple-700">{formatCurrency(reportData.summary.totalBilled)}</td>
+                          <td className="py-2.5 px-2 text-right font-mono text-amber-700">{formatCurrency(reportData.summary.totalAdvancePaid)}</td>
+                          <td className="py-2.5 px-2 text-right font-mono text-teal-700">{formatCurrency(reportData.summary.totalBillCashPaid)}</td>
+                          <td className="py-2.5 px-2 text-right font-mono text-emerald-700">{formatCurrency(reportData.summary.totalPaid)}</td>
+                          <td className="py-2.5 px-3 text-right font-mono text-rose-700">{formatCurrency(reportData.summary.totalRemaining)}</td>
+                          <td className="py-2.5 px-2" colSpan={2}>—</td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {/* 1.7 SUPPLIER PAYMENTS & VOUCHERS */}
+              {activeTab === 'purchasing_payments' && (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-100 border-y border-slate-300 text-slate-700 uppercase text-[10px] tracking-wider">
+                        <th className="py-2.5 px-2">Voucher #</th>
+                        <th className="py-2.5 px-2">Date</th>
+                        <th className="py-2.5 px-3">Supplier</th>
+                        <th className="py-2.5 px-2">Type</th>
+                        <th className="py-2.5 px-2">PO / Bill Ref</th>
+                        <th className="py-2.5 px-2">Method</th>
+                        <th className="py-2.5 px-2">Cheque / Ref</th>
+                        <th className="py-2.5 px-3">Description</th>
+                        <th className="py-2.5 px-3 text-right font-bold">Amount Paid (LKR)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {filteredRows.length === 0 ? (
+                        <tr><td colSpan={9} className="py-12 text-center text-slate-400">No supplier payment vouchers found.</td></tr>
+                      ) : filteredRows.map((r: any) => (
+                        <tr key={r.id} className="hover:bg-slate-50">
+                          <td className="py-2 px-2 font-mono font-bold text-slate-900 whitespace-nowrap">{r.voucherNo}</td>
+                          <td className="py-2 px-2 text-slate-600 whitespace-nowrap">{r.date || '-'}</td>
+                          <td className="py-2 px-3 font-semibold text-slate-800">{r.supplierName}</td>
+                          <td className="py-2 px-2">
+                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${r.paymentType === 'PO Advance' ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'}`}>
+                              {r.paymentType}
+                            </span>
+                          </td>
+                          <td className="py-2 px-2 font-mono text-[11px] text-slate-600">
+                            {[r.relatedPoId, r.relatedBillNo || r.relatedBillId].filter(Boolean).join(' / ') || '-'}
+                          </td>
+                          <td className="py-2 px-2 text-slate-700">{r.paymentMethod}</td>
+                          <td className="py-2 px-2 font-mono text-[11px] text-slate-600">
+                            {r.chequeNo ? `${r.chequeNo} (${r.chequeStatus || 'Pending'})` : (r.transactionRef || '-')}
+                          </td>
+                          <td className="py-2 px-3 text-slate-600 max-w-xs truncate">{r.description || '-'}</td>
+                          <td className="py-2 px-3 text-right font-mono font-bold text-emerald-700">{formatCurrency(r.amount)}</td>
+                        </tr>
+                      ))}
+                      {filteredRows.length > 0 && reportData?.summary && (
+                        <tr className="bg-slate-100 font-black border-t-2 border-slate-400 text-slate-900">
+                          <td className="py-2.5 px-2" colSpan={8}>TOTAL PAID ({reportData.summary.totalVouchers} Vouchers)</td>
+                          <td className="py-2.5 px-3 text-right font-mono text-emerald-700">{formatCurrency(reportData.summary.totalPaid)}</td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {/* 1.8 SUPPLIER-WISE PURCHASING SUMMARY */}
+              {activeTab === 'supplier_summary' && (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-100 border-y border-slate-300 text-slate-700 uppercase text-[10px] tracking-wider">
+                        <th className="py-2.5 px-3">Supplier</th>
+                        <th className="py-2.5 px-2 text-center">POs</th>
+                        <th className="py-2.5 px-2 text-right font-bold">Total PO Value</th>
+                        <th className="py-2.5 px-2 text-right">Total Billed</th>
+                        <th className="py-2.5 px-2 text-right text-amber-700">Advance Paid</th>
+                        <th className="py-2.5 px-2 text-right text-teal-700">Bill Cash Paid</th>
+                        <th className="py-2.5 px-2 text-right font-bold text-emerald-700">Total Paid</th>
+                        <th className="py-2.5 px-2 text-right text-slate-700">PO Remaining</th>
+                        <th className="py-2.5 px-3 text-right font-bold text-rose-700">AP Balance Due</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {filteredRows.length === 0 ? (
+                        <tr><td colSpan={9} className="py-12 text-center text-slate-400">No supplier purchasing activity found.</td></tr>
+                      ) : filteredRows.map((r: any) => (
+                        <tr key={r.id} className="hover:bg-slate-50">
+                          <td className="py-2 px-3 font-bold text-slate-900">{r.supplierName}</td>
+                          <td className="py-2 px-2 text-center font-mono">{r.poCount}</td>
+                          <td className="py-2 px-2 text-right font-mono font-bold text-slate-900">{formatCurrency(r.totalPoValue)}</td>
+                          <td className="py-2 px-2 text-right font-mono text-purple-700">{formatCurrency(r.totalBilled)}</td>
+                          <td className="py-2 px-2 text-right font-mono text-amber-700">{formatCurrency(r.advancePaid)}</td>
+                          <td className="py-2 px-2 text-right font-mono text-teal-700">{formatCurrency(r.billCashPaid)}</td>
+                          <td className="py-2 px-2 text-right font-mono font-bold text-emerald-700">{formatCurrency(r.totalPaid)}</td>
+                          <td className="py-2 px-2 text-right font-mono text-slate-700">{formatCurrency(r.poRemaining)}</td>
+                          <td className="py-2 px-3 text-right font-mono font-black text-rose-700">{formatCurrency(r.apBalanceDue)}</td>
+                        </tr>
+                      ))}
+                      {filteredRows.length > 0 && reportData?.summary && (
+                        <tr className="bg-slate-100 font-black border-t-2 border-slate-400 text-slate-900">
+                          <td className="py-2.5 px-3" colSpan={2}>TOTALS ({reportData.summary.totalSuppliers} Suppliers)</td>
+                          <td className="py-2.5 px-2 text-right font-mono">{formatCurrency(reportData.summary.totalPoValue)}</td>
+                          <td className="py-2.5 px-2 text-right font-mono text-purple-700">{formatCurrency(reportData.summary.totalBilled)}</td>
+                          <td className="py-2.5 px-2 text-right font-mono text-amber-700">{formatCurrency(reportData.summary.totalAdvancePaid)}</td>
+                          <td className="py-2.5 px-2 text-right font-mono">—</td>
+                          <td className="py-2.5 px-2 text-right font-mono text-emerald-700">{formatCurrency(reportData.summary.totalPaid)}</td>
+                          <td className="py-2.5 px-2 text-right font-mono">—</td>
+                          <td className="py-2.5 px-3 text-right font-mono text-rose-700">{formatCurrency(reportData.summary.totalApDue)}</td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {/* 1.9 GRN VS VENDOR BILL RECONCILIATION */}
+              {activeTab === 'grn_reconciliation' && (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-100 border-y border-slate-300 text-slate-700 uppercase text-[10px] tracking-wider">
+                        <th className="py-2.5 px-2">GRN #</th>
+                        <th className="py-2.5 px-2">Date</th>
+                        <th className="py-2.5 px-2">PO #</th>
+                        <th className="py-2.5 px-3">Supplier</th>
+                        <th className="py-2.5 px-2 text-center">Items</th>
+                        <th className="py-2.5 px-2 text-right font-bold">GRN Value</th>
+                        <th className="py-2.5 px-2">Matched Bill(s)</th>
+                        <th className="py-2.5 px-2 text-right">Billed Subtotal</th>
+                        <th className="py-2.5 px-2 text-right font-bold">Billed Gross</th>
+                        <th className="py-2.5 px-2 text-right">Price Variance</th>
                         <th className="py-2.5 px-2 text-center">Status</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200">
                       {filteredRows.length === 0 ? (
-                        <tr>
-                          <td colSpan={14} className="py-12 text-center text-slate-400 font-medium">
-                            No vendor bills found matching the selected filters.
+                        <tr><td colSpan={11} className="py-12 text-center text-slate-400">No GRN records found matching filters.</td></tr>
+                      ) : filteredRows.map((r: any) => (
+                        <tr key={r.id} className="hover:bg-slate-50">
+                          <td className="py-2 px-2 font-mono font-bold text-slate-900">{r.grnNo}</td>
+                          <td className="py-2 px-2 text-slate-600 whitespace-nowrap">{r.date || '-'}</td>
+                          <td className="py-2 px-2 font-mono text-slate-700">{r.poNo}</td>
+                          <td className="py-2 px-3 font-semibold text-slate-800">{r.supplierName}</td>
+                          <td className="py-2 px-2 text-center font-mono">{r.itemCount}</td>
+                          <td className="py-2 px-2 text-right font-mono font-bold text-slate-900">{formatCurrency(r.grnValue)}</td>
+                          <td className="py-2 px-2 font-mono text-[11px] text-slate-600">{r.billNos || '—'}</td>
+                          <td className="py-2 px-2 text-right font-mono text-slate-700">{r.isBilled ? formatCurrency(r.billedSubtotal) : '—'}</td>
+                          <td className="py-2 px-2 text-right font-mono font-bold text-emerald-700">{r.isBilled ? formatCurrency(r.billedValue) : '—'}</td>
+                          <td className={`py-2 px-2 text-right font-mono font-bold ${Math.abs(r.variance) > 0.01 ? 'text-rose-600' : 'text-slate-500'}`}>
+                            {r.isBilled ? formatCurrency(r.variance) : '—'}
+                          </td>
+                          <td className="py-2 px-2 text-center">
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${r.isBilled ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                              {r.status}
+                            </span>
                           </td>
                         </tr>
-                      ) : (
-                        filteredRows.map((r: any) => (
-                          <tr key={r.id} className="hover:bg-slate-50 transition-colors">
-                            <td className="py-2 px-2 font-mono font-bold text-slate-900">{r.displayNo}</td>
-                            <td className="py-2 px-2 text-slate-600 whitespace-nowrap">{r.date ? r.date.slice(0, 10) : '-'}</td>
-                            <td className="py-2 px-2 text-slate-600 whitespace-nowrap">
-                              <span className={r.isOverdue ? 'text-rose-600 font-bold' : ''}>
-                                {r.dueDate ? r.dueDate.slice(0, 10) : '-'}
-                              </span>
-                            </td>
-                            <td className="py-2 px-3">
-                              <div className="font-bold text-slate-900">{r.resolvedSupplierName}</div>
-                              {r.invoiceNo && <div className="text-[10px] text-slate-500 font-mono">Inv: {r.invoiceNo}</div>}
-                            </td>
-                            <td className="py-2 px-2 text-slate-600 text-[11px]">{r.billCategory || 'General'}</td>
-                            <td className="py-2 px-2 text-slate-600 text-[10.5px]">
-                              <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${r.grnId || r.poId ? 'bg-blue-100 text-blue-700' : 'bg-amber-100 text-amber-700'}`}>
-                                {r.billSource}
-                              </span>
-                            </td>
-                            <td className="py-2 px-2 text-right font-mono text-slate-700">{formatCurrency(r.subtotal || 0)}</td>
-                            <td className="py-2 px-2 text-right font-mono text-amber-700">{r.ssclAmount > 0 ? formatCurrency(r.ssclAmount) : '—'}</td>
-                            <td className="py-2 px-2 text-right font-mono text-emerald-700 font-semibold">{r.vatAmount > 0 ? formatCurrency(r.vatAmount) : '—'}</td>
-                            <td className="py-2 px-2 text-right font-mono font-bold text-slate-900">{formatCurrency(r.totalAmount)}</td>
-                            <td className="py-2 px-2 text-right font-mono text-emerald-700">{formatCurrency(r.paidAmount)}</td>
-                            <td className="py-2 px-3 text-right font-mono font-black text-amber-700">{formatCurrency(r.balanceDue)}</td>
-                            <td className="py-2 px-2 text-center text-[10.5px] font-semibold whitespace-nowrap">
-                              <span className={`px-1.5 py-0.5 rounded ${
-                                r.agingBucket === 'Current' ? 'bg-emerald-100 text-emerald-800' :
-                                r.agingBucket === '1-30 Days' ? 'bg-amber-100 text-amber-800' :
-                                'bg-rose-100 text-rose-800 font-bold'
-                              }`}>
-                                {r.agingBucket}{r.overdueDays > 0 ? ` (${r.overdueDays}d)` : ''}
-                              </span>
-                            </td>
-                            <td className="py-2 px-2 text-center uppercase text-[10px] font-bold">
-                              <span className={`px-1.5 py-0.5 rounded ${
-                                r.balanceDue <= 0 ? 'bg-emerald-100 text-emerald-800' :
-                                r.paidAmount > 0 ? 'bg-amber-100 text-amber-800' : 'bg-rose-100 text-rose-800'
-                              }`}>
-                                {r.balanceDue <= 0 ? 'Paid' : r.paidAmount > 0 ? 'Partial' : 'Unpaid'}
-                              </span>
-                            </td>
-                          </tr>
-                        ))
-                      )}
-
-                      {/* Summary Totals Row */}
+                      ))}
                       {filteredRows.length > 0 && reportData?.summary && (
                         <tr className="bg-slate-100 font-black border-t-2 border-slate-400 text-slate-900">
-                          <td className="py-2.5 px-2" colSpan={6}>
-                            TOTAL SUMMARY ({reportData.summary.totalBills} Vendor Bills)
-                          </td>
-                          <td className="py-2.5 px-2 text-right font-mono text-slate-700">{formatCurrency(reportData.summary.totalSubtotal || 0)}</td>
-                          <td className="py-2.5 px-2 text-right font-mono text-amber-700">{formatCurrency(reportData.summary.totalSscl || 0)}</td>
-                          <td className="py-2.5 px-2 text-right font-mono text-emerald-700">{formatCurrency(reportData.summary.totalVat || 0)}</td>
-                          <td className="py-2.5 px-2 text-right font-mono font-black">{formatCurrency(reportData.summary.totalGross)}</td>
-                          <td className="py-2.5 px-2 text-right font-mono font-bold text-emerald-700">{formatCurrency(reportData.summary.totalPaid)}</td>
-                          <td className="py-2.5 px-3 text-right font-mono font-black text-amber-700 text-sm">{formatCurrency(reportData.summary.totalDue)}</td>
-                          <td className="py-2.5 px-2 text-center" colSpan={2}>—</td>
+                          <td className="py-2.5 px-2" colSpan={5}>TOTALS ({reportData.summary.totalGrns} GRNs)</td>
+                          <td className="py-2.5 px-2 text-right font-mono">{formatCurrency(reportData.summary.totalGrnValue)}</td>
+                          <td className="py-2.5 px-2">Unbilled: {formatCurrency(reportData.summary.totalUnbilledGrnValue)}</td>
+                          <td className="py-2.5 px-2 text-right font-mono">—</td>
+                          <td className="py-2.5 px-2 text-right font-mono text-emerald-700">{formatCurrency(reportData.summary.totalBilledValue)}</td>
+                          <td className="py-2.5 px-2 text-right font-mono text-rose-700">{formatCurrency(reportData.summary.totalVariance)}</td>
+                          <td className="py-2.5 px-2 text-center">—</td>
                         </tr>
                       )}
                     </tbody>

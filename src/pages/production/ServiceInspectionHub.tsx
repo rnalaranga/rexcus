@@ -596,20 +596,11 @@ export const ServiceInspectionHub: React.FC = () => {
     }
   }
 
-  // Handle Quote Generation
-  const handleCreateQuotation = async (job: ServiceInspectionJob) => {
-    const ok = await dialogConfirm(`Generate formal Quotation for Service Job ${job.jobNo}? It will link replacement parts and machining operations.`)
-    if (!ok) return
-    try {
-      setSubmitting(true)
-      const res = await createServiceJobQuotation(job.id, { createdBy: user?.name || 'Estimator' })
-      toast(`Quotation #${res.quotationNo} generated successfully for Rs. ${Number(res.totalAmount).toLocaleString()}!`, 'success')
-      await loadData()
-    } catch (err: any) {
-      toast(err.message || 'Failed to generate quotation', 'error')
-    } finally {
-      setSubmitting(false)
-    }
+  // Open Custom Quotation Builder with Service Job pre-filled
+  const handleCreateQuotation = (job: ServiceInspectionJob) => {
+    const targetCust = job.customerId || 'WALK-IN'
+    const qParam = job.quotationId ? `&quoteId=${encodeURIComponent(job.quotationId)}` : ''
+    navigate(`/crm/quotations/new/${encodeURIComponent(targetCust)}?serviceJobId=${encodeURIComponent(job.id)}${qParam}`)
   }
 
   // Open Decision Modal
@@ -949,7 +940,7 @@ export const ServiceInspectionHub: React.FC = () => {
       header: 'Actions',
       render: (_, job) => {
         const needsDismantleWo = !job.dismantleWorkOrderNo && !job.inspectionWorkOrderId
-        const canPrepareQuote = Boolean(job.findings && !job.quotationNo && !job.outwardGatePassNo)
+        const canPrepareQuote = Boolean(!job.quotationNo && !job.outwardGatePassNo)
         const canFinanceDispatch = Boolean(isFinance && (job.status === 'diagnosis_complete' || job.status === 'in_inspection' || job.status === 'declined') && !job.outwardGatePassNo)
         const canCustomerDecision = Boolean(job.quotationNo && job.customerDecision === 'Pending')
         const canOutGp = Boolean((job.status === 'declined' || job.status === 'in_repair' || job.status === 'approved') && !job.outwardGatePassNo)
@@ -1097,13 +1088,13 @@ export const ServiceInspectionHub: React.FC = () => {
                 >
                   <Wrench className="w-3.5 h-3.5 text-rex-500" /> {job.findings ? 'Edit Findings' : 'Enter Findings'}
                 </button>
-                {canPrepareQuote && (
+                {!job.outwardGatePassNo && (
                   <button
                     type="button"
                     onClick={() => { setOpenActionJobId(null); handleCreateQuotation(job) }}
-                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-surface2 text-blue-600 dark:text-blue-400"
+                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-surface2 text-blue-600 dark:text-blue-400 font-semibold"
                   >
-                    <FileText className="w-3.5 h-3.5" /> Prepare Quote
+                    <FileText className="w-3.5 h-3.5" /> {job.quotationNo ? 'Open / Edit Quote' : 'Create Custom Quote'}
                   </button>
                 )}
                 {canFinanceDispatch && (

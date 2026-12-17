@@ -228,6 +228,7 @@ export const QuotationBuilder: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams()
   const quoteIdParam = searchParams.get('quoteId')
   const cloneIdParam = searchParams.get('cloneId')
+  const serviceJobIdParam = searchParams.get('serviceJobId')
   const previewParam = searchParams.get('preview') === 'true'
   const isTemplateMode = searchParams.get('mode') === 'template'
   const editTemplateId = searchParams.get('editTemplateId')
@@ -343,6 +344,89 @@ export const QuotationBuilder: React.FC = () => {
   const [editReasonInput, setEditReasonInput] = useState('');
   const [isSubmittingEditRequest, setIsSubmittingEditRequest] = useState(false);
   const [isCreatingVersion, setIsCreatingVersion] = useState(false);
+  const [linkedServiceJob, setLinkedServiceJob] = useState<any>(null);
+  const serviceJobLoadedRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!serviceJobIdParam || serviceJobLoadedRef.current === serviceJobIdParam) return;
+    serviceJobLoadedRef.current = serviceJobIdParam;
+    fetch(`${import.meta.env.VITE_API_URL || '/api'}/production/service-jobs/${encodeURIComponent(serviceJobIdParam)}`)
+      .then(res => res.ok ? res.json() : null)
+      .then(job => {
+        if (!job || job.error) return;
+        setLinkedServiceJob(job);
+        if (quoteIdParam || cloneIdParam) return;
+
+        if (job.customerId) setSelectedLeadId(job.customerId);
+        if (job.customerCompany || job.customerName) {
+          setCustomerName(job.customerCompany || job.customerName);
+        }
+        if (job.contactPerson || job.customerName) {
+          setAttention(job.contactPerson || job.customerName);
+        }
+        setSubject(`Service & Repair Quotation - ${job.itemName || 'Equipment'} (SRN: ${job.jobNo})`);
+
+        let parts: any[] = [];
+        let ops: any[] = [];
+        try { parts = typeof job.requiredParts === 'string' ? JSON.parse(job.requiredParts) : (job.requiredParts || []); } catch {}
+        try { ops = typeof job.requiredOperations === 'string' ? JSON.parse(job.requiredOperations) : (job.requiredOperations || []); } catch {}
+
+        const builtItems: { id: number; desc: string; qty: number; unitPrice: number; note: string }[] = [];
+        const baseTs = Date.now();
+        parts.forEach((p: any, idx: number) => {
+          const qty = Number(p.qty || 1);
+          const unitPrice = Number(p.unitPrice || (p.total && qty ? Number(p.total) / qty : 0));
+          builtItems.push({
+            id: baseTs + idx + 1,
+            desc: `Replacement Part: ${p.name || 'Component'}${p.partNo ? ` (P/N: ${p.partNo})` : ''}`,
+            qty,
+            unitPrice,
+            note: ''
+          });
+        });
+        ops.forEach((op: any, idx: number) => {
+          const qty = Number(op.estimatedHours || 1);
+          const unitPrice = Number(op.hourlyRate || (op.total && qty ? Number(op.total) / qty : 0));
+          builtItems.push({
+            id: baseTs + 100 + idx + 1,
+            desc: `Machining / Labor: ${op.operationName || 'Operation'}${op.machineName ? ` [${op.machineName}]` : ''}`,
+            qty,
+            unitPrice,
+            note: ''
+          });
+        });
+
+        if (builtItems.length === 0) {
+          const jobItems = Array.isArray(job.items) && job.items.length > 0
+            ? job.items
+            : [{ itemName: job.itemName, modelNo: job.modelNo, serialNo: job.serialNo, qty: 1, findings: job.findings }];
+          const fallbackCost = Number(job.estimatedRepairCost || 0) > 0
+            ? Number(job.estimatedRepairCost)
+            : Number(job.inspectionFee || 0);
+          jobItems.forEach((it: any, idx: number) => {
+            const descParts = [
+              `Overhaul & Repair of ${it.itemName || 'Equipment'}`,
+              it.modelNo ? `Model: ${it.modelNo}` : '',
+              it.serialNo ? `S/N: ${it.serialNo}` : '',
+              it.findings ? `Findings: ${it.findings}` : ''
+            ].filter(Boolean);
+            builtItems.push({
+              id: baseTs + idx + 1,
+              desc: descParts.join(' | '),
+              qty: Number(it.qty || 1),
+              unitPrice: idx === 0 ? fallbackCost : 0,
+              note: ''
+            });
+          });
+        }
+
+        if (builtItems.length > 0) {
+          setCustItems(builtItems);
+          setJobItems(builtItems.map((it, idx) => ({ id: baseTs + 500 + idx, text: it.desc })));
+        }
+      })
+      .catch(() => {});
+  }, [serviceJobIdParam, quoteIdParam, cloneIdParam]);
 
   const loadVersions = useCallback(async () => {
       try {
@@ -1806,6 +1890,7 @@ export const QuotationBuilder: React.FC = () => {
       docNo, issueNo, issueDate, quoDate, vatNo, tinNo, quotationNo: activeQuoNo, baseQuotationNo,
       ...(isRev ? { isRevision: true, status: 'Draft' } : {}),
       jobQty, jobItems, attention, subject, attachments, customerName, customerAddress,
+      ...(linkedServiceJob?.id || serviceJobIdParam ? { serviceJobId: linkedServiceJob?.id || serviceJobIdParam, serviceJobNo: linkedServiceJob?.jobNo || undefined } : {}),
       boms: bomsWithTotals,
       custItems, custTerms, custValidity, custDelivery,
       custDiscount: custDiscountType === 'percent' ? custDiscount : (custSubtotal > 0 ? Number(((custDiscountAmt / custSubtotal) * 100).toFixed(2)) : 0),

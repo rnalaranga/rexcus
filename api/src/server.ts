@@ -2149,6 +2149,21 @@ async function runDatabaseSync() {
       INDEX idx_cdn_type (type),
       INDEX idx_cdn_date (date)
     )`,
+    `CREATE TABLE IF NOT EXISTS legacy_busy_invoices (
+      id VARCHAR(50) PRIMARY KEY,
+      invoiceNo VARCHAR(100) NOT NULL,
+      date VARCHAR(50) DEFAULT NULL,
+      customerId VARCHAR(50) DEFAULT NULL,
+      customerName VARCHAR(255) NOT NULL,
+      amount DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+      vatAmount DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+      totalAmount DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+      description TEXT DEFAULT NULL,
+      createdBy VARCHAR(100) DEFAULT 'Accounts Officer',
+      createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_lbi_inv (invoiceNo),
+      INDEX idx_lbi_cust (customerName)
+    )`,
     `CREATE TABLE IF NOT EXISTS sales_order_returns (
       id VARCHAR(50) PRIMARY KEY,
       returnNo VARCHAR(100) NOT NULL,
@@ -5851,6 +5866,21 @@ app.post('/api/quotations', async (req, res) => {
     };
     
     await db.query('INSERT INTO quotations SET ?', newQuotation);
+
+    // Link back to Service & Inspection Job if created from a Service Job
+    const linkedSvcId = data.serviceJobId || qData.serviceJobId;
+    if (!isDraft && linkedSvcId) {
+      try {
+        await db.query(
+          `UPDATE service_inspection_jobs
+           SET quotationId = ?, quotationNo = ?, quotationAmount = ?, status = 'quoted', updatedAt = NOW()
+           WHERE id = ? OR jobNo = ?`,
+          [newQuotation.id, newQuotation.quotationNo, Number(newQuotation.totalAmount || 0), linkedSvcId, linkedSvcId]
+        );
+      } catch (svcErr) {
+        console.error('Error linking quotation to service job:', svcErr);
+      }
+    }
 
     // If new draft was inserted, ensure older duplicate drafts are moved to trash
     if (isDraft) {
@@ -17841,6 +17871,89 @@ app.post('/api/finance/payment-vouchers', async (req, res) => {
   }
 });
 
+// --- BUSY LEGACY INVOICES (For Credit / Debit Note Reference) ---
+app.get('/api/finance/busy-invoices', async (req, res) => {
+  try {
+    await db.query(`
+      CREATE TABLE IF NOT EXISTS legacy_busy_invoices (
+        id VARCHAR(50) PRIMARY KEY,
+        invoiceNo VARCHAR(100) NOT NULL,
+        date VARCHAR(50) DEFAULT NULL,
+        customerId VARCHAR(50) DEFAULT NULL,
+        customerName VARCHAR(255) NOT NULL,
+        amount DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+        vatAmount DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+        totalAmount DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+        description TEXT DEFAULT NULL,
+        createdBy VARCHAR(100) DEFAULT 'Accounts Officer',
+        createdAt DATETIME DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    const [rows]: any = await db.query('SELECT * FROM legacy_busy_invoices ORDER BY createdAt DESC, id DESC');
+    res.json(rows || []);
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || 'Failed to fetch Busy invoices' });
+  }
+});
+
+app.post('/api/finance/busy-invoices', async (req, res) => {
+  try {
+    const { invoiceNo, date, customerId, customerName, amount, vatAmount, description, createdBy } = req.body || {};
+    if (!invoiceNo || !String(invoiceNo).trim()) {
+      return res.status(400).json({ error: 'Invoice number is required' });
+    }
+    if (!customerName || !String(customerName).trim()) {
+      return res.status(400).json({ error: 'Customer name is required' });
+    }
+    const netAmt = Number(amount || 0);
+    const vatAmt = Number(vatAmount || 0);
+    const totalAmt = Math.round((netAmt + vatAmt) * 100) / 100;
+    const id = `BUSY-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+
+    await db.query(
+      `INSERT INTO legacy_busy_invoices (id, invoiceNo, date, customerId, customerName, amount, vatAmount, totalAmount, description, createdBy, createdAt)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+      [
+        id,
+        String(invoiceNo).trim(),
+        date ? String(date).slice(0, 10) : new Date().toISOString().slice(0, 10),
+        customerId || null,
+        String(customerName).trim(),
+        netAmt,
+        vatAmt,
+        totalAmt,
+        description ? String(description).trim() : null,
+        createdBy || 'Accounts Officer'
+      ]
+    );
+    res.json({
+      success: true,
+      invoice: {
+        id,
+        invoiceNo: String(invoiceNo).trim(),
+        date: date ? String(date).slice(0, 10) : new Date().toISOString().slice(0, 10),
+        customerId: customerId || null,
+        customerName: String(customerName).trim(),
+        amount: netAmt,
+        vatAmount: vatAmt,
+        totalAmount: totalAmt,
+        description: description ? String(description).trim() : null
+      }
+    });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || 'Failed to save Busy invoice' });
+  }
+});
+
+app.delete('/api/finance/busy-invoices/:id', async (req, res) => {
+  try {
+    await db.query('DELETE FROM legacy_busy_invoices WHERE id = ?', [req.params.id]);
+    res.json({ success: true });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || 'Failed to delete Busy invoice' });
+  }
+});
+
 // --- CREDIT & DEBIT NOTES (Sales & Purchase Returns / Adjustments with Auto GL) ---
 app.get('/api/finance/credit-debit-notes', async (req, res) => {
   try {
@@ -21378,6 +21491,509 @@ app.get('/api/finance/reports/advanced', async (req, res) => {
           agingBuckets
         },
         rows: filteredEnriched
+      });
+    }
+
+    // 4. PURCHASE ORDERS VALUE & PAYMENTS REPORT
+    if (reportType === 'po_payments') {
+      const supplierId = (req.query.supplierId as string) || '';
+
+      const [curRows]: any = await db.query('SELECT code, exchangeRate FROM currencies').catch(() => [[]]);
+      const liveRateMap: Record<string, number> = { LKR: 1 };
+      for (const c of (curRows || [])) {
+        const code = String(c.code || '').toUpperCase().trim();
+        const rVal = Number(c.exchangeRate || 1);
+        if (code && rVal > 0) liveRateMap[code] = rVal;
+      }
+
+      let poQuery = `
+        SELECT
+          po.*,
+          COALESCE(s.name, s.company, 'Unknown Supplier') as resolvedSupplierName,
+          s.company as resolvedSupplierCompany
+        FROM purchase_orders po
+        LEFT JOIN suppliers s ON po.supplierId = s.id
+        WHERE (po.status IS NULL OR LOWER(po.status) NOT IN ('cancelled', 'canceled', 'void'))
+      `;
+      const params: any[] = [];
+      if (supplierId && supplierId !== 'all') {
+        poQuery += ' AND po.supplierId = ?';
+        params.push(supplierId);
+      }
+      if (startDate) {
+        poQuery += ' AND DATE(COALESCE(po.date, po.createdAt)) >= ?';
+        params.push(startDate);
+      }
+      if (endDate) {
+        poQuery += ' AND DATE(COALESCE(po.date, po.createdAt)) <= ?';
+        params.push(endDate);
+      }
+      if (status && status !== 'all') {
+        if (status === 'paid') {
+          poQuery += ' AND LOWER(po.status) != "cancelled"';
+        } else if (status !== 'unpaid' && status !== 'partial') {
+          poQuery += ' AND LOWER(po.status) = LOWER(?)';
+          params.push(status);
+        }
+      }
+      poQuery += ' ORDER BY COALESCE(po.date, po.createdAt) DESC, po.id DESC';
+
+      const [poRows]: any = await db.query(poQuery, params);
+      const [allBills]: any = await db.query(
+        `SELECT id, poId, poIds, grnId, invoiceNo, amount, paidAmount, advanceApplied, status, currency, exchangeRate
+         FROM supplier_bills
+         WHERE (status IS NULL OR LOWER(status) NOT IN ('cancelled', 'canceled', 'void'))`
+      ).catch(() => [[]]);
+      const [allGrns]: any = await db.query(
+        `SELECT id, poId, poIds, items, date, status FROM grns WHERE (status IS NULL OR LOWER(status) NOT IN ('cancelled', 'canceled'))`
+      ).catch(() => [[]]);
+
+      let totalPoValue = 0;
+      let totalBilled = 0;
+      let totalUnbilled = 0;
+      let totalAdvancePaid = 0;
+      let totalBillCashPaid = 0;
+      let totalPaid = 0;
+      let totalRemaining = 0;
+      let totalGrnValue = 0;
+
+      const parseList = (v: any): string[] => {
+        if (!v) return [];
+        if (Array.isArray(v)) return v.map(String);
+        if (typeof v === 'string') {
+          try {
+            const p = JSON.parse(v);
+            if (Array.isArray(p)) return p.map(String);
+          } catch {}
+          return v.split(',').map(s => s.trim()).filter(Boolean);
+        }
+        return [];
+      };
+
+      const processed = (poRows || []).map((po: any) => {
+        const cur = String(po.currency || 'LKR').toUpperCase().trim() || 'LKR';
+        const isForeign = cur !== 'LKR';
+        const rate = isForeign ? (liveRateMap[cur] || (cur === 'USD' ? 310 : 1)) : 1;
+
+        const origSubtotal = Number(po.subtotal || 0);
+        const origTax = Number(po.tax || 0);
+        const origTotal = Number(po.totalAmount || (origSubtotal + origTax + Number(po.shippingCost || 0)));
+        const origAdvPaid = Number(po.advancePaid || 0);
+
+        const matchedBills = (allBills || []).filter((b: any) => {
+          if (b.poId && String(b.poId) === String(po.id)) return true;
+          return parseList(b.poIds).includes(String(po.id));
+        });
+
+        const matchedGrns = (allGrns || []).filter((g: any) => {
+          if (g.poId && String(g.poId) === String(po.id)) return true;
+          return parseList(g.poIds).includes(String(po.id));
+        });
+
+        let grnValueLkr = 0;
+        for (const g of matchedGrns) {
+          let gItems: any[] = [];
+          try { gItems = typeof g.items === 'string' ? JSON.parse(g.items || '[]') : (g.items || []); } catch {}
+          const gVal = gItems.reduce((s: number, it: any) => s + (Number(it.receivedQty ?? it.qty ?? 0) * Number(it.unitPrice ?? it.price ?? 0)), 0);
+          grnValueLkr += gVal * rate;
+        }
+
+        let billedValueLkr = 0;
+        let billCashPaidLkr = 0;
+        let billAdvAppliedLkr = 0;
+        for (const b of matchedBills) {
+          const bCur = String(b.currency || cur || 'LKR').toUpperCase().trim();
+          const bRate = bCur !== 'LKR' ? (Number(b.exchangeRate) > 1 ? Number(b.exchangeRate) : (liveRateMap[bCur] || 310)) : 1;
+          const bAmt = Number(b.amount || 0);
+          const bPaid = Number(b.paidAmount || 0);
+          const bAdv = Number(b.advanceApplied || 0);
+          const bCash = Math.max(0, bPaid - bAdv);
+          billedValueLkr += bAmt * bRate;
+          billCashPaidLkr += bCash * bRate;
+          billAdvAppliedLkr += bAdv * bRate;
+        }
+        // Fallback if PO has billedAmount stored directly without matched bill rows
+        if (matchedBills.length === 0 && Number(po.billedAmount || 0) > 0) {
+          billedValueLkr = Number(po.billedAmount) * rate;
+        }
+
+        const poTotalLkr = Math.round(origTotal * rate * 100) / 100;
+        const poSubLkr = Math.round(origSubtotal * rate * 100) / 100;
+        const poTaxLkr = Math.round(origTax * rate * 100) / 100;
+        const advPaidLkr = Math.round(origAdvPaid * rate * 100) / 100;
+        const totalPaidLkr = Math.round((advPaidLkr + billCashPaidLkr) * 100) / 100;
+        const remainingLkr = Math.max(0, Math.round((poTotalLkr - totalPaidLkr) * 100) / 100);
+        const unbilledLkr = Math.max(0, Math.round((poTotalLkr - billedValueLkr) * 100) / 100);
+        const paidPct = poTotalLkr > 0 ? Math.min(100, Math.round((totalPaidLkr / poTotalLkr) * 1000) / 10) : 0;
+
+        const paymentState = remainingLkr <= 0.01 && poTotalLkr > 0 ? 'paid' : (totalPaidLkr > 0.01 ? 'partial' : 'unpaid');
+
+        return {
+          id: po.id,
+          poNo: po.id,
+          date: po.date ? String(po.date).slice(0, 10) : (po.createdAt ? String(po.createdAt).slice(0, 10) : ''),
+          expectedDate: po.expectedDate ? String(po.expectedDate).slice(0, 10) : '',
+          supplierId: po.supplierId,
+          supplierName: po.resolvedSupplierName,
+          status: po.status || 'draft',
+          billingStatus: po.billingStatus || (billedValueLkr >= poTotalLkr && poTotalLkr > 0 ? 'billed' : billedValueLkr > 0 ? 'partial' : 'unbilled'),
+          paymentState,
+          currency: 'LKR',
+          originalCurrency: cur,
+          isConverted: isForeign,
+          liveExchangeRate: rate,
+          subtotal: poSubLkr,
+          tax: poTaxLkr,
+          totalAmount: poTotalLkr,
+          originalTotalAmount: origTotal,
+          grnCount: matchedGrns.length,
+          grnValue: Math.round(grnValueLkr * 100) / 100,
+          billCount: matchedBills.length,
+          billNos: matchedBills.map((b: any) => b.invoiceNo || b.id).join(', '),
+          billedAmount: Math.round(billedValueLkr * 100) / 100,
+          unbilledAmount: unbilledLkr,
+          advancePaid: advPaidLkr,
+          advanceVouchers: parseList(po.advanceVouchers).join(', '),
+          billCashPaid: Math.round(billCashPaidLkr * 100) / 100,
+          totalPaid: totalPaidLkr,
+          remainingPayable: remainingLkr,
+          paidPct
+        };
+      }).filter((r: any) => {
+        if (status === 'paid') return r.paymentState === 'paid';
+        if (status === 'partial') return r.paymentState === 'partial';
+        if (status === 'unpaid') return r.paymentState === 'unpaid';
+        return true;
+      });
+
+      processed.forEach((r: any) => {
+        totalPoValue += r.totalAmount;
+        totalBilled += r.billedAmount;
+        totalUnbilled += r.unbilledAmount;
+        totalAdvancePaid += r.advancePaid;
+        totalBillCashPaid += r.billCashPaid;
+        totalPaid += r.totalPaid;
+        totalRemaining += r.remainingPayable;
+        totalGrnValue += r.grnValue;
+      });
+
+      return res.json({
+        reportType: 'po_payments',
+        filters: { startDate, endDate, supplierId, status },
+        summary: {
+          totalPOs: processed.length,
+          totalPoValue: Math.round(totalPoValue * 100) / 100,
+          totalGrnValue: Math.round(totalGrnValue * 100) / 100,
+          totalBilled: Math.round(totalBilled * 100) / 100,
+          totalUnbilled: Math.round(totalUnbilled * 100) / 100,
+          totalAdvancePaid: Math.round(totalAdvancePaid * 100) / 100,
+          totalBillCashPaid: Math.round(totalBillCashPaid * 100) / 100,
+          totalPaid: Math.round(totalPaid * 100) / 100,
+          totalRemaining: Math.round(totalRemaining * 100) / 100
+        },
+        rows: processed
+      });
+    }
+
+    // 5. PURCHASING PAYMENTS & VOUCHERS REGISTER
+    if (reportType === 'purchasing_payments') {
+      const supplierId = (req.query.supplierId as string) || '';
+      let pvQuery = `
+        SELECT
+          pv.*,
+          COALESCE(s.name, s.company, pv.payeeName) as resolvedSupplierName,
+          sb.invoiceNo as billInvoiceNo,
+          COALESCE(sb.poId, '') as billPoId
+        FROM payment_vouchers pv
+        LEFT JOIN suppliers s ON pv.payeeId = s.id
+        LEFT JOIN supplier_bills sb ON pv.relatedBillId = sb.id
+        WHERE (pv.payeeType = 'supplier' OR pv.relatedBillId IS NOT NULL OR LOWER(COALESCE(pv.category, '')) LIKE '%supplier%' OR LOWER(COALESCE(pv.category, '')) LIKE '%advance%')
+          AND (pv.status IS NULL OR LOWER(pv.status) NOT IN ('cancelled', 'canceled', 'void'))
+      `;
+      const params: any[] = [];
+      if (supplierId && supplierId !== 'all') {
+        pvQuery += ' AND (pv.payeeId = ? OR sb.supplierId = ?)';
+        params.push(supplierId, supplierId);
+      }
+      if (startDate) {
+        pvQuery += ' AND DATE(pv.date) >= ?';
+        params.push(startDate);
+      }
+      if (endDate) {
+        pvQuery += ' AND DATE(pv.date) <= ?';
+        params.push(endDate);
+      }
+      if (status && status !== 'all') {
+        pvQuery += ' AND LOWER(pv.paymentMethod) = LOWER(?)';
+        params.push(status);
+      }
+      pvQuery += ' ORDER BY pv.date DESC, pv.createdAt DESC';
+
+      const [pvRows]: any = await db.query(pvQuery, params);
+      let totalPaid = 0;
+      let totalAdvances = 0;
+      let totalBillSettlements = 0;
+      let totalCheques = 0;
+      let pendingCheques = 0;
+
+      const rows = (pvRows || []).map((pv: any) => {
+        const amt = Number(pv.amount || 0);
+        const cat = String(pv.category || '').toLowerCase();
+        const desc = String(pv.description || '').toLowerCase();
+        const isAdvance = cat.includes('advance') || desc.includes('advance') || (!pv.relatedBillId && desc.includes('po-'));
+        const isCheque = String(pv.paymentMethod || '').toLowerCase() === 'cheque';
+        const isPendingCheque = isCheque && String(pv.chequeStatus || 'Pending').toLowerCase() !== 'cleared';
+
+        totalPaid += amt;
+        if (isAdvance) totalAdvances += amt;
+        else totalBillSettlements += amt;
+        if (isCheque) totalCheques += amt;
+        if (isPendingCheque) pendingCheques += amt;
+
+        return {
+          id: pv.id,
+          voucherNo: pv.voucherNo,
+          date: pv.date ? String(pv.date).slice(0, 10) : '',
+          supplierId: pv.payeeId,
+          supplierName: pv.resolvedSupplierName || pv.payeeName,
+          paymentType: isAdvance ? 'PO Advance' : 'Bill Settlement',
+          category: pv.category || '',
+          relatedBillId: pv.relatedBillId || '',
+          relatedBillNo: pv.billInvoiceNo || pv.relatedBillNo || '',
+          relatedPoId: pv.billPoId || '',
+          paymentMethod: pv.paymentMethod || 'Cash',
+          chequeNo: pv.chequeNo || '',
+          chequeDate: pv.chequeDate ? String(pv.chequeDate).slice(0, 10) : '',
+          chequeStatus: pv.chequeStatus || '',
+          transactionRef: pv.transactionRef || '',
+          description: pv.description || '',
+          amount: Math.round(amt * 100) / 100,
+          status: pv.status || 'Paid'
+        };
+      });
+
+      return res.json({
+        reportType: 'purchasing_payments',
+        filters: { startDate, endDate, supplierId, status },
+        summary: {
+          totalVouchers: rows.length,
+          totalPaid: Math.round(totalPaid * 100) / 100,
+          totalAdvances: Math.round(totalAdvances * 100) / 100,
+          totalBillSettlements: Math.round(totalBillSettlements * 100) / 100,
+          totalCheques: Math.round(totalCheques * 100) / 100,
+          pendingCheques: Math.round(pendingCheques * 100) / 100
+        },
+        rows
+      });
+    }
+
+    // 6. SUPPLIER-WISE PURCHASING SUMMARY
+    if (reportType === 'supplier_summary') {
+      const supplierId = (req.query.supplierId as string) || '';
+      const [curRows]: any = await db.query('SELECT code, exchangeRate FROM currencies').catch(() => [[]]);
+      const liveRateMap: Record<string, number> = { LKR: 1 };
+      for (const c of (curRows || [])) {
+        const code = String(c.code || '').toUpperCase().trim();
+        const rVal = Number(c.exchangeRate || 1);
+        if (code && rVal > 0) liveRateMap[code] = rVal;
+      }
+
+      const [supRows]: any = await db.query(
+        supplierId && supplierId !== 'all' ? 'SELECT * FROM suppliers WHERE id = ?' : 'SELECT * FROM suppliers ORDER BY name ASC',
+        supplierId && supplierId !== 'all' ? [supplierId] : []
+      );
+      const poParams: any[] = [];
+      let poSql = `SELECT id, supplierId, totalAmount, advancePaid, currency, date, createdAt, status FROM purchase_orders WHERE (status IS NULL OR LOWER(status) NOT IN ('cancelled', 'canceled', 'void'))`;
+      if (startDate) { poSql += ' AND DATE(COALESCE(date, createdAt)) >= ?'; poParams.push(startDate); }
+      if (endDate) { poSql += ' AND DATE(COALESCE(date, createdAt)) <= ?'; poParams.push(endDate); }
+      const [poRows]: any = await db.query(poSql, poParams);
+
+      const billParams: any[] = [];
+      let billSql = `SELECT id, supplierId, amount, paidAmount, advanceApplied, currency, exchangeRate, date, status FROM supplier_bills WHERE (status IS NULL OR LOWER(status) NOT IN ('cancelled', 'canceled', 'void'))`;
+      if (startDate) { billSql += ' AND DATE(date) >= ?'; billParams.push(startDate); }
+      if (endDate) { billSql += ' AND DATE(date) <= ?'; billParams.push(endDate); }
+      const [billRows]: any = await db.query(billSql, billParams);
+
+      const supMap = new Map<string, any>();
+      const ensureSup = (id: string, name: string, company?: string) => {
+        const k = id || 'UNKNOWN';
+        if (!supMap.has(k)) {
+          supMap.set(k, {
+            id: k,
+            supplierName: name || company || 'Unknown Supplier',
+            company: company || '',
+            poCount: 0,
+            totalPoValue: 0,
+            advancePaid: 0,
+            billCount: 0,
+            unpaidBillCount: 0,
+            totalBilled: 0,
+            billCashPaid: 0,
+            totalPaid: 0,
+            poRemaining: 0,
+            apBalanceDue: 0
+          });
+        }
+        return supMap.get(k);
+      };
+
+      for (const s of (supRows || [])) {
+        ensureSup(s.id, s.name, s.company);
+      }
+
+      for (const po of (poRows || [])) {
+        const entry = ensureSup(po.supplierId, po.supplierId);
+        const cur = String(po.currency || 'LKR').toUpperCase().trim();
+        const rate = cur !== 'LKR' ? (liveRateMap[cur] || (cur === 'USD' ? 310 : 1)) : 1;
+        entry.poCount += 1;
+        entry.totalPoValue += Number(po.totalAmount || 0) * rate;
+        entry.advancePaid += Number(po.advancePaid || 0) * rate;
+      }
+
+      for (const b of (billRows || [])) {
+        const entry = ensureSup(b.supplierId, b.supplierId);
+        const cur = String(b.currency || 'LKR').toUpperCase().trim();
+        const rate = cur !== 'LKR' ? (Number(b.exchangeRate) > 1 ? Number(b.exchangeRate) : (liveRateMap[cur] || 310)) : 1;
+        const amt = Number(b.amount || 0) * rate;
+        const paid = Number(b.paidAmount || 0) * rate;
+        const adv = Number(b.advanceApplied || 0) * rate;
+        const due = Math.max(0, amt - paid);
+        entry.billCount += 1;
+        if (due > 0.01) entry.unpaidBillCount += 1;
+        entry.totalBilled += amt;
+        entry.billCashPaid += Math.max(0, paid - adv);
+        entry.apBalanceDue += due;
+      }
+
+      const rows = Array.from(supMap.values())
+        .filter(r => r.poCount > 0 || r.billCount > 0)
+        .map(r => {
+          const totalPaid = r.advancePaid + r.billCashPaid;
+          return {
+            ...r,
+            totalPoValue: Math.round(r.totalPoValue * 100) / 100,
+            advancePaid: Math.round(r.advancePaid * 100) / 100,
+            totalBilled: Math.round(r.totalBilled * 100) / 100,
+            billCashPaid: Math.round(r.billCashPaid * 100) / 100,
+            totalPaid: Math.round(totalPaid * 100) / 100,
+            poRemaining: Math.max(0, Math.round((r.totalPoValue - totalPaid) * 100) / 100),
+            apBalanceDue: Math.round(r.apBalanceDue * 100) / 100
+          };
+        })
+        .sort((a, b) => b.totalPoValue - a.totalPoValue || b.totalBilled - a.totalBilled);
+
+      const summary = rows.reduce((acc, r) => ({
+        totalSuppliers: acc.totalSuppliers + 1,
+        totalPoValue: acc.totalPoValue + r.totalPoValue,
+        totalBilled: acc.totalBilled + r.totalBilled,
+        totalAdvancePaid: acc.totalAdvancePaid + r.advancePaid,
+        totalPaid: acc.totalPaid + r.totalPaid,
+        totalApDue: acc.totalApDue + r.apBalanceDue
+      }), { totalSuppliers: 0, totalPoValue: 0, totalBilled: 0, totalAdvancePaid: 0, totalPaid: 0, totalApDue: 0 });
+
+      return res.json({
+        reportType: 'supplier_summary',
+        filters: { startDate, endDate, supplierId },
+        summary,
+        rows
+      });
+    }
+
+    // 7. GRN VS VENDOR BILL RECONCILIATION
+    if (reportType === 'grn_reconciliation') {
+      const supplierId = (req.query.supplierId as string) || '';
+      let grnSql = `
+        SELECT
+          g.*,
+          COALESCE(s.name, s.company, 'Unknown Supplier') as resolvedSupplierName,
+          po.currency as poCurrency
+        FROM grns g
+        LEFT JOIN suppliers s ON g.supplierId = s.id
+        LEFT JOIN purchase_orders po ON g.poId = po.id
+        WHERE (g.status IS NULL OR LOWER(g.status) NOT IN ('cancelled', 'canceled'))
+      `;
+      const params: any[] = [];
+      if (supplierId && supplierId !== 'all') {
+        grnSql += ' AND g.supplierId = ?';
+        params.push(supplierId);
+      }
+      if (startDate) {
+        grnSql += ' AND DATE(COALESCE(g.date, g.createdAt)) >= ?';
+        params.push(startDate);
+      }
+      if (endDate) {
+        grnSql += ' AND DATE(COALESCE(g.date, g.createdAt)) <= ?';
+        params.push(endDate);
+      }
+      grnSql += ' ORDER BY COALESCE(g.date, g.createdAt) DESC, g.id DESC';
+
+      const [grnRows]: any = await db.query(grnSql, params);
+      const [billRows]: any = await db.query(
+        `SELECT id, grnId, poId, invoiceNo, amount, subtotal, taxAmount, paidAmount, status
+         FROM supplier_bills
+         WHERE (status IS NULL OR LOWER(status) NOT IN ('cancelled', 'canceled', 'void'))`
+      ).catch(() => [[]]);
+
+      let totalGrnValue = 0;
+      let totalBilledValue = 0;
+      let totalUnbilledGrnValue = 0;
+      let totalVariance = 0;
+      let unbilledCount = 0;
+
+      const rows = (grnRows || []).map((g: any) => {
+        let items: any[] = [];
+        try { items = typeof g.items === 'string' ? JSON.parse(g.items || '[]') : (g.items || []); } catch {}
+        const grnValue = Math.round(items.reduce((s: number, it: any) => s + (Number(it.receivedQty ?? it.qty ?? 0) * Number(it.unitPrice ?? it.price ?? 0)), 0) * 100) / 100;
+
+        const matchedBills = (billRows || []).filter((b: any) => b.grnId && String(b.grnId) === String(g.id));
+        const billedValue = Math.round(matchedBills.reduce((s: number, b: any) => s + Number(b.amount || 0), 0) * 100) / 100;
+        const billedSubtotal = Math.round(matchedBills.reduce((s: number, b: any) => s + Number(b.subtotal || b.amount || 0), 0) * 100) / 100;
+        const isBilled = matchedBills.length > 0;
+        const variance = isBilled ? Math.round((billedSubtotal - grnValue) * 100) / 100 : 0;
+
+        totalGrnValue += grnValue;
+        totalBilledValue += billedValue;
+        if (!isBilled) {
+          totalUnbilledGrnValue += grnValue;
+          unbilledCount += 1;
+        } else {
+          totalVariance += variance;
+        }
+
+        return {
+          id: g.id,
+          grnNo: g.id,
+          poNo: g.poId || g.poIds || '-',
+          date: g.date ? String(g.date).slice(0, 10) : (g.createdAt ? String(g.createdAt).slice(0, 10) : ''),
+          supplierId: g.supplierId,
+          supplierName: g.resolvedSupplierName,
+          itemCount: items.length,
+          grnValue,
+          isBilled,
+          billNos: matchedBills.map((b: any) => `${b.id}${b.invoiceNo ? ` (${b.invoiceNo})` : ''}`).join(', '),
+          billedSubtotal,
+          billedValue,
+          variance,
+          status: isBilled ? 'Billed' : 'Unbilled GRN'
+        };
+      }).filter((r: any) => {
+        if (status === 'billed') return r.isBilled;
+        if (status === 'unbilled') return !r.isBilled;
+        return true;
+      });
+
+      return res.json({
+        reportType: 'grn_reconciliation',
+        filters: { startDate, endDate, supplierId, status },
+        summary: {
+          totalGrns: rows.length,
+          unbilledCount,
+          totalGrnValue: Math.round(totalGrnValue * 100) / 100,
+          totalBilledValue: Math.round(totalBilledValue * 100) / 100,
+          totalUnbilledGrnValue: Math.round(totalUnbilledGrnValue * 100) / 100,
+          totalVariance: Math.round(totalVariance * 100) / 100
+        },
+        rows
       });
     }
 

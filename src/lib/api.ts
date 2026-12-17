@@ -1127,7 +1127,7 @@ export const setCashbookFloat = async (data: {
 };
 
 export const fetchAdvancedReport = async (params: {
-  reportType: 'invoices' | 'unpaid_invoices' | 'cashbook' | 'tax_register' | 'vendor_bills' | 'unpaid_bills' | 'ap_aging';
+  reportType: 'invoices' | 'unpaid_invoices' | 'cashbook' | 'tax_register' | 'vendor_bills' | 'unpaid_bills' | 'ap_aging' | 'po_payments' | 'purchasing_payments' | 'supplier_summary' | 'grn_reconciliation';
   startDate?: string;
   endDate?: string;
   customerId?: string;
@@ -1147,6 +1147,41 @@ export const fetchAdvancedReport = async (params: {
   const res = await fetch(`${API_URL}/finance/reports/advanced?${q.toString()}`);
   const json = await res.json();
   if (!res.ok) throw new Error(json.error || 'Failed to fetch advanced report');
+  return json;
+};
+
+export const fetchBusyInvoices = async () => {
+  const res = await fetch(`${API_URL}/finance/busy-invoices`);
+  if (!res.ok) return [];
+  return res.json();
+};
+
+export const createBusyInvoice = async (data: {
+  invoiceNo: string;
+  date?: string;
+  customerId?: string | null;
+  customerName: string;
+  amount: number;
+  vatAmount?: number;
+  description?: string;
+  createdBy?: string;
+}) => {
+  const res = await fetch(`${API_URL}/finance/busy-invoices`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data)
+  });
+  const json = await res.json();
+  if (!res.ok) throw new Error(json.error || 'Failed to save Busy invoice');
+  return json;
+};
+
+export const deleteBusyInvoice = async (id: string) => {
+  const res = await fetch(`${API_URL}/finance/busy-invoices/${encodeURIComponent(id)}`, {
+    method: 'DELETE'
+  });
+  const json = await res.json();
+  if (!res.ok) throw new Error(json.error || 'Failed to delete Busy invoice');
   return json;
 };
 

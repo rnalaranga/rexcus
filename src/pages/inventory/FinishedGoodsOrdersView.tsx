@@ -6452,6 +6452,7 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
           isOpen={true}
           onClose={() => setDispatchModalOrder(null)}
           title={`Dispatch Order #${dispatchModalOrder.orderNo} & Issue Gate Pass`}
+          size="4xl"
         >
           <form onSubmit={handleConfirmDispatch} className="space-y-4">
             <div className="p-3.5 rounded-none bg-surface2/60 border border-theme-subtle text-xs space-y-1.5">

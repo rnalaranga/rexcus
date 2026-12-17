@@ -13,7 +13,7 @@ import { CustomerAutocomplete } from '@/components/ui/CustomerAutocomplete';
 import { AccountAutocomplete } from '@/components/ui/AccountAutocomplete';
 import { useAccounts, useTaxProfiles } from '@/hooks/useFinance';
 import { useCustomers, useSuppliers, useInvoices, useFinishedGoodsOrders } from '@/hooks/useData';
-import { fetchCreditDebitNotes, createCreditDebitNote, fetchBills, fetchPOs, fetchGRNs, uploadFileToStorage } from '@/lib/api';
+import { fetchCreditDebitNotes, createCreditDebitNote, fetchBills, fetchPOs, fetchGRNs, uploadFileToStorage, fetchBusyInvoices, createBusyInvoice, deleteBusyInvoice } from '@/lib/api';
 import { formatCurrency, resolveFileUrl, openDataUriOrUrl } from '@/lib/utils';
 import { useDialog } from '@/components/ui/DialogProvider';
 import { useSettings } from '@/contexts/SettingsContext';
@@ -54,6 +54,18 @@ export const CreditDebitNotesTab: React.FC = () => {
   const { showError, toast } = useDialog();
 
   const [notes, setNotes] = useState<any[]>([]);
+  const [busyInvoices, setBusyInvoices] = useState<any[]>([]);
+  const [activeSubTab, setActiveSubTab] = useState<'notes' | 'busy_invoices'>('notes');
+  const [busyForm, setBusyForm] = useState({
+    customerId: '',
+    customerName: '',
+    invoiceNo: '',
+    date: new Date().toISOString().slice(0, 10),
+    amount: '',
+    vatAmount: '',
+    description: ''
+  });
+  const [savingBusy, setSavingBusy] = useState(false);
   const [bills, setBills] = useState<any[]>([]);
   const [pos, setPos] = useState<any[]>([]);
   const [grns, setGrns] = useState<any[]>([]);
@@ -149,8 +161,16 @@ export const CreditDebitNotesTab: React.FC = () => {
     }
   };
 
+  const loadBusyInvoices = async () => {
+    try {
+      const res = await fetchBusyInvoices();
+      setBusyInvoices(Array.isArray(res) ? res : []);
+    } catch {}
+  };
+
   useEffect(() => {
     loadNotes();
+    loadBusyInvoices();
     fetchBills().then(d => setBills(Array.isArray(d) ? d : [])).catch(() => {});
     fetchPOs().then(d => setPos(Array.isArray(d) ? d : [])).catch(() => {});
     fetchGRNs().then(d => setGrns(Array.isArray(d) ? d : [])).catch(() => {});
@@ -298,6 +318,34 @@ export const CreditDebitNotesTab: React.FC = () => {
           isTaxInclusive: false,
           items: mappedItems,
           raw: inv
+        });
+      }
+      for (const bi of busyInvoices) {
+        const docNo = String(bi.invoiceNo || '').trim();
+        if (!docNo) continue;
+        const netAmt = Number(bi.amount || 0);
+        const vatAmt = Number(bi.vatAmount || 0);
+        const totAmt = Number(bi.totalAmount || (netAmt + vatAmt));
+        list.push({
+          docNo,
+          docType: 'Invoice',
+          date: String(bi.date || '').slice(0, 10),
+          partyId: String(bi.customerId || ''),
+          partyName: `[BUSY] ${bi.customerName || ''}`,
+          partyType: 'customer',
+          total: totAmt,
+          subtotal: netAmt,
+          taxAmount: vatAmt,
+          taxProfileId: vatAmt > 0 ? 'tp_vat18' : '',
+          isTaxInclusive: false,
+          items: [{
+            id: `${bi.id}-0`,
+            description: bi.description || `Busy Legacy Invoice #${docNo}`,
+            qty: 1,
+            unitPrice: netAmt,
+            amount: netAmt
+          }],
+          raw: { ...bi, isBusyLegacy: true }
         });
       }
     } else if (relatedDocType === 'Supplier Bill') {
@@ -875,8 +923,286 @@ export const CreditDebitNotesTab: React.FC = () => {
 
   const logoSrc = resolveFileUrl((settings as any)?.company_logo || (settings as any)?.logo || (settings as any)?.companyLogo || '') || '/rex-logo.png';
 
+  const handleSaveBusyInvoice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!busyForm.invoiceNo.trim() || !busyForm.customerName.trim()) {
+      showError('Please enter Customer Name and Invoice Number.');
+      return;
+    }
+    setSavingBusy(true);
+    try {
+      await createBusyInvoice({
+        invoiceNo: busyForm.invoiceNo.trim(),
+        date: busyForm.date,
+        customerId: busyForm.customerId || null,
+        customerName: busyForm.customerName.trim(),
+        amount: Number(busyForm.amount || 0),
+        vatAmount: Number(busyForm.vatAmount || 0),
+        description: busyForm.description.trim()
+      });
+      toast(`Busy Invoice #${busyForm.invoiceNo.trim()} saved!`, 'success');
+      setBusyForm({
+        customerId: '',
+        customerName: '',
+        invoiceNo: '',
+        date: new Date().toISOString().slice(0, 10),
+        amount: '',
+        vatAmount: '',
+        description: ''
+      });
+      await loadBusyInvoices();
+    } catch (err: any) {
+      showError(err?.message || 'Failed to save Busy invoice');
+    } finally {
+      setSavingBusy(false);
+    }
+  };
+
+  const handleDeleteBusyInvoice = async (bi: any) => {
+    try {
+      await deleteBusyInvoice(bi.id);
+      toast(`Deleted Busy Invoice #${bi.invoiceNo}`, 'success');
+      await loadBusyInvoices();
+    } catch (err: any) {
+      showError(err?.message || 'Failed to delete Busy invoice');
+    }
+  };
+
+  const openNoteFromBusyInvoice = (bi: any, type: 'credit_note' | 'debit_note') => {
+    openNewNoteModal(type);
+    setPartyType('customer');
+    setPartyId(bi.customerId || '');
+    setPartyName(bi.customerName || '');
+    setRelatedDocType('Invoice');
+    setRelatedDocNo(bi.invoiceNo || '');
+    const netAmt = Number(bi.amount || 0);
+    const vatAmt = Number(bi.vatAmount || 0);
+    setLineItems([{
+      id: String(Date.now()),
+      description: bi.description || `Adjustment for Busy Invoice #${bi.invoiceNo}`,
+      qty: 1,
+      unitPrice: netAmt,
+      amount: netAmt
+    }]);
+    if (vatAmt > 0) {
+      setTaxEnabled(true);
+      setTaxProfileId('tp_vat18');
+    }
+    setLinkedDocMeta({
+      docNo: bi.invoiceNo,
+      docType: 'Busy Invoice',
+      date: bi.date || '',
+      partyName: bi.customerName,
+      total: Number(bi.totalAmount || (netAmt + vatAmt))
+    });
+  };
+
   return (
     <div className="space-y-4 animate-fade-in">
+      {/* Section Switcher: Credit/Debit Notes vs Busy Legacy Invoices */}
+      <div className="flex items-center gap-2 border-b border-theme-subtle pb-2">
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('notes')}
+          className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+            activeSubTab === 'notes'
+              ? 'bg-rex-600 text-white shadow-xs'
+              : 'bg-surface border border-theme-subtle text-secondary hover:text-primary'
+          }`}
+        >
+          Credit &amp; Debit Notes ({notes.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('busy_invoices')}
+          className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors flex items-center gap-1.5 ${
+            activeSubTab === 'busy_invoices'
+              ? 'bg-amber-600 text-white shadow-xs'
+              : 'bg-surface border border-theme-subtle text-secondary hover:text-primary'
+          }`}
+        >
+          <span>Busy Legacy Invoices ({busyInvoices.length})</span>
+        </button>
+      </div>
+
+      {activeSubTab === 'busy_invoices' ? (
+        <div className="space-y-4">
+          <GlassCard className="p-4 border border-amber-500/30 bg-amber-500/5">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400 mb-3">
+              Add Previous System (Busy) Invoice Record
+            </h3>
+            <form onSubmit={handleSaveBusyInvoice} className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+              <div className="sm:col-span-3">
+                <label className="block text-[11px] font-semibold text-secondary mb-1">
+                  Customer <span className="text-rose-500">*</span>
+                </label>
+                <CustomerAutocomplete
+                  value={busyForm.customerId}
+                  onChange={(custId, c) => setBusyForm(prev => ({
+                    ...prev,
+                    customerId: custId || '',
+                    customerName: c ? (c.company || c.name || prev.customerName) : prev.customerName
+                  }))}
+                  customers={customers}
+                  placeholder="Select existing customer..."
+                  className="text-xs"
+                />
+                <input
+                  type="text"
+                  required
+                  placeholder="Or type Customer Name..."
+                  value={busyForm.customerName}
+                  onChange={e => setBusyForm(prev => ({ ...prev, customerName: e.target.value }))}
+                  className="mt-1.5 w-full bg-surface border border-theme-subtle px-2.5 py-1.5 rounded text-xs text-primary"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] font-semibold text-secondary mb-1">
+                  Busy Invoice No <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. BUSY-00142"
+                  value={busyForm.invoiceNo}
+                  onChange={e => setBusyForm(prev => ({ ...prev, invoiceNo: e.target.value }))}
+                  className="w-full bg-surface border border-theme-subtle px-3 py-2 rounded-lg text-xs font-mono font-bold text-primary"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] font-semibold text-secondary mb-1">Date</label>
+                <input
+                  type="date"
+                  value={busyForm.date}
+                  onChange={e => setBusyForm(prev => ({ ...prev, date: e.target.value }))}
+                  className="w-full bg-surface border border-theme-subtle px-2.5 py-2 rounded-lg text-xs text-primary"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] font-semibold text-secondary mb-1">
+                  Amount (Net) <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  required
+                  placeholder="0.00"
+                  value={busyForm.amount}
+                  onChange={e => setBusyForm(prev => ({ ...prev, amount: e.target.value }))}
+                  className="w-full bg-surface border border-theme-subtle px-3 py-2 rounded-lg text-xs font-mono text-primary"
+                />
+              </div>
+
+              <div className="sm:col-span-1">
+                <label className="block text-[11px] font-semibold text-secondary mb-1">VAT</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  placeholder="0.00"
+                  value={busyForm.vatAmount}
+                  onChange={e => setBusyForm(prev => ({ ...prev, vatAmount: e.target.value }))}
+                  className="w-full bg-surface border border-theme-subtle px-2.5 py-2 rounded-lg text-xs font-mono text-primary"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <div className="text-[10px] text-muted mb-1">
+                  Total: <strong className="font-mono text-primary">{formatCurrency(Number(busyForm.amount || 0) + Number(busyForm.vatAmount || 0), true)}</strong>
+                </div>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  disabled={savingBusy}
+                  icon={Plus}
+                  className="w-full bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs"
+                >
+                  {savingBusy ? 'Saving...' : 'Save Busy Invoice'}
+                </Button>
+              </div>
+
+              <div className="sm:col-span-12">
+                <label className="block text-[11px] font-semibold text-secondary mb-1">Description</label>
+                <input
+                  type="text"
+                  placeholder="Item / service description from Busy invoice..."
+                  value={busyForm.description}
+                  onChange={e => setBusyForm(prev => ({ ...prev, description: e.target.value }))}
+                  className="w-full bg-surface border border-theme-subtle px-3 py-2 rounded-lg text-xs text-primary"
+                />
+              </div>
+            </form>
+          </GlassCard>
+
+          <GlassCard className="p-0 overflow-hidden border border-theme-subtle">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="bg-surface2/60 border-b border-theme-subtle text-muted uppercase tracking-wider text-[10px] font-bold">
+                    <th className="p-3">Busy Inv #</th>
+                    <th className="p-3">Date</th>
+                    <th className="p-3">Customer</th>
+                    <th className="p-3">Description</th>
+                    <th className="p-3 text-right">Amount</th>
+                    <th className="p-3 text-right">VAT</th>
+                    <th className="p-3 text-right">Total</th>
+                    <th className="p-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-theme-subtle/40">
+                  {busyInvoices.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="p-8 text-center text-muted text-xs">
+                        No Busy legacy invoices recorded yet. Add one above to issue Credit or Debit Notes against it.
+                      </td>
+                    </tr>
+                  ) : busyInvoices.map((bi: any) => (
+                    <tr key={bi.id} className="hover:bg-surface2/30">
+                      <td className="p-3 font-mono font-bold text-amber-600 dark:text-amber-400">{bi.invoiceNo}</td>
+                      <td className="p-3 font-mono text-secondary">{bi.date || '-'}</td>
+                      <td className="p-3 font-semibold text-primary">{bi.customerName}</td>
+                      <td className="p-3 text-secondary max-w-xs truncate">{bi.description || '-'}</td>
+                      <td className="p-3 text-right font-mono">{formatCurrency(Number(bi.amount || 0), true)}</td>
+                      <td className="p-3 text-right font-mono text-emerald-600">{formatCurrency(Number(bi.vatAmount || 0), true)}</td>
+                      <td className="p-3 text-right font-mono font-bold text-primary">{formatCurrency(Number(bi.totalAmount || 0), true)}</td>
+                      <td className="p-3 text-right">
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openNoteFromBusyInvoice(bi, 'credit_note')}
+                            className="px-2 py-1 rounded bg-purple-600/15 text-purple-600 dark:text-purple-400 hover:bg-purple-600/25 text-[11px] font-bold"
+                          >
+                            + C/N
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openNoteFromBusyInvoice(bi, 'debit_note')}
+                            className="px-2 py-1 rounded bg-blue-600/15 text-blue-600 dark:text-blue-400 hover:bg-blue-600/25 text-[11px] font-bold"
+                          >
+                            + D/N
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteBusyInvoice(bi)}
+                            className="p-1 rounded text-rose-500 hover:bg-rose-500/10"
+                            title="Delete"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </GlassCard>
+        </div>
+      ) : (
+        <>
       {/* Top Filter & Action Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-surface p-3 rounded-lg border border-theme-subtle">
         <div className="flex items-center gap-2 flex-1 max-w-md">
@@ -1060,6 +1386,8 @@ export const CreditDebitNotesTab: React.FC = () => {
           </table>
         </div>
       </GlassCard>
+        </>
+      )}
 
       {/* MODAL: Issue Credit or Debit Note (Xero / QuickBooks Accounting Grade) */}
       <Modal
