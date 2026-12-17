@@ -52,6 +52,7 @@ export const AccountAutocomplete: React.FC<AccountAutocompleteProps> = ({
   const [highlightIdx, setHighlightIdx] = useState(0)
   const [coords, setCoords] = useState({ top: 0, left: 0, width: 0 })
   const wrapRef = useRef<HTMLDivElement>(null)
+  const portalRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
   // Sync display text with selected account
@@ -93,7 +94,11 @@ export const AccountAutocomplete: React.FC<AccountAutocompleteProps> = ({
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+      const target = e.target as Node
+      if (
+        wrapRef.current && !wrapRef.current.contains(target) &&
+        (!portalRef.current || !portalRef.current.contains(target))
+      ) {
         setOpen(false)
         if (!query.trim()) {
           onChange('', null)
@@ -209,6 +214,9 @@ export const AccountAutocomplete: React.FC<AccountAutocompleteProps> = ({
             updateCoords()
           }}
           onBlur={() => {
+            setTimeout(() => {
+              setOpen(false)
+            }, 150)
             if (!query.trim()) {
               onChange('', null)
               setQuery('')
@@ -246,6 +254,8 @@ export const AccountAutocomplete: React.FC<AccountAutocompleteProps> = ({
       {/* Floating Suggestions Portal */}
       {open && typeof document !== 'undefined' && createPortal(
         <div
+          ref={portalRef}
+          onMouseDown={e => e.preventDefault()}
           style={{
             top: coords.top + 4,
             left: coords.left,

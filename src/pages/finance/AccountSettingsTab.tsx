@@ -269,17 +269,17 @@ const MAPPING_SECTIONS: MappingSection[] = [
     fields: [
       {
         key: 'default_cn_sales_account_id',
-        label: 'C/N Sales (Sales Price Variance)',
-        description: 'Expense account debited for Credit Notes on Sales Invoices (Sales Price Variance).',
-        typeFilter: 'Expense',
+        label: 'C/N Sales (Sales Price Variance / Income)',
+        description: 'Expense or Income/Revenue account debited for Credit Notes on Sales Invoices.',
+        typeFilter: ['Expense', 'Revenue'],
         defaultCode: '',
         defaultName: 'Sales Price Variance'
       },
       {
         key: 'default_dn_vendor_bill_account_id',
         label: 'D/N Vendor Bill (Purchase Price Variance)',
-        description: 'Expense account credited for Debit Notes on Vendor Bills (Purchase Price Variance).',
-        typeFilter: 'Expense',
+        description: 'Expense or Income/Revenue account credited for Debit Notes on Vendor Bills.',
+        typeFilter: ['Expense', 'Revenue'],
         defaultCode: '',
         defaultName: 'Purchase Price Variance'
       },
