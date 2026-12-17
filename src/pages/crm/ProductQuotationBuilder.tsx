@@ -371,7 +371,7 @@ export const ProductQuotationBuilder: React.FC = () => {
     user?.permissions?.includes('*') ||
     user?.permissions?.includes('admin')
   )
-  const canApprove = (can ? can('approvals.quotations') : false) || user?.role === 'admin' || user?.role === 'manager' || user?.role === 'sales_head' || user?.role === 'crm_manager'
+  const canApprove = (can ? can('approvals.quotations') : false) || user?.role === 'admin' || user?.role === 'manager' || user?.role === 'sales_head' || user?.role === 'crm_manager' || Boolean(user?.roleName?.toLowerCase().includes('crm'))
   const { data: currencies } = useCurrencies()
   const [currency, setCurrency] = useState('LKR')
   const { data: taxProfiles } = useTaxProfiles()
@@ -1306,7 +1306,7 @@ export const ProductQuotationBuilder: React.FC = () => {
     const timer = setTimeout(async () => {
       if (isApprovedLocked) return;
       if (!selectedLeadId) return; 
-      if (currentIdRef.current) return; 
+      if (currentId || currentIdRef.current) return; 
       if (quoteIdParam && !initialLoadedRef.current) return; // Wait until quote is fully loaded from URL
       if (isAutoSavingRef.current) return; // Mutex: prevent duplicate concurrent auto-saves
       
@@ -2396,9 +2396,9 @@ export const ProductQuotationBuilder: React.FC = () => {
               <div className="space-y-4">
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-[11px] text-muted mb-1.5">Quotation No <span className="text-red-400">*</span></label>
-                    <input type="text" value={quotationNo} onChange={e => setQuotationNo(e.target.value)}
-                      placeholder="Auto-generated on selection" className={docInputClass} />
+                    <label className="block text-[11px] text-muted mb-1.5">Quotation No <span className="text-red-400">*</span> {Boolean(currentId) && <span className="text-[10px] text-amber-500 ml-1">(Locked)</span>}</label>
+                    <input type="text" value={quotationNo} onChange={e => { if (!currentId) setQuotationNo(e.target.value); }} readOnly={Boolean(currentId)}
+                      placeholder="Auto-generated on selection" className={`${docInputClass} ${Boolean(currentId) ? 'opacity-75 cursor-not-allowed' : ''}`} />
                   </div>
                   <div>
                     <label className="block text-[11px] text-muted mb-1.5">Date <span className="text-red-400">*</span></label>
@@ -3360,16 +3360,35 @@ export const ProductQuotationBuilder: React.FC = () => {
                 <button
                   onClick={async () => {
                     try {
+                      const snapshot = buildProductSnapshot();
+                      const currCode = currency || 'LKR';
+                      const exRate = Number((currencies.find(c => c.code === currency) || {}).exchangeRate || 1);
+                      await updateQuotation(currentQuote.id, {
+                        leadId: selectedLeadId || 'WALK-IN',
+                        type: currentQuote.type || 'product',
+                        data: snapshot,
+                        totalAmount: custWithSSCL,
+                        customAmount: null,
+                        selectedProfileId,
+                        taxEnabled,
+                        docNo,
+                        issueNo,
+                        issueDate,
+                        currency: currCode,
+                        exchangeRate: exRate,
+                        quotationNo: quotationNo || currentQuote.quotationNo || null
+                      });
                       await approveQuotation(currentQuote.id, user?.name || 'Manager');
-                      showToast('success', 'Quotation approved!');
+                      invalidateDataCache('quotations');
+                      showToast('success', 'Quotation saved & approved!');
                       await loadVersions();
                     } catch(err: any) {
-                      showToast('error', err?.message || 'Failed to approve');
+                      showToast('error', err?.message || 'Failed to save & approve');
                     }
                   }}
                   className="px-2.5 py-1 text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg shrink-0 shadow-xs"
                 >
-                  Approve Now
+                  Save &amp; Approve Now
                 </button>
               )}
             </div>

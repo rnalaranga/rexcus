@@ -60,7 +60,7 @@ export const ProductQuotations: React.FC = () => {
     user?.permissions?.includes('*') ||
     user?.permissions?.includes('admin')
   )
-  const canApprove = can('approvals.quotations') || user?.role === 'admin' || user?.role === 'manager' || user?.role === 'sales_head' || user?.role === 'crm_manager'
+  const canApprove = can('approvals.quotations') || user?.role === 'admin' || user?.role === 'manager' || user?.role === 'sales_head' || user?.role === 'crm_manager' || Boolean(user?.roleName?.toLowerCase().includes('crm'))
   const canViewAll = can('quotations.view_all') || user?.role === 'admin' || user?.role === 'manager' || user?.role === 'sales_head' || user?.role === 'crm_manager' || (user?.permissions?.includes('*') ?? false)
   const [salesRepFilter, setSalesRepFilter] = useState<'all' | string>('all')
   const { settings } = useSettings()
