@@ -97,6 +97,26 @@ const BufferedInput: React.FC<{
   return <input {...props} value={local} onChange={handleChange} onBlur={handleBlur} />;
 });
 
+const IsolatedLeadFormModal: React.FC<{
+  initialData: any;
+  renderForm: (
+    formData: any,
+    setFormData: React.Dispatch<React.SetStateAction<any>>,
+    showCustomerSearch: boolean,
+    setShowCustomerSearch: React.Dispatch<React.SetStateAction<boolean>>
+  ) => React.ReactNode;
+}> = React.memo(({ initialData, renderForm }) => {
+  const [localFormData, setLocalFormData] = useState<any>(initialData);
+  const [localShowCustomerSearch, setLocalShowCustomerSearch] = useState(false);
+
+  useEffect(() => {
+    setLocalFormData(initialData);
+    setLocalShowCustomerSearch(false);
+  }, [initialData]);
+
+  return <>{renderForm(localFormData, setLocalFormData, localShowCustomerSearch, setLocalShowCustomerSearch)}</>;
+});
+
 export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
@@ -522,17 +542,18 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
     setIsModalOpen(true)
   }
 
-  const handleSaveLead = async (e: React.FormEvent) => {
+  const handleSaveLead = async (e: React.FormEvent, submittedFormData?: any) => {
     e.preventDefault();
-    if (!formData.company?.trim()) {
+    const activeForm = submittedFormData || formData;
+    if (!activeForm.company?.trim()) {
       toast('Please enter a Company / Business Name.', 'warning');
       return;
     }
-    if (!formData.name?.trim()) {
+    if (!activeForm.name?.trim()) {
       toast('Please enter a Contact Person Name.', 'warning');
       return;
     }
-    if (!formData.phone?.trim()) {
+    if (!activeForm.phone?.trim()) {
       toast('Please enter a Phone Number.', 'warning');
       return;
     }
@@ -542,20 +563,20 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
 
     try {
       const payload: any = {
-        ...formData,
-        company: (formData.company || '').trim().toUpperCase(),
-        name: (formData.name || '').trim(),
-        phone: (formData.phone || '').trim(),
-        value: Number(formData.value) || 0,
-        currency: formData.isForeign || String(formData.currency || '').toUpperCase() === 'USD' ? 'USD' : (formData.currency || 'LKR'),
-        isForeign: Boolean(formData.isForeign || String(formData.currency || '').toUpperCase() === 'USD'),
+        ...activeForm,
+        company: (activeForm.company || '').trim().toUpperCase(),
+        name: (activeForm.name || '').trim(),
+        phone: (activeForm.phone || '').trim(),
+        value: Number(activeForm.value) || 0,
+        currency: activeForm.isForeign || String(activeForm.currency || '').toUpperCase() === 'USD' ? 'USD' : (activeForm.currency || 'LKR'),
+        isForeign: Boolean(activeForm.isForeign || String(activeForm.currency || '').toUpperCase() === 'USD'),
         lastActivity: toMySQLDate(new Date())
       };
 
       if (editId) {
         // Update existing lead
         const res = await updateLead(editId, payload);
-        if (res && res.customerId && !formData.customerId) {
+        if (res && res.customerId && !activeForm.customerId) {
           setFormData((prev: any) => ({ ...prev, customerId: res.customerId }));
         }
       } else {
@@ -584,17 +605,17 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
       }
 
       // Save/Update samples
-      if (formData.grnList && formData.grnList.length > 0 && currentLeadId) {
-        for (const g of formData.grnList) {
+      if (activeForm.grnList && activeForm.grnList.length > 0 && currentLeadId) {
+        for (const g of activeForm.grnList) {
           const isExisting = g.isExisting || (g.id && leadGrns.some((lg: any) => lg.id === g.id));
           const itemsPayload = typeof g.items === 'string' ? g.items : JSON.stringify(g.items || []);
           const photosPayload = Array.isArray(g.photos) ? JSON.stringify(g.photos) : (typeof g.photos === 'string' ? g.photos : '[]');
 
           if (isExisting && g.id) {
             await updateCustomerGRN(g.id, {
-              customerName: formData.name,
-              customerCompany: formData.company,
-              customerPhone: formData.phone || '',
+              customerName: activeForm.name,
+              customerCompany: activeForm.company,
+              customerPhone: activeForm.phone || '',
               items: itemsPayload,
               receivedBy: g.receivedBy || user?.name || 'System Admin',
               receivedAt: g.receivedAt || new Date().toISOString().slice(0, 10),
@@ -607,9 +628,9 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
               quoteId: '',
               quoNo: '',
               leadId: currentLeadId,
-              customerName: formData.name,
-              customerCompany: formData.company,
-              customerPhone: formData.phone || '',
+              customerName: activeForm.name,
+              customerCompany: activeForm.company,
+              customerPhone: activeForm.phone || '',
               items: itemsPayload,
               receivedBy: g.receivedBy || user?.name || 'System Admin',
               receivedAt: g.receivedAt || new Date().toISOString().slice(0, 10),
@@ -2321,7 +2342,10 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
 
       {isModalOpen && (
       <Modal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} title={editId ? "Edit Lead" : "Create New Lead"} size="lg">
-        <form onSubmit={handleSaveLead} className="space-y-6">
+        <IsolatedLeadFormModal
+          initialData={formData}
+          renderForm={(formData, setFormData, showCustomerSearch, setShowCustomerSearch) => (
+        <form onSubmit={(e) => handleSaveLead(e, formData)} className="space-y-6">
           
           {/* Section: Basic Info */}
           <div>
@@ -3253,6 +3277,8 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
             </div>
           </div>
         </form>
+          )}
+        />
       </Modal>
       )}
 
