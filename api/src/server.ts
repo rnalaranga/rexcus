@@ -25723,8 +25723,8 @@ app.put('/api/production/service-jobs/:id/decision', async (req, res) => {
 
         await conn.query(
           `INSERT INTO finished_goods_orders 
-           (id, orderNo, orderSource, customerId, customerName, customerPhone, orderDate, targetDeliveryDate, qty, unitPrice, totalPrice, subtotal, status, quoteId, quotationNo, notes, createdAt) 
-           VALUES (?, ?, 'service_repair', ?, ?, ?, ?, DATE_ADD(?, INTERVAL 7 DAY), 1, ?, ?, ?, 'Approved', ?, ?, ?, ?)`,
+           (id, orderNo, customerId, customerName, customerPhone, orderDate, targetDeliveryDate, qty, unitPrice, totalPrice, subtotal, status, quoteId, quotationNo, notes, createdAt) 
+           VALUES (?, ?, ?, ?, ?, ?, DATE_ADD(?, INTERVAL 7 DAY), 1, ?, ?, ?, 'Approved', ?, ?, ?, ?)`,
           [
             salesOrderId,
             salesOrderNo,

@@ -2303,6 +2303,7 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
         </GlassCard>
       )}
 
+      {isModalOpen && (
       <Modal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} title={editId ? "Edit Lead" : "Create New Lead"} size="lg">
         <form onSubmit={handleSaveLead} className="space-y-6">
           
@@ -3236,6 +3237,7 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
           </div>
         </form>
       </Modal>
+      )}
 
       {/* Confirmation Modal */}
       <Modal isOpen={!!deleteTarget} onClose={() => setDeleteTarget(null)} title="Confirm Deletion">

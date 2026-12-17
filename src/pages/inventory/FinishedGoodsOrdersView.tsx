@@ -1943,7 +1943,14 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
     }
   };
 
-  const handleOpenDispatchModal = (order: any) => {
+  const [dispatchConfirmed, setDispatchConfirmed] = useState(false);
+
+  const handleOpenDispatchModal = async (order: any) => {
+    const confirmed = await showConfirm(
+      `Are you sure you want to dispatch Sales Order #${order.orderNo || order.id}?`
+    );
+    if (!confirmed) return;
+    setDispatchConfirmed(false);
     // Check if customer PO is pending
     if (isOrderPoPending(order)) {
       // Trigger notification to sales team / quotation creator
@@ -2745,15 +2752,37 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
               Awaiting Finance Approval
             </span>
           ) : remainingToDispatch > 0 && !order.isDispatched ? (
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() => handleOpenDispatchModal(order)}
-              className="h-7 text-xs px-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-none"
-              title="Dispatch Goods & Generate Security Gate Pass"
-            >
-              <Truck size={12} className="mr-1" /> Dispatch ({remainingToDispatch})
-            </Button>
+            <div className="relative inline-block">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setOpenActionOrderId(openActionOrderId === order.id ? null : order.id);
+                }}
+                className="h-7 px-2 border border-theme-subtle text-secondary hover:text-primary rounded-none text-xs font-semibold flex items-center gap-1"
+                title="Store Actions"
+              >
+                <Truck size={13} /> Actions
+              </Button>
+              {openActionOrderId === order.id && (
+                <div
+                  className="absolute right-0 mt-1 w-44 bg-surface border border-theme-subtle shadow-xl z-50 py-1 rounded-none"
+                  onClick={e => e.stopPropagation()}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenActionOrderId(null);
+                      handleOpenDispatchModal(order);
+                    }}
+                    className="w-full px-3 py-2 text-left text-xs font-bold text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 flex items-center gap-2"
+                  >
+                    <Truck size={13} /> Dispatch ({remainingToDispatch})
+                  </button>
+                </div>
+              )}
+            </div>
           ) : (
             <Button
               variant="ghost"
@@ -6711,6 +6740,18 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
               💡 Confirming dispatch will auto-generate an official <strong>Gate Pass (GP-XXXX)</strong>, mark order as <strong>Dispatched</strong>, and deduct stock with an OUT entry in the Stock Ledger.
             </div>
 
+            <label className="flex items-center gap-2.5 p-2.5 bg-surface2 border border-theme-subtle rounded-none cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={dispatchConfirmed}
+                onChange={e => setDispatchConfirmed(e.target.checked)}
+                className="w-4 h-4 accent-emerald-600 shrink-0"
+              />
+              <span className="text-xs font-semibold text-primary">
+                I confirm that the physical goods for Order #{dispatchModalOrder.orderNo} are ready and handed over for dispatch.
+              </span>
+            </label>
+
             <div className="flex justify-end gap-3 pt-3 border-t border-theme-subtle">
               <Button variant="ghost" type="button" onClick={() => setDispatchModalOrder(null)}>
                 Cancel
@@ -6718,8 +6759,8 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
               <Button
                 variant="primary"
                 type="submit"
-                disabled={submitting}
-                className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+                disabled={submitting || !dispatchConfirmed}
+                className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold disabled:opacity-45"
               >
                 {submitting ? 'Processing Dispatch...' : 'Confirm Dispatch & Generate Gate Pass'}
               </Button>

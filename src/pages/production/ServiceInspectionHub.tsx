@@ -598,14 +598,15 @@ export const ServiceInspectionHub: React.FC = () => {
 
   // Handle Quote Generation
   const handleCreateQuotation = async (job: ServiceInspectionJob) => {
-    if (!confirm(`Generate formal Quotation for Service Job ${job.jobNo}? It will link replacement parts and machining operations.`)) return
+    const ok = await dialogConfirm(`Generate formal Quotation for Service Job ${job.jobNo}? It will link replacement parts and machining operations.`)
+    if (!ok) return
     try {
       setSubmitting(true)
       const res = await createServiceJobQuotation(job.id, { createdBy: user?.name || 'Estimator' })
-      alert(`Quotation #${res.quotationNo} generated successfully for Rs. ${Number(res.totalAmount).toLocaleString()}!`)
+      toast(`Quotation #${res.quotationNo} generated successfully for Rs. ${Number(res.totalAmount).toLocaleString()}!`, 'success')
       await loadData()
     } catch (err: any) {
-      alert(err.message || 'Failed to generate quotation')
+      toast(err.message || 'Failed to generate quotation', 'error')
     } finally {
       setSubmitting(false)
     }
@@ -635,18 +636,18 @@ export const ServiceInspectionHub: React.FC = () => {
         recordedBy: user?.name || 'Service Executive'
       })
       if (decisionForm.decision === 'Approved') {
-        alert(`Customer Approved! Sales Order #${res.salesOrderNo} and Work Order #${res.repairWorkOrderId} created and activated!`)
+        toast(`Customer Approved! Sales Order #${res.salesOrderNo} and Work Order #${res.repairWorkOrderId} created and activated!`, 'success')
       } else {
         if (res.inspectionInvoiceNo) {
-          alert(`Customer Declined. Dismantling & Inspection Fee Invoice #${res.inspectionInvoiceNo} generated.`)
+          toast(`Customer Declined. Dismantling & Inspection Fee Invoice #${res.inspectionInvoiceNo} generated.`, 'success')
         } else {
-          alert(`Customer Declined. Inspection fee waived by management.`)
+          toast(`Customer Declined. Inspection fee waived by management.`, 'info')
         }
       }
       setShowDecisionModal(false)
       await loadData()
     } catch (err: any) {
-      alert(err.message || 'Failed to process customer decision')
+      toast(err.message || 'Failed to process customer decision', 'error')
     } finally {
       setSubmitting(false)
     }
@@ -673,11 +674,11 @@ export const ServiceInspectionHub: React.FC = () => {
     try {
       setSubmitting(true)
       const res = await releaseServiceJobGatePass(activeJob.id, releaseForm)
-      alert(`Equipment released! Outward Gate Pass #${res.outwardGatePassNo} generated.`)
+      toast(`Equipment released! Outward Gate Pass #${res.outwardGatePassNo} generated.`, 'success')
       setShowReleaseModal(false)
       await loadData()
     } catch (err: any) {
-      alert(err.message || 'Failed to release equipment')
+      toast(err.message || 'Failed to release equipment', 'error')
     } finally {
       setSubmitting(false)
     }
@@ -867,7 +868,17 @@ export const ServiceInspectionHub: React.FC = () => {
           {job.quotationNo && (
             <div className="flex items-center gap-1.5 text-secondary">
               <span className="text-[10px] px-1 py-0.2 rounded-none bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20 font-mono">QUO</span>
-              <span className="font-mono text-blue-600 dark:text-blue-400 font-semibold">{job.quotationNo}</span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  navigate('/crm/quotations');
+                }}
+                className="font-mono text-blue-600 dark:text-blue-400 font-semibold hover:underline cursor-pointer"
+                title="Open Quotations"
+              >
+                {job.quotationNo}
+              </button>
               <span className="text-muted">({formatCurrency(job.quotationAmount || 0)})</span>
             </div>
           )}

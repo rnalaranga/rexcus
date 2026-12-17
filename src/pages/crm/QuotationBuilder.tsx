@@ -699,8 +699,12 @@ export const QuotationBuilder: React.FC = () => {
     }
   };
 
+  const leadInitRef = useRef<string | null>(null);
+
   useEffect(() => {
      if (leadId && lead) {
+        if (leadInitRef.current === leadId) return;
+        leadInitRef.current = leadId;
         const isCust = leadId.startsWith('CUST-') || customers?.some(c => c.id === leadId);
         const linkedCust = !isCust && lead.customerId ? customers?.find(c => c.id === lead.customerId) : null;
         setClientType(isCust ? 'customer' : 'lead');

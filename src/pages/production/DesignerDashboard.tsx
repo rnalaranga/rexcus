@@ -1661,10 +1661,9 @@ export const DesignerDashboard: React.FC = () => {
                         variant="primary"
                         size="sm"
                         icon={GitBranch}
-                        disabled={!wo.hasDrawings && !wo.hasWorkflowPlan}
                         onClick={() => navigate(`/production/work-orders/${wo.id}/workflow-plan`)}
-                        className="text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-45"
-                        title={!wo.hasDrawings && !wo.hasWorkflowPlan ? 'Upload drawings first before planning workflow' : 'Plan Production Workflow (MS Project Gantt)'}
+                        className="text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white"
+                        title="Plan Production Workflow (MS Project Gantt)"
                       >
                         {wo.hasWorkflowPlan ? 'Edit Workflow (Gantt)' : 'Plan Workflow (Gantt)'}
                       </Button>
