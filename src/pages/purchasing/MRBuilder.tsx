@@ -388,8 +388,12 @@ export const MRBuilder: React.FC = () => {
     }).catch(console.error);
   }, []);
 
+  const loadedMrIdRef = useRef<string | null>(null);
+
   useEffect(() => {
     if (id) {
+      if (loadedMrIdRef.current === id) return;
+      loadedMrIdRef.current = id;
       setLoading(true);
       fetchMRs().then(allMrs => {
         const existing = allMrs.find((m: any) => m.id === id);

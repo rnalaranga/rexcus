@@ -71,6 +71,18 @@ function fetchWithCache(key: string, fetcher: () => Promise<any>, force = false)
   return p;
 }
 
+function isUserActivelyEditing(): boolean {
+  if (typeof document === 'undefined') return false;
+  const active = document.activeElement;
+  if (active && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName)) {
+    return true;
+  }
+  if (document.querySelector('[role="dialog"], .fixed.inset-0')) {
+    return true;
+  }
+  return false;
+}
+
 function useCachedResource(key: string, fetcher: () => Promise<any>, enabled = true, listenInvalidations = true) {
   const [data, setData] = useState<any[]>(() => dataCache[key]?.data || []);
   const [loading, setLoading] = useState(() => enabled && !dataCache[key]);
@@ -78,7 +90,14 @@ function useCachedResource(key: string, fetcher: () => Promise<any>, enabled = t
   const load = useCallback((force = false) => {
     if (!enabled) return Promise.resolve([]);
     return fetchWithCache(key, fetcher, force).then(arr => {
-      setData(arr);
+      setData(prev => {
+        try {
+          if (prev.length === arr.length && JSON.stringify(prev) === JSON.stringify(arr)) {
+            return prev;
+          }
+        } catch {}
+        return arr;
+      });
       setLoading(false);
       return arr;
     });
@@ -95,13 +114,13 @@ function useCachedResource(key: string, fetcher: () => Promise<any>, enabled = t
       : undefined;
 
     const handleVisibleOrFocus = () => {
-      if (!document.hidden) {
+      if (!document.hidden && !isUserActivelyEditing()) {
         load(true);
       }
     };
 
     const interval = window.setInterval(() => {
-      if (!document.hidden) {
+      if (!document.hidden && !isUserActivelyEditing()) {
         load(true);
       }
     }, REALTIME_POLL_MS);

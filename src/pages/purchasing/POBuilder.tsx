@@ -251,9 +251,13 @@ export const POBuilder: React.FC = () => {
     }
   }, [id]);
 
+  const loadedMrParamRef = useRef<string | null>(null);
+
   // Handle MR loading from query param
   useEffect(() => {
     if (!id && mrParam && mrs.length > 0 && inventory.length > 0 && pos.length >= 0) {
+      if (loadedMrParamRef.current === mrParam) return;
+      loadedMrParamRef.current = mrParam;
       if (!selectedMrIds.includes(mrParam)) {
         addMR(mrParam);
       }

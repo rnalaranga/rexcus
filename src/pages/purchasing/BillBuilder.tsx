@@ -255,6 +255,8 @@ export const BillBuilder: React.FC = () => {
     }
   }, [idParam, bills]);
 
+  const loadedBillIdRef = useRef<string | null>(null);
+  const loadedGrnIdRef = useRef<string | null>(null);
   // If opened with ?po=, set PO immediately
   useEffect(() => {
     if (!idParam && poIdParam) {
@@ -266,8 +268,10 @@ export const BillBuilder: React.FC = () => {
   // If opened with ?grn=, set GRN and PO and inherit bill attachment & tax config if present
   useEffect(() => {
     if (!idParam && grnIdParam && grns.length > 0) {
+      if (loadedGrnIdRef.current === grnIdParam) return;
       const grn = grns.find((g: any) => g.id === grnIdParam);
       if (grn) {
+        loadedGrnIdRef.current = grnIdParam;
         setGrnId(grn.id);
         if (grn.poId) {
           setPoId(grn.poId);
