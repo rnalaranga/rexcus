@@ -242,9 +242,19 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
   }, [allQuotations, leads])
 
   // Sales Orders lookup: identify leads & quotations that already have an active Sales Order
-  const { soQuoteKeys, soLeadIds } = useMemo(() => {
+  const { soQuoteKeys, soLeadIds, leadSalesOrderValueMap } = useMemo(() => {
     const qKeys = new Set<string>()
     const lIds = new Set<string>()
+    const quoteToLeadMap = new Map<string, string>()
+    Object.entries(leadQuotesMap || {}).forEach(([lid, quotes]: [string, any]) => {
+      ;(quotes || []).forEach((q: any) => {
+        if (q.id) quoteToLeadMap.set(String(q.id).trim().toLowerCase(), lid)
+        if (q.quotationNo) quoteToLeadMap.set(String(q.quotationNo).trim().toLowerCase(), lid)
+        if (q.docNo) quoteToLeadMap.set(String(q.docNo).trim().toLowerCase(), lid)
+      })
+    })
+
+    const soValMap = new Map<string, { totalValue: number; hasSalesOrder: boolean }>()
     ;(allSalesOrders || []).forEach((so: any) => {
       const st = String(so.status || '').trim().toLowerCase()
       if (st === 'cancelled' || st === 'canceled') return
@@ -252,9 +262,33 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
       if (so.quotationId) qKeys.add(String(so.quotationId).trim().toLowerCase())
       if (so.quotationNo) qKeys.add(String(so.quotationNo).trim().toLowerCase())
       if (so.leadId) lIds.add(String(so.leadId).trim())
+
+      const matchedLeadId =
+        (so.leadId ? String(so.leadId).trim() : '') ||
+        (so.quoteId ? quoteToLeadMap.get(String(so.quoteId).trim().toLowerCase()) : '') ||
+        (so.quotationId ? quoteToLeadMap.get(String(so.quotationId).trim().toLowerCase()) : '') ||
+        (so.quotationNo ? quoteToLeadMap.get(String(so.quotationNo).trim().toLowerCase()) : '') ||
+        ''
+
+      if (matchedLeadId) {
+        const rawAmt = Number(so.totalPrice || so.subtotal || 0)
+        const rate = String(so.currency || '').toUpperCase() === 'USD'
+          ? (Number(so.exchangeRate) > 1 ? Number(so.exchangeRate) : 310)
+          : 1
+        const amtLkr = rawAmt * rate
+        const cur = soValMap.get(matchedLeadId) || { totalValue: 0, hasSalesOrder: false }
+        cur.totalValue += amtLkr
+        cur.hasSalesOrder = true
+        soValMap.set(matchedLeadId, cur)
+      }
     })
-    return { soQuoteKeys: qKeys, soLeadIds: lIds }
-  }, [allSalesOrders])
+    return { soQuoteKeys: qKeys, soLeadIds: lIds, leadSalesOrderValueMap: soValMap }
+  }, [allSalesOrders, leadQuotesMap])
+
+  const resolveLeadValueLkr = useCallback((l: any): number => {
+    const info = leadSalesOrderValueMap.get(String(l?.id || '').trim())
+    return info ? info.totalValue : 0
+  }, [leadSalesOrderValueMap])
 
   // Pending follow-ups count lookup by relatedId / leadId
   const pendingFollowupsMap = useMemo(() => {
@@ -722,14 +756,17 @@ export const LeadsReportingView: React.FC<LeadsReportingViewProps> = ({
         })
       }
       const row = map.get(owner)!
-      const val = getLeadValueLkr(l)
+      const val = resolveLeadValueLkr(l)
+      const hasSo = Boolean(leadSalesOrderValueMap.get(String(l.id || '').trim())?.hasSalesOrder)
       const stage = (l.stage || 'new').toLowerCase()
       const age = getLeadAgeDays(l, now)
       row.total++
       row.totalAge += age
+      if (hasSo) {
+        row.wonValue += val
+      }
       if (stage === 'won') {
         row.won++
-        row.wonValue += val
       } else if (stage === 'lost') {
         row.lost++
       } else {
