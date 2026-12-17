@@ -4848,6 +4848,53 @@ app.put('/api/customers/:id', async (req, res) => {
     }
 
     await db.query('UPDATE customers SET ? WHERE id = ?', [cleanCustData, id]);
+
+    // Auto-sync VAT number to quotations (that have no SO, or whose SO is not fully dispatched / partially dispatched)
+    if (cleanCustData.vat || cleanCustData.vatCertificate) {
+      let resolvedVat = cleanCustData.vat ? String(cleanCustData.vat).trim() : '';
+      if (!resolvedVat) {
+        try {
+          const [cRow]: any = await db.query('SELECT vat FROM customers WHERE id = ? LIMIT 1', [id]);
+          resolvedVat = String(cRow?.[0]?.vat || '').trim();
+        } catch {}
+      }
+      if (resolvedVat) {
+        const [qRows]: any = await db.query(
+          `SELECT q.id, q.quotationNo, q.data
+           FROM quotations q
+           WHERE (q.customerId = ? OR q.leadId = ? OR q.leadId IN (SELECT id FROM leads WHERE customerId = ?))
+             AND q.deletedAt IS NULL`,
+          [id, id, id]
+        );
+        const [soRows]: any = await db.query(
+          `SELECT id, quoteId, quotationNo, status, qty, dispatchedQty
+           FROM finished_goods_orders
+           WHERE customerId = ? OR quoteId IN (SELECT id FROM quotations WHERE customerId = ? OR leadId = ? OR leadId IN (SELECT id FROM leads WHERE customerId = ?))`,
+          [id, id, id, id]
+        ).catch(() => [[]]);
+        const fullyDispatchedKeys = new Set<string>();
+        for (const so of (soRows || [])) {
+          const st = String(so.status || '').trim().toLowerCase();
+          const isFull = ['dispatched', 'fully dispatched', 'closed'].includes(st) ||
+            (Number(so.qty || 0) > 0 && Number(so.dispatchedQty || 0) >= Number(so.qty || 0));
+          if (isFull) {
+            if (so.quoteId) fullyDispatchedKeys.add(String(so.quoteId).trim());
+            if (so.quotationNo) fullyDispatchedKeys.add(String(so.quotationNo).trim());
+          }
+        }
+        for (const qr of (qRows || [])) {
+          if (fullyDispatchedKeys.has(String(qr.id).trim()) || (qr.quotationNo && fullyDispatchedKeys.has(String(qr.quotationNo).trim()))) {
+            continue;
+          }
+          try {
+            const parsed = typeof qr.data === 'string' ? JSON.parse(qr.data || '{}') : (qr.data || {});
+            parsed.vatNo = resolvedVat;
+            await db.query('UPDATE quotations SET data = ? WHERE id = ?', [JSON.stringify(parsed), qr.id]);
+          } catch {}
+        }
+      }
+    }
+
     res.json({ success: true, id });
   } catch (error) {
     console.error(error);
@@ -4898,14 +4945,35 @@ app.post('/api/customers/:id/sync-vat-details', async (req, res) => {
       await db.query('UPDATE leads SET ? WHERE customerId = ?', [leadPatch, id]).catch(() => {});
     }
 
-    // Sync linked quotations JSON (and target quotationId if passed)
+    // Sync linked quotations JSON (only non-dispatched or partially dispatched, plus explicit quotationId)
     if (cleanCompany || cleanAddress || cleanVat) {
       const [qRows]: any = await db.query(
-        `SELECT id, data FROM quotations
-         WHERE customerId = ? OR leadId = ? OR leadId IN (SELECT id FROM leads WHERE customerId = ?) OR id = ?`,
+        `SELECT id, quotationNo, data FROM quotations
+         WHERE (customerId = ? OR leadId = ? OR leadId IN (SELECT id FROM leads WHERE customerId = ?) OR id = ?)
+           AND deletedAt IS NULL`,
         [id, id, id, quotationId || '']
       );
+      const [soRows]: any = await db.query(
+        `SELECT id, quoteId, quotationNo, status, qty, dispatchedQty
+         FROM finished_goods_orders
+         WHERE customerId = ? OR quoteId IN (SELECT id FROM quotations WHERE customerId = ? OR leadId = ? OR leadId IN (SELECT id FROM leads WHERE customerId = ?))`,
+        [id, id, id, id]
+      ).catch(() => [[]]);
+      const fullyDispatchedKeys = new Set<string>();
+      for (const so of (soRows || [])) {
+        const st = String(so.status || '').trim().toLowerCase();
+        const isFull = ['dispatched', 'fully dispatched', 'closed'].includes(st) ||
+          (Number(so.qty || 0) > 0 && Number(so.dispatchedQty || 0) >= Number(so.qty || 0));
+        if (isFull) {
+          if (so.quoteId) fullyDispatchedKeys.add(String(so.quoteId).trim());
+          if (so.quotationNo) fullyDispatchedKeys.add(String(so.quotationNo).trim());
+        }
+      }
       for (const qr of (qRows || [])) {
+        const isExplicit = quotationId && String(qr.id) === String(quotationId);
+        if (!isExplicit && (fullyDispatchedKeys.has(String(qr.id).trim()) || (qr.quotationNo && fullyDispatchedKeys.has(String(qr.quotationNo).trim())))) {
+          continue;
+        }
         try {
           const parsed = typeof qr.data === 'string' ? JSON.parse(qr.data || '{}') : (qr.data || {});
           if (cleanCompany) {
@@ -5755,48 +5823,6 @@ app.post('/api/quotations', async (req, res) => {
       }
     }
 
-    // Enforce first-time Finance approval for "Advance Not Required" customers/leads
-    if (qType !== 'draft' && qType !== 'product_draft' && data.leadId && data.leadId !== 'WALK-IN') {
-      const [custDirect]: any = await db.query(
-        'SELECT id, name, company, requiresAdvance, pendingRequiresAdvance, creditLimitStatus FROM customers WHERE id = ? LIMIT 1',
-        [data.leadId]
-      );
-      if (custDirect && custDirect.length > 0) {
-        const c = custDirect[0];
-        if (c.creditLimitStatus === 'pending' && c.pendingRequiresAdvance === 0) {
-          return res.status(400).json({
-            error: `Cannot create quotation: "Advance Not Required" for ${c.company || c.name} is pending first-time Finance approval.`
-          });
-        }
-      } else {
-        const [leadRows]: any = await db.query(
-          'SELECT id, name, company, customerId, requiresAdvance FROM leads WHERE id = ? LIMIT 1',
-          [data.leadId]
-        );
-        if (leadRows && leadRows.length > 0) {
-          const ld = leadRows[0];
-          if (ld.customerId) {
-            const [linkedCust]: any = await db.query(
-              'SELECT id, name, company, requiresAdvance, pendingRequiresAdvance, creditLimitStatus FROM customers WHERE id = ? LIMIT 1',
-              [ld.customerId]
-            );
-            if (linkedCust && linkedCust.length > 0) {
-              const lc = linkedCust[0];
-              if (lc.creditLimitStatus === 'pending' && lc.pendingRequiresAdvance === 0) {
-                return res.status(400).json({
-                  error: `Cannot create quotation: "Advance Not Required" for ${lc.company || lc.name} is pending first-time Finance approval.`
-                });
-              }
-            }
-          } else if (!ld.requiresAdvance) {
-            return res.status(400).json({
-              error: `Cannot create quotation: Lead "${ld.company || ld.name}" has Advance Not Required and must be saved as a Customer and approved by Finance first.`
-            });
-          }
-        }
-      }
-    }
-
     // Version per leadId+type
     const [rows]: any = await db.query(
       'SELECT MAX(version) as maxVer FROM quotations WHERE leadId = ? AND type = ?',
@@ -6156,6 +6182,48 @@ app.post('/api/quotations/:id/approve', async (req, res) => {
 
     if (quote.type === 'draft' || quote.type === 'product_draft') {
       return res.status(400).json({ error: 'Quotation drafts cannot be approved directly. Please save the quotation first.' });
+    }
+
+    // Enforce first-time Finance approval for "Advance Not Required" customers/leads on Quotation Approval
+    if (quote.leadId && quote.leadId !== 'WALK-IN') {
+      const [custDirect]: any = await db.query(
+        'SELECT id, name, company, requiresAdvance, pendingRequiresAdvance, creditLimitStatus FROM customers WHERE id = ? LIMIT 1',
+        [quote.leadId]
+      );
+      if (custDirect && custDirect.length > 0) {
+        const c = custDirect[0];
+        if (c.creditLimitStatus === 'pending' && c.pendingRequiresAdvance === 0) {
+          return res.status(400).json({
+            error: `Cannot approve quotation: "Advance Not Required" for ${c.company || c.name} is pending first-time Finance approval.`
+          });
+        }
+      } else {
+        const [leadRows]: any = await db.query(
+          'SELECT id, name, company, customerId, requiresAdvance FROM leads WHERE id = ? LIMIT 1',
+          [quote.leadId]
+        );
+        if (leadRows && leadRows.length > 0) {
+          const ld = leadRows[0];
+          if (ld.customerId) {
+            const [linkedCust]: any = await db.query(
+              'SELECT id, name, company, requiresAdvance, pendingRequiresAdvance, creditLimitStatus FROM customers WHERE id = ? LIMIT 1',
+              [ld.customerId]
+            );
+            if (linkedCust && linkedCust.length > 0) {
+              const lc = linkedCust[0];
+              if (lc.creditLimitStatus === 'pending' && lc.pendingRequiresAdvance === 0) {
+                return res.status(400).json({
+                  error: `Cannot approve quotation: "Advance Not Required" for ${lc.company || lc.name} is pending first-time Finance approval.`
+                });
+              }
+            }
+          } else if (!ld.requiresAdvance) {
+            return res.status(400).json({
+              error: `Cannot approve quotation: Lead "${ld.company || ld.name}" has Advance Not Required and must be saved as a Customer and approved by Finance before approval.`
+            });
+          }
+        }
+      }
     }
 
     let newType = quote.type;

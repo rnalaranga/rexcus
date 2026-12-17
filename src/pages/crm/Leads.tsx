@@ -176,27 +176,7 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
   }
   const { toast, showAlert, showConfirm } = useDialog()
 
-  const handleNavigateToNewQuote = async (leadObj: any, targetPath: string) => {
-    if (!leadObj) {
-      navigate(targetPath);
-      return;
-    }
-    if (leadObj.customerId) {
-      const linkedCust = customers.find((c: any) => c.id === leadObj.customerId);
-      if (linkedCust && linkedCust.creditLimitStatus === 'pending' && linkedCust.pendingRequiresAdvance === 0) {
-        await showAlert(
-          `"Advance Not Required" for ${linkedCust.company || linkedCust.name} is pending first-time Finance approval. You cannot create a quotation until Finance approves it.`,
-          'Finance Approval Required'
-        );
-        return;
-      }
-    } else if (!leadObj.requiresAdvance) {
-      await showAlert(
-        `Lead "${leadObj.company || leadObj.name}" has Advance Not Required. Please save it to the Customer Database and get first-time Finance approval before creating a quotation.`,
-        'Finance Approval Required'
-      );
-      return;
-    }
+  const handleNavigateToNewQuote = async (_leadObj: any, targetPath: string) => {
     navigate(targetPath);
   };
   const isAdmin = Boolean(

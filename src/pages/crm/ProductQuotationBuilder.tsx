@@ -1504,25 +1504,6 @@ export const ProductQuotationBuilder: React.FC = () => {
       return;
     }
 
-    // Check first-time Finance approval for "Advance Not Required" customers/leads
-    if (selectedLeadId && selectedLeadId !== 'WALK-IN') {
-      const targetCust = selectedCustomer || (selectedLead?.customerId ? customers?.find((c: any) => c.id === selectedLead.customerId) : null);
-      if (targetCust) {
-        if (targetCust.creditLimitStatus === 'pending' && targetCust.pendingRequiresAdvance === 0) {
-          await showAlert(
-            `"Advance Not Required" for ${targetCust.company || targetCust.name} is currently pending first-time Finance approval. You cannot create a quotation until Finance approves it.`,
-            'Finance Approval Required'
-          );
-          return;
-        }
-      } else if (selectedLead && !selectedLead.requiresAdvance) {
-        await showAlert(
-          `Lead "${selectedLead.company || selectedLead.name}" has Advance Not Required and must be saved as a Customer and approved by Finance before creating a quotation.`,
-          'Finance Approval Required'
-        );
-        return;
-      }
-    }
     if (isCreatingVersion || isSaving) return;
     setIsCreatingVersion(true);
     try {
@@ -1589,25 +1570,6 @@ export const ProductQuotationBuilder: React.FC = () => {
       return;
     }
 
-    // Check first-time Finance approval for "Advance Not Required" customers/leads
-    if (selectedLeadId && selectedLeadId !== 'WALK-IN') {
-      const targetCust = selectedCustomer || (selectedLead?.customerId ? customers?.find((c: any) => c.id === selectedLead.customerId) : null);
-      if (targetCust) {
-        if (targetCust.creditLimitStatus === 'pending' && targetCust.pendingRequiresAdvance === 0) {
-          await showAlert(
-            `"Advance Not Required" for ${targetCust.company || targetCust.name} is currently pending first-time Finance approval. You cannot create a quotation until Finance approves it.`,
-            'Finance Approval Required'
-          );
-          return;
-        }
-      } else if (selectedLead && !selectedLead.requiresAdvance) {
-        await showAlert(
-          `Lead "${selectedLead.company || selectedLead.name}" has Advance Not Required and must be saved as a Customer and approved by Finance before creating a quotation.`,
-          'Finance Approval Required'
-        );
-        return;
-      }
-    }
     setIsSaving(true);
     try {
       const snapshot = buildProductSnapshot();
