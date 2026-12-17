@@ -255,8 +255,8 @@ export const BillBuilder: React.FC = () => {
     }
   }, [idParam, bills]);
 
-  const loadedBillIdRef = useRef<string | null>(null);
-  const loadedGrnIdRef = useRef<string | null>(null);
+  const loadedBillIdRef = React.useRef<string | null>(null);
+  const loadedGrnIdRef = React.useRef<string | null>(null);
   // If opened with ?po=, set PO immediately
   useEffect(() => {
     if (!idParam && poIdParam) {

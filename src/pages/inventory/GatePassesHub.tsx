@@ -299,7 +299,7 @@ export const GatePassesHub: React.FC = () => {
     });
 
     return list;
-  }, [gatePasses, typeFilter, dateFilter, search, sortField, sortDir]);
+  }, [gatePasses, typeFilter, dateFilter, invoiceFilter, isGpInvoiced, search, sortField, sortDir]);
 
   // Pagination State & Logic
   const [currentPage, setCurrentPage] = useState<number>(1);
@@ -307,7 +307,7 @@ export const GatePassesHub: React.FC = () => {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [search, typeFilter, dateFilter, sortField, sortDir]);
+  }, [search, typeFilter, dateFilter, invoiceFilter, sortField, sortDir]);
 
   const totalGatePasses = filteredAndSortedGatePasses.length;
   const totalPages = Math.max(1, Math.ceil(totalGatePasses / pageSize));

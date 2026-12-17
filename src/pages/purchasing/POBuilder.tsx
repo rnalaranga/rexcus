@@ -251,7 +251,7 @@ export const POBuilder: React.FC = () => {
     }
   }, [id]);
 
-  const loadedMrParamRef = useRef<string | null>(null);
+  const loadedMrParamRef = React.useRef<string | null>(null);
 
   // Handle MR loading from query param
   useEffect(() => {
