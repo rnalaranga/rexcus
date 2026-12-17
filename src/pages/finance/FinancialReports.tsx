@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   FileText, Download, PieChart, Landmark, DollarSign, Wallet,
   Calendar, Search, Filter, ArrowDownLeft, ArrowUpRight, Clock,
@@ -50,6 +51,20 @@ export const FinancialReports: React.FC = () => {
   const [previewAttachment, setPreviewAttachment] = useState<{ url: string; title: string } | null>(null);
   const [expandedArCustomers, setExpandedArCustomers] = useState<Record<string, boolean>>({});
   const [expandedApSuppliers, setExpandedApSuppliers] = useState<Record<string, boolean>>({});
+  const [arViewMode, setArViewMode] = useState<'customer' | 'invoice'>('invoice');
+  const [apViewMode, setApViewMode] = useState<'supplier' | 'bill'>('supplier');
+  const [outstandingModalCustomer, setOutstandingModalCustomer] = useState<{
+    customerName: string;
+    invoices: any[];
+    current: number;
+    days1_30: number;
+    days31_60: number;
+    days61_90: number;
+    days90plus: number;
+    totalGross: number;
+    totalPaid: number;
+    totalBalanceDue: number;
+  } | null>(null);
   const [financialStatementData, setFinancialStatementData] = useState<any>(null);
   const [customers, setCustomers] = useState<any[]>([]);
   const [suppliers, setSuppliers] = useState<any[]>([]);
@@ -798,18 +813,72 @@ export const FinancialReports: React.FC = () => {
                 <div>90d+: <strong className="text-rose-700 font-black">{formatCurrency(arData.summary.agingBuckets.days90plus || 0)}</strong></div>
               </div>
             </div>
-            {customerGroups.length > 0 && (
-              <button
-                type="button"
-                onClick={toggleAll}
-                className="px-2.5 py-1 text-[11px] font-bold bg-white border border-slate-300 rounded hover:bg-slate-100 text-slate-700 cursor-pointer print:hidden"
-              >
-                {allExpanded ? 'Collapse All' : 'Expand All'}
-              </button>
-            )}
+            <div className="flex items-center gap-2 print:hidden">
+              <div className="inline-flex rounded border border-slate-300 bg-white overflow-hidden text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => setArViewMode('customer')}
+                  className={`px-2.5 py-1 cursor-pointer ${arViewMode === 'customer' ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-100'}`}
+                >
+                  Customer-wise
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setArViewMode('invoice')}
+                  className={`px-2.5 py-1 cursor-pointer ${arViewMode === 'invoice' ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-100'}`}
+                >
+                  Invoice-wise
+                </button>
+              </div>
+              {arViewMode === 'customer' && customerGroups.length > 0 && (
+                <button
+                  type="button"
+                  onClick={toggleAll}
+                  className="px-2.5 py-1 text-[11px] font-bold bg-white border border-slate-300 rounded hover:bg-slate-100 text-slate-700 cursor-pointer"
+                >
+                  {allExpanded ? 'Collapse All' : 'Expand All'}
+                </button>
+              )}
+            </div>
           </div>
         )}
 
+        {arViewMode === 'invoice' ? (
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="bg-slate-100 border-y border-slate-300 text-slate-700 uppercase text-[10px] tracking-wider">
+                <th className="py-2.5 px-2">Invoice #</th>
+                <th className="py-2.5 px-2">Inv Date</th>
+                <th className="py-2.5 px-2">Due Date</th>
+                <th className="py-2.5 px-3">Customer / Company</th>
+                <th className="py-2.5 px-2">PO / Ref</th>
+                <th className="py-2.5 px-2 text-right">Gross Total</th>
+                <th className="py-2.5 px-2 text-right text-emerald-700">Paid</th>
+                <th className="py-2.5 px-3 text-right font-bold text-rose-700">Balance Due</th>
+                <th className="py-2.5 px-2 text-center">Aging</th>
+                <th className="py-2.5 px-2 text-center">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200 text-slate-800">
+              {arRows.length === 0 ? (
+                <tr><td colSpan={10} className="py-12 text-center text-slate-400">No unpaid customer invoices found.</td></tr>
+              ) : arRows.map((r: any) => (
+                <tr key={r.id} className="hover:bg-slate-50">
+                  <td className="py-2 px-2 font-mono font-bold text-slate-900">{r.invoiceNo}</td>
+                  <td className="py-2 px-2 font-mono text-[11px] text-slate-600">{r.date ? r.date.slice(0, 10) : '—'}</td>
+                  <td className="py-2 px-2 font-mono text-[11px]"><span className={r.isOverdue ? 'text-rose-600 font-bold' : 'text-slate-600'}>{r.dueDate ? r.dueDate.slice(0, 10) : '—'}</span></td>
+                  <td className="py-2 px-3 font-bold text-slate-900">{r.customerCompany || r.customerName}</td>
+                  <td className="py-2 px-2 font-mono text-[11px] text-slate-600">{r.poNo || '—'}</td>
+                  <td className="py-2 px-2 text-right font-mono font-bold text-slate-900">{renderReportAmount(r.total, r)}</td>
+                  <td className="py-2 px-2 text-right font-mono text-emerald-600">{renderReportAmount(r.paidAmount, r, true)}</td>
+                  <td className="py-2 px-3 text-right font-mono font-black text-rose-700">{renderReportAmount(r.balanceDue, r)}</td>
+                  <td className="py-2 px-2 text-center text-[10px] font-semibold">{r.agingBucket}{r.daysOverdue > 0 ? ` (${r.daysOverdue}d)` : ''}</td>
+                  <td className="py-2 px-2 text-center text-[9px] font-bold uppercase">{r.status}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
         <table className="w-full text-left border-collapse text-xs">
           <thead>
             <tr className="bg-slate-100 border-y border-slate-300 text-slate-700 uppercase text-[10px] tracking-wider">
@@ -824,12 +893,13 @@ export const FinancialReports: React.FC = () => {
               <th className="py-2.5 px-2 text-right">Invoiced</th>
               <th className="py-2.5 px-2 text-right text-emerald-700">Paid</th>
               <th className="py-2.5 px-3 text-right font-bold text-rose-700">Balance Due</th>
+              <th className="py-2.5 px-2 text-center print:hidden">Action</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200 text-slate-800">
             {customerGroups.length === 0 ? (
               <tr>
-                <td colSpan={11} className="py-12 text-center text-slate-400 font-medium">
+                <td colSpan={12} className="py-12 text-center text-slate-400 font-medium">
                   No unpaid customer invoices match the selected date range and filter criteria.
                 </td>
               </tr>
@@ -868,11 +938,21 @@ export const FinancialReports: React.FC = () => {
                       <td className="py-2.5 px-2 text-right font-mono text-slate-700">{formatCurrency(grp.totalGross)}</td>
                       <td className="py-2.5 px-2 text-right font-mono text-emerald-600">{grp.totalPaid > 0 ? formatCurrency(grp.totalPaid) : '—'}</td>
                       <td className="py-2.5 px-3 text-right font-mono font-black text-rose-700">{formatCurrency(grp.totalBalanceDue)}</td>
+                      <td className="py-2.5 px-2 text-center print:hidden" onClick={e => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          onClick={() => setOutstandingModalCustomer(grp)}
+                          className="p-1.5 rounded-md bg-blue-50 hover:bg-blue-600 text-blue-600 hover:text-white border border-blue-200 transition-colors inline-flex items-center justify-center cursor-pointer"
+                          title="Customer Outstanding Report"
+                        >
+                          <FileText size={14} />
+                        </button>
+                      </td>
                     </tr>
 
                     {isOpen && (
                       <tr className="bg-slate-50/90">
-                        <td colSpan={11} className="p-0">
+                        <td colSpan={12} className="p-0">
                           <div className="px-6 py-3 border-y border-blue-200/70 bg-slate-50/90">
                             <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-2">
                               Unpaid Invoices Breakdown — {grp.customerName} ({grp.invoices.length})
@@ -955,10 +1035,12 @@ export const FinancialReports: React.FC = () => {
                 <td className="py-2.5 px-2 text-right font-mono">{formatCurrency(arData.summary.totalGross)}</td>
                 <td className="py-2.5 px-2 text-right font-mono text-emerald-700">{formatCurrency(arData.summary.totalPaid)}</td>
                 <td className="py-2.5 px-3 text-right font-mono font-black text-rose-700 text-sm">{formatCurrency(arData.summary.totalBalanceDue)}</td>
+                <td className="py-2.5 px-2 print:hidden"></td>
               </tr>
             )}
           </tbody>
         </table>
+        )}
       </div>
     );
   };
@@ -1049,18 +1131,124 @@ export const FinancialReports: React.FC = () => {
                 <div>90d+: <strong className="text-rose-700 font-black">{formatCurrency(apData.summary.agingBuckets.days90plus || 0)}</strong></div>
               </div>
             </div>
-            {supplierGroups.length > 0 && (
-              <button
-                type="button"
-                onClick={toggleAll}
-                className="px-2.5 py-1 text-[11px] font-bold bg-white border border-slate-300 rounded hover:bg-slate-100 text-slate-700 cursor-pointer print:hidden"
-              >
-                {allExpanded ? 'Collapse All' : 'Expand All'}
-              </button>
-            )}
+            <div className="flex items-center gap-2 print:hidden">
+              <div className="inline-flex rounded border border-slate-300 bg-white overflow-hidden text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => setApViewMode('supplier')}
+                  className={`px-2.5 py-1 cursor-pointer ${apViewMode === 'supplier' ? 'bg-amber-600 text-white' : 'text-slate-600 hover:bg-slate-100'}`}
+                >
+                  Supplier-wise
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setApViewMode('bill')}
+                  className={`px-2.5 py-1 cursor-pointer ${apViewMode === 'bill' ? 'bg-amber-600 text-white' : 'text-slate-600 hover:bg-slate-100'}`}
+                >
+                  Bill-wise
+                </button>
+              </div>
+              {apViewMode === 'supplier' && supplierGroups.length > 0 && (
+                <button
+                  type="button"
+                  onClick={toggleAll}
+                  className="px-2.5 py-1 text-[11px] font-bold bg-white border border-slate-300 rounded hover:bg-slate-100 text-slate-700 cursor-pointer"
+                >
+                  {allExpanded ? 'Collapse All' : 'Expand All'}
+                </button>
+              )}
+            </div>
           </div>
         )}
 
+        {apViewMode === 'bill' ? (
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="bg-slate-100 border-y border-slate-300 text-slate-700 uppercase text-[10px] tracking-wider">
+                <th className="py-2.5 px-2">Bill #</th>
+                <th className="py-2.5 px-2">Bill Date</th>
+                <th className="py-2.5 px-2">Due Date</th>
+                <th className="py-2.5 px-3">Vendor / Supplier</th>
+                <th className="py-2.5 px-2">Category</th>
+                <th className="py-2.5 px-2">Source</th>
+                <th className="py-2.5 px-2 text-right">Net Subtotal</th>
+                <th className="py-2.5 px-2 text-right text-amber-700">SSCL</th>
+                <th className="py-2.5 px-2 text-right text-emerald-700">VAT (18%)</th>
+                <th className="py-2.5 px-2 text-right font-bold">Gross Total</th>
+                <th className="py-2.5 px-2 text-right text-emerald-700">Paid</th>
+                <th className="py-2.5 px-3 text-right text-amber-700">Balance Due</th>
+                <th className="py-2.5 px-2 text-center">Aging</th>
+                <th className="py-2.5 px-2 text-center">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200">
+              {apRows.length === 0 ? (
+                <tr>
+                  <td colSpan={14} className="py-12 text-center text-slate-400 font-medium">
+                    No vendor bills found matching the selected filters.
+                  </td>
+                </tr>
+              ) : (
+                apRows.map((r: any) => (
+                  <tr key={r.id} className="hover:bg-slate-50 transition-colors">
+                    <td className="py-2 px-2 font-mono font-bold text-slate-900">{r.displayNo}</td>
+                    <td className="py-2 px-2 text-slate-600 whitespace-nowrap">{r.date ? r.date.slice(0, 10) : '-'}</td>
+                    <td className="py-2 px-2 text-slate-600 whitespace-nowrap">
+                      <span className={r.isOverdue ? 'text-rose-600 font-bold' : ''}>
+                        {r.dueDate ? r.dueDate.slice(0, 10) : '-'}
+                      </span>
+                    </td>
+                    <td className="py-2 px-3">
+                      <div className="font-bold text-slate-900">{r.resolvedSupplierName}</div>
+                      {r.invoiceNo && <div className="text-[10px] text-slate-500 font-mono">Inv: {r.invoiceNo}</div>}
+                    </td>
+                    <td className="py-2 px-2 text-slate-600 text-[11px]">{r.billCategory || 'General'}</td>
+                    <td className="py-2 px-2 text-slate-600 text-[10.5px]">
+                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${r.grnId || r.poId ? 'bg-blue-100 text-blue-700' : 'bg-amber-100 text-amber-700'}`}>
+                        {r.billSource}
+                      </span>
+                    </td>
+                    <td className="py-2 px-2 text-right font-mono text-slate-700">{formatCurrency(r.subtotal || 0)}</td>
+                    <td className="py-2 px-2 text-right font-mono text-amber-700">{r.ssclAmount > 0 ? formatCurrency(r.ssclAmount) : '—'}</td>
+                    <td className="py-2 px-2 text-right font-mono text-emerald-700 font-semibold">{r.vatAmount > 0 ? formatCurrency(r.vatAmount) : '—'}</td>
+                    <td className="py-2 px-2 text-right font-mono font-bold text-slate-900">{formatCurrency(r.totalAmount)}</td>
+                    <td className="py-2 px-2 text-right font-mono text-emerald-700">{formatCurrency(r.paidAmount)}</td>
+                    <td className="py-2 px-3 text-right font-mono font-black text-amber-700">{formatCurrency(r.balanceDue)}</td>
+                    <td className="py-2 px-2 text-center text-[10.5px] font-semibold whitespace-nowrap">
+                      <span className={`px-1.5 py-0.5 rounded ${
+                        r.agingBucket === 'Current' ? 'bg-emerald-100 text-emerald-800' :
+                        r.agingBucket === '1-30 Days' ? 'bg-amber-100 text-amber-800' :
+                        'bg-rose-100 text-rose-800 font-bold'
+                      }`}>
+                        {r.agingBucket}{r.overdueDays > 0 ? ` (${r.overdueDays}d)` : ''}
+                      </span>
+                    </td>
+                    <td className="py-2 px-2 text-center uppercase text-[10px] font-bold">
+                      <span className={`px-1.5 py-0.5 rounded ${
+                        r.balanceDue <= 0 ? 'bg-emerald-100 text-emerald-800' :
+                        r.paidAmount > 0 ? 'bg-amber-100 text-amber-800' : 'bg-rose-100 text-rose-800'
+                      }`}>
+                        {r.balanceDue <= 0 ? 'Paid' : r.paidAmount > 0 ? 'Partial' : 'Unpaid'}
+                      </span>
+                    </td>
+                  </tr>
+                ))
+              )}
+              {apRows.length > 0 && apData?.summary && (
+                <tr className="bg-slate-100 font-black border-t-2 border-slate-400 text-slate-900">
+                  <td className="py-2.5 px-2" colSpan={6}>TOTAL SUMMARY ({apData.summary.totalBills} Vendor Bills)</td>
+                  <td className="py-2.5 px-2 text-right font-mono text-slate-700">{formatCurrency(apData.summary.totalSubtotal || 0)}</td>
+                  <td className="py-2.5 px-2 text-right font-mono text-amber-700">{formatCurrency(apData.summary.totalSscl || 0)}</td>
+                  <td className="py-2.5 px-2 text-right font-mono text-emerald-700">{formatCurrency(apData.summary.totalVat || 0)}</td>
+                  <td className="py-2.5 px-2 text-right font-mono font-black">{formatCurrency(apData.summary.totalGross)}</td>
+                  <td className="py-2.5 px-2 text-right font-mono font-bold text-emerald-700">{formatCurrency(apData.summary.totalPaid)}</td>
+                  <td className="py-2.5 px-3 text-right font-mono font-black text-amber-700 text-sm">{formatCurrency(apData.summary.totalDue)}</td>
+                  <td className="py-2.5 px-2 text-center" colSpan={2}>—</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        ) : (
         <table className="w-full text-left border-collapse text-xs">
           <thead>
             <tr className="bg-slate-100 border-y border-slate-300 text-slate-700 uppercase text-[10px] tracking-wider">
@@ -1216,6 +1404,7 @@ export const FinancialReports: React.FC = () => {
             )}
           </tbody>
         </table>
+        )}
       </div>
     );
   };
@@ -2896,6 +3085,192 @@ export const FinancialReports: React.FC = () => {
         url={previewAttachment?.url || ''}
         title={previewAttachment?.title}
       />
+
+      {/* Customer Outstanding Statement Modal (Portal with White Blur Backdrop & Official Report Template) */}
+      {outstandingModalCustomer && createPortal(
+        <div
+          className="fixed inset-0 z-[99999] bg-white/75 backdrop-blur-md flex items-center justify-center p-4 sm:p-6"
+          onClick={() => setOutstandingModalCustomer(null)}
+        >
+          <div
+            className="bg-white text-slate-900 rounded-xl shadow-2xl border border-slate-200 w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-6 py-3.5 border-b border-slate-200 bg-slate-50/90 shrink-0">
+              <div className="flex items-center gap-3">
+                <img src="/rex-logo.png" alt="REX" className="h-7 object-contain" onError={e => (e.currentTarget.style.display = 'none')} />
+                <div>
+                  <h3 className="text-sm font-black uppercase tracking-tight text-slate-900">
+                    Customer Outstanding Statement — {outstandingModalCustomer.customerName}
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    {outstandingModalCustomer.invoices.length} Unpaid Invoice(s) · Balance Due: {formatCurrency(outstandingModalCustomer.totalBalanceDue)}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const wb = XLSX.utils.book_new();
+                    const rows = outstandingModalCustomer.invoices.map((r: any, idx: number) => ({
+                      '#': idx + 1,
+                      'Invoice #': r.invoiceNo,
+                      'Date': r.date ? r.date.slice(0, 10) : '',
+                      'Due Date': r.dueDate ? r.dueDate.slice(0, 10) : '',
+                      'PO / Ref': r.poNo || '',
+                      'Gross Total (LKR)': r.total,
+                      'Paid (LKR)': r.paidAmount,
+                      'Balance Due (LKR)': r.balanceDue,
+                      'Aging': r.agingBucket,
+                      'Days Overdue': r.daysOverdue || 0
+                    }));
+                    const ws = XLSX.utils.json_to_sheet(rows);
+                    XLSX.utils.book_append_sheet(wb, ws, 'Customer_Outstanding');
+                    XLSX.writeFile(wb, `Outstanding_${outstandingModalCustomer.customerName.replace(/[^a-zA-Z0-9]+/g, '_')}.xlsx`);
+                  }}
+                  className="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <FileSpreadsheet size={13} /> Export Excel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const el = document.getElementById('customer-outstanding-print-area');
+                    if (el) {
+                      html2pdf().from(el).set({
+                        margin: 8,
+                        filename: `Outstanding_${outstandingModalCustomer.customerName.replace(/[^a-zA-Z0-9]+/g, '_')}.pdf`,
+                        image: { type: 'jpeg', quality: 0.98 },
+                        html2canvas: { scale: 2, useCORS: true, scrollX: 0, scrollY: 0, backgroundColor: '#ffffff' },
+                        jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
+                      }).save();
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded bg-rex-600 hover:bg-rex-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Download size={13} /> Export PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOutstandingModalCustomer(null)}
+                  className="px-3 py-1.5 rounded border border-slate-300 text-slate-600 hover:bg-slate-100 text-xs font-bold cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+
+            <div className="overflow-y-auto flex-1 bg-white">
+            <div id="customer-outstanding-print-area" className="p-8 space-y-5 bg-white">
+              {/* Official Report Template Header with Logo */}
+              <div className="flex items-start justify-between border-b-2 border-slate-800 pb-4">
+                <div className="flex items-center gap-4">
+                  <img src="/rex-logo.png" alt="REX" className="h-12 object-contain" onError={e => (e.currentTarget.style.display = 'none')} />
+                  <div>
+                    <h2 className="text-xl font-black uppercase tracking-tight text-slate-900">
+                      {(settings as any)?.company_name || (settings as any)?.companyName || 'REX INDUSTRIES (PVT) LTD'}
+                    </h2>
+                    <p className="text-[11px] text-slate-500 uppercase tracking-widest font-semibold mt-0.5">
+                      STATEMENT OF ACCOUNT — CUSTOMER OUTSTANDING REPORT
+                    </p>
+                  </div>
+                </div>
+                <div className="text-right text-xs text-slate-600">
+                  <div className="font-black text-slate-900 text-sm">{outstandingModalCustomer.customerName}</div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">As of: {new Date().toISOString().slice(0, 10)}</div>
+                  <div className="text-[11px] text-slate-500">Generated: {new Date().toLocaleString()}</div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-2.5 text-xs">
+                <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded">
+                  <div className="text-[10px] font-bold text-emerald-700 uppercase">Current</div>
+                  <div className="font-mono font-bold text-emerald-900 mt-0.5">{formatCurrency(outstandingModalCustomer.current)}</div>
+                </div>
+                <div className="p-2.5 bg-amber-50 border border-amber-200 rounded">
+                  <div className="text-[10px] font-bold text-amber-700 uppercase">1-30 Days</div>
+                  <div className="font-mono font-bold text-amber-900 mt-0.5">{formatCurrency(outstandingModalCustomer.days1_30)}</div>
+                </div>
+                <div className="p-2.5 bg-amber-50 border border-amber-300 rounded">
+                  <div className="text-[10px] font-bold text-amber-800 uppercase">31-60 Days</div>
+                  <div className="font-mono font-bold text-amber-900 mt-0.5">{formatCurrency(outstandingModalCustomer.days31_60)}</div>
+                </div>
+                <div className="p-2.5 bg-rose-50 border border-rose-200 rounded">
+                  <div className="text-[10px] font-bold text-rose-700 uppercase">61-90 Days</div>
+                  <div className="font-mono font-bold text-rose-900 mt-0.5">{formatCurrency(outstandingModalCustomer.days61_90)}</div>
+                </div>
+                <div className="p-2.5 bg-rose-100 border border-rose-300 rounded">
+                  <div className="text-[10px] font-bold text-rose-800 uppercase">90+ Days</div>
+                  <div className="font-mono font-black text-rose-900 mt-0.5">{formatCurrency(outstandingModalCustomer.days90plus)}</div>
+                </div>
+                <div className="p-2.5 bg-slate-900 text-white rounded">
+                  <div className="text-[10px] font-bold text-slate-300 uppercase">Total Due</div>
+                  <div className="font-mono font-black text-rose-300 mt-0.5">{formatCurrency(outstandingModalCustomer.totalBalanceDue)}</div>
+                </div>
+              </div>
+
+              <table className="w-full text-left border-collapse text-xs border border-slate-200">
+                <thead>
+                  <tr className="bg-slate-100 border-b border-slate-300 text-slate-700 uppercase text-[10px]">
+                    <th className="py-2.5 px-2">Invoice #</th>
+                    <th className="py-2.5 px-2">Inv Date</th>
+                    <th className="py-2.5 px-2">Due Date</th>
+                    <th className="py-2.5 px-2">PO / Ref</th>
+                    <th className="py-2.5 px-2 text-right">Gross Total</th>
+                    <th className="py-2.5 px-2 text-right text-emerald-700">Paid</th>
+                    <th className="py-2.5 px-2 text-right font-bold text-rose-700">Balance Due</th>
+                    <th className="py-2.5 px-2 text-center">Aging</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {outstandingModalCustomer.invoices.map((r: any) => (
+                    <tr key={r.id}>
+                      <td className="py-2 px-2 font-mono font-bold text-slate-900">{r.invoiceNo}</td>
+                      <td className="py-2 px-2 font-mono text-slate-600">{r.date ? r.date.slice(0, 10) : '—'}</td>
+                      <td className="py-2 px-2 font-mono text-slate-600">{r.dueDate ? r.dueDate.slice(0, 10) : '—'}</td>
+                      <td className="py-2 px-2 font-mono text-slate-600">{r.poNo || '—'}</td>
+                      <td className="py-2 px-2 text-right font-mono">{renderReportAmount(r.total, r)}</td>
+                      <td className="py-2 px-2 text-right font-mono text-emerald-600">{renderReportAmount(r.paidAmount, r, true)}</td>
+                      <td className="py-2 px-2 text-right font-mono font-bold text-rose-700">{renderReportAmount(r.balanceDue, r)}</td>
+                      <td className="py-2 px-2 text-center text-[10px] font-semibold">
+                        {r.agingBucket}{r.daysOverdue > 0 ? ` (${r.daysOverdue}d)` : ''}
+                      </td>
+                    </tr>
+                  ))}
+                  <tr className="bg-slate-100 font-black border-t-2 border-slate-400">
+                    <td className="py-2.5 px-2" colSpan={4}>TOTAL ({outstandingModalCustomer.invoices.length} Invoices)</td>
+                    <td className="py-2.5 px-2 text-right font-mono">{formatCurrency(outstandingModalCustomer.totalGross)}</td>
+                    <td className="py-2.5 px-2 text-right font-mono text-emerald-700">{formatCurrency(outstandingModalCustomer.totalPaid)}</td>
+                    <td className="py-2.5 px-2 text-right font-mono text-rose-700">{formatCurrency(outstandingModalCustomer.totalBalanceDue)}</td>
+                    <td></td>
+                  </tr>
+                </tbody>
+              </table>
+
+              <div className="grid grid-cols-3 gap-8 mt-10 pt-6 border-t border-slate-300 text-center text-xs text-slate-600">
+                <div>
+                  <div className="border-b border-slate-400 h-8 mb-1" />
+                  <span className="font-semibold text-slate-800">Finance Executive</span>
+                  <p className="text-[10px] text-slate-400 mt-0.5">Prepared By</p>
+                </div>
+                <div>
+                  <div className="border-b border-slate-400 h-8 mb-1" />
+                  <span className="font-semibold text-slate-800">Head of Finance / Accountant</span>
+                  <p className="text-[10px] text-slate-400 mt-0.5">Checked &amp; Verified</p>
+                </div>
+                <div>
+                  <div className="border-b border-slate-400 h-8 mb-1" />
+                  <span className="font-semibold text-slate-800">Authorized Signatory</span>
+                  <p className="text-[10px] text-slate-400 mt-0.5">Approved</p>
+                </div>
+              </div>
+            </div>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
     </div>
   );
 };

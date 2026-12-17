@@ -43,6 +43,7 @@ export const GatePassesHub: React.FC = () => {
   const [search, setSearch] = useState(() => searchParams.get('search') || '');
   const [typeFilter, setTypeFilter] = useState<'all' | 'goods_delivery' | 'sample'>('all');
   const [dateFilter, setDateFilter] = useState<'all' | 'today' | 'this_month'>('all');
+  const [invoiceFilter, setInvoiceFilter] = useState<'all' | 'uninvoiced' | 'invoiced'>('all');
   
   // Sorting state (Excel-like)
   const [sortField, setSortField] = useState<SortField>('id');
@@ -219,8 +220,11 @@ export const GatePassesHub: React.FC = () => {
     const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
     const thisMonth = gatePasses.filter(g => (g.issuedDate || g.createdAt || '').startsWith(currentMonth)).length;
 
-    return { total, goodsDelivery, samples, thisMonth };
-  }, [gatePasses]);
+    const invoiced = gatePasses.filter(g => isGpInvoiced(g)).length;
+    const uninvoiced = total - invoiced;
+
+    return { total, goodsDelivery, samples, thisMonth, invoiced, uninvoiced };
+  }, [gatePasses, isGpInvoiced]);
 
   // Filtering & Sorting
   const filteredAndSortedGatePasses = useMemo(() => {
@@ -228,6 +232,10 @@ export const GatePassesHub: React.FC = () => {
       // Type filter
       if (typeFilter === 'goods_delivery' && gp.type !== 'goods_delivery' && gp.type !== 'sales_delivery') return false;
       if (typeFilter === 'sample' && (gp.type === 'goods_delivery' || gp.type === 'sales_delivery')) return false;
+
+      // Invoice status filter
+      if (invoiceFilter === 'uninvoiced' && isGpInvoiced(gp)) return false;
+      if (invoiceFilter === 'invoiced' && !isGpInvoiced(gp)) return false;
 
       // Date filter
       const itemDate = (gp.issuedDate || gp.createdAt || '').slice(0, 10);
@@ -567,6 +575,28 @@ export const GatePassesHub: React.FC = () => {
               className={`px-2.5 py-1 text-xs rounded transition-colors ${dateFilter === 'this_month' ? 'bg-primary text-surface font-bold' : 'text-muted hover:text-primary'}`}
             >
               This Month
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1 bg-surface border border-theme-subtle p-1">
+            <span className="text-[10px] text-muted uppercase font-bold px-2">Invoice:</span>
+            <button
+              onClick={() => setInvoiceFilter('all')}
+              className={`px-2.5 py-1 text-xs rounded transition-colors ${invoiceFilter === 'all' ? 'bg-primary text-surface font-bold' : 'text-muted hover:text-primary'}`}
+            >
+              All
+            </button>
+            <button
+              onClick={() => setInvoiceFilter('uninvoiced')}
+              className={`px-2.5 py-1 text-xs rounded transition-colors ${invoiceFilter === 'uninvoiced' ? 'bg-amber-500/20 text-amber-600 dark:text-amber-400 font-bold' : 'text-muted hover:text-primary'}`}
+            >
+              Not Invoiced ({metrics.uninvoiced})
+            </button>
+            <button
+              onClick={() => setInvoiceFilter('invoiced')}
+              className={`px-2.5 py-1 text-xs rounded transition-colors ${invoiceFilter === 'invoiced' ? 'bg-emerald-500/15 text-emerald-600 font-bold' : 'text-muted hover:text-primary'}`}
+            >
+              Invoiced ({metrics.invoiced})
             </button>
           </div>
         </div>
