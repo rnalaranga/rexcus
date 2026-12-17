@@ -97,6 +97,80 @@ const BufferedInput: React.FC<{
   return <input {...props} value={local} onChange={handleChange} onBlur={handleBlur} />;
 });
 
+const CompanyAutocompleteInput: React.FC<{
+  value: string;
+  customers: any[];
+  onChange: (val: string) => void;
+  onSelectCustomer: (c: any) => void;
+}> = React.memo(({ value, customers, onChange, onSelectCustomer }) => {
+  const [open, setOpen] = useState(false);
+
+  const matches = useMemo(() => {
+    const q = (value || '').trim().toLowerCase();
+    if (!q || !open || !Array.isArray(customers)) return [];
+    const res: any[] = [];
+    for (let i = 0; i < customers.length; i++) {
+      const c = customers[i];
+      const comp = String(c.company || '').toLowerCase();
+      const name = String(c.name || '').toLowerCase();
+      if (comp.includes(q) || name.includes(q)) {
+        res.push(c);
+        if (res.length >= 8) break;
+      }
+    }
+    return res;
+  }, [value, open, customers]);
+
+  return (
+    <div className="relative">
+      <input
+        required
+        value={value}
+        onFocus={() => setOpen(true)}
+        onBlur={() => setTimeout(() => setOpen(false), 150)}
+        onChange={e => {
+          onChange(e.target.value.toUpperCase());
+          setOpen(true);
+        }}
+        className="w-full input-base uppercase font-semibold"
+        placeholder="E.G. TECHNOVA PVT LTD"
+        autoComplete="off"
+      />
+      {open && matches.length > 0 && (
+        <div
+          onMouseDown={e => e.preventDefault()}
+          className="absolute left-0 right-0 top-full mt-1 z-[150] bg-surface border border-theme rounded-lg shadow-xl max-h-56 overflow-y-auto divide-y divide-theme-subtle/40"
+        >
+          <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-muted bg-surface2/50">
+            Existing Customers ({matches.length})
+          </div>
+          {matches.map((c: any) => (
+            <button
+              key={c.id}
+              type="button"
+              onClick={() => {
+                onSelectCustomer(c);
+                setOpen(false);
+              }}
+              className="w-full text-left px-3 py-2 hover:bg-rex-500/10 transition-colors flex items-center justify-between gap-2 text-xs cursor-pointer"
+            >
+              <div className="min-w-0">
+                <div className="font-bold text-primary truncate">{c.company || c.name}</div>
+                {c.company && c.name && (
+                  <div className="text-[10px] text-muted truncate">Contact: {c.name}{c.phone ? ` · ${c.phone}` : ''}</div>
+                )}
+              </div>
+              <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400 shrink-0 font-semibold">
+                {c.id}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+});
+
 const IsolatedLeadFormModal: React.FC<{
   initialData: any;
   renderForm: (
@@ -2524,12 +2598,30 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
                 <label className="text-[10px] font-semibold text-secondary uppercase tracking-wider">
                   Company / Business Name <span className="text-rex-500">*</span> (BLOCK CAPITALS)
                 </label>
-                <input
-                  required
+                <CompanyAutocompleteInput
                   value={formData.company}
-                  onChange={e => setFormData((prev: any) => ({ ...prev, company: e.target.value.toUpperCase() }))}
-                  className="w-full input-base uppercase font-semibold"
-                  placeholder="E.G. TECHNOVA PVT LTD"
+                  customers={customers || []}
+                  onChange={val => setFormData((prev: any) => ({ ...prev, company: val }))}
+                  onSelectCustomer={c => {
+                    setFormData((prev: any) => ({
+                      ...prev,
+                      customerId: c.id,
+                      company: (c.company || c.name || prev.company || '').toUpperCase(),
+                      name: c.name || prev.name || '',
+                      email: c.email || prev.email || '',
+                      phone: c.phone || prev.phone || '',
+                      vat: c.vat || prev.vat || '',
+                      svat: c.svat || prev.svat || '',
+                      address: c.address || prev.address || '',
+                      brNumber: c.brNumber || prev.brNumber || '',
+                      industry: c.industry || prev.industry || '',
+                      financeContactName: c.financeContactName || prev.financeContactName || '',
+                      financeContactPhone: c.financeContactPhone || prev.financeContactPhone || '',
+                      currency: c.currency || (c.isForeign ? 'USD' : 'LKR'),
+                      isForeign: Boolean(c.isForeign || String(c.currency || '').toUpperCase() === 'USD'),
+                      saveToCustomerDatabase: false
+                    }));
+                  }}
                 />
               </div>
 
