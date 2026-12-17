@@ -26055,8 +26055,37 @@ app.post('/api/production/service-jobs/:id/create-dismantle-wo', async (req, res
       jobItems = [{ id: 'item-1', itemName: job.itemName, modelNo: job.modelNo, serialNo: job.serialNo, qty: 1, customerProblem: job.customerProblem }];
     }
 
-    const totalQty = jobItems.reduce((sum: number, it: any) => sum + Number(it.qty || 1), 0) || 1;
-    const woTitle = `Dismantle & Inspection: ${job.itemName} (${job.jobNo})`;
+    const enrichedJobItems = jobItems.map((it: any, idx: number) => {
+      const iName = it.itemName || job.itemName || `Item ${idx + 1}`;
+      const mNo = it.modelNo || (idx === 0 ? job.modelNo : '') || '';
+      const sNo = it.serialNo || (idx === 0 ? job.serialNo : '') || '';
+      const prob = it.customerProblem || (idx === 0 ? job.customerProblem : '') || '';
+      const fullLabel = [
+        iName,
+        mNo ? `Model: ${mNo}` : '',
+        sNo ? `S/N: ${sNo}` : ''
+      ].filter(Boolean).join(' | ');
+      const fullDesc = [
+        fullLabel,
+        prob ? `Problem: ${prob}` : ''
+      ].filter(Boolean).join(' — ');
+      return {
+        ...it,
+        itemName: iName,
+        modelNo: mNo,
+        serialNo: sNo,
+        customerProblem: prob,
+        name: fullLabel,
+        title: fullLabel,
+        description: fullDesc,
+        qty: Number(it.qty || 1)
+      };
+    });
+
+    const totalQty = enrichedJobItems.reduce((sum: number, it: any) => sum + Number(it.qty || 1), 0) || 1;
+    const itemsSummary = enrichedJobItems.map((i: any) => i.name).join(', ');
+    const woTitle = `Dismantle & Inspection: ${itemsSummary} (${job.jobNo})`;
+    const woNotes = `Dismantle & Inspection Work Order for Service Request ${job.jobNo}.\nItems: ${enrichedJobItems.map((i: any) => `${i.description} (Qty: ${i.qty})`).join('\n')}`;
 
     await conn.query(
       `INSERT INTO work_orders 
@@ -26072,8 +26101,8 @@ app.post('/api/production/service-jobs/:id/create-dismantle-wo', async (req, res
         job.priority || 'Normal',
         now,
         totalQty,
-        JSON.stringify(jobItems),
-        `Dismantle & Inspection Work Order for Service Request ${job.jobNo}. Items: ${jobItems.map((i: any) => i.itemName).join(', ')}`,
+        JSON.stringify(enrichedJobItems),
+        woNotes,
         now,
         now
       ]
