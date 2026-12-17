@@ -1744,7 +1744,7 @@ export const createMRForShortage = async (woId: string, data: {
 };
 
 export const storesConfirmMaterial = async (woId: string, data: {
-  action: 'confirm_stock' | 'raise_mr' | 'confirm_plan' | 'alternate';
+  action: 'confirm_stock' | 'raise_mr' | 'confirm_plan' | 'alternate' | 'reset' | 'submit_plan';
   partIndex?: number;
   matId?: string;
   bomIndex?: number;

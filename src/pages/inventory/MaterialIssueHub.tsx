@@ -5,7 +5,7 @@ import {
   Search, Filter, CheckCircle2, AlertTriangle, Plus, RefreshCw, 
   FileText, Building, ArrowRight, History, Sparkles, Clock, 
   ChevronRight, Boxes, User, Calendar, Check, X, Layers, Factory,
-  ExternalLink, BarChart3, AlertCircle, ShoppingCart, ArrowLeftRight
+  ExternalLink, Pencil, BarChart3, AlertCircle, ShoppingCart, ArrowLeftRight
 } from 'lucide-react'
 import { GlassCard } from '@/components/ui/GlassCard'
 import { Button } from '@/components/ui/Button'
@@ -24,6 +24,7 @@ import {
 } from '@/lib/api'
 import { ProductAutocomplete } from '@/components/ui/ProductAutocomplete'
 import { PageHelpButton } from '@/components/help/PageHelpButton'
+import { Pagination } from '@/components/ui/Pagination'
 import { WorkflowPipelineBanner } from '@/components/common/WorkflowPipelineBanner'
 
 type TabType = 'requisitions' | 'direct_issue' | 'history'
@@ -92,8 +93,15 @@ export const MaterialIssueHub: React.FC = () => {
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending_stores' | 'confirmed' | 'pending' | 'partial' | 'issued' | 'shortage'>('all')
   const [woFilter, setWoFilter] = useState<string>('all')
+  const [dateFrom, setDateFrom] = useState('')
+  const [dateTo, setDateTo] = useState('')
+  const [woPage, setWoPage] = useState(1)
+  const [woPageSize, setWoPageSize] = useState(10)
+  const [histPage, setHistPage] = useState(1)
+  const [histPageSize, setHistPageSize] = useState(15)
   const [selectedWoId, setSelectedWoId] = useState<string | null>(null)
   const [confirmingKey, setConfirmingKey] = useState<string | null>(null)
+  const [reviewWo, setReviewWo] = useState<any | null>(null)
   const [altModalItem, setAltModalItem] = useState<PlannedBomItem | null>(null)
   const [altForm, setAltForm] = useState({
     inventoryId: '',
@@ -182,6 +190,17 @@ export const MaterialIssueHub: React.FC = () => {
       setDirectForm(prev => ({ ...prev, workOrderId: woId }))
     }
   }, [location.search])
+
+  const inDateRange = (raw: any) => {
+    if (!dateFrom && !dateTo) return true
+    if (!raw) return false
+    const d = new Date(raw)
+    if (isNaN(d.getTime())) return false
+    const day = d.toISOString().slice(0, 10)
+    if (dateFrom && day < dateFrom) return false
+    if (dateTo && day > dateTo) return false
+    return true
+  }
 
   // Aggregate All Planned BOM Requirements across Work Orders
   const allBomRequirements = useMemo(() => {
@@ -515,9 +534,13 @@ export const MaterialIssueHub: React.FC = () => {
       // 3. Work Order Filter
       const matchWo = woFilter === 'all' || item.workOrderId === woFilter
 
-      return matchSearch && matchStatus && matchWo
+      // 4. Date range (Work Order created / planned date)
+      const woRec = workOrders.find(w => w.id === item.workOrderId)
+      const matchDate = inDateRange(woRec?.createdAt || woRec?.plannedStartDate || woRec?.deadline)
+
+      return matchSearch && matchStatus && matchWo && matchDate
     })
-  }, [allBomRequirements, search, statusFilter, woFilter])
+  }, [allBomRequirements, search, statusFilter, woFilter, dateFrom, dateTo, workOrders])
 
   // Summary Metrics KPIs for Storekeeper
   const storeMetrics = useMemo(() => {
@@ -601,6 +624,7 @@ export const MaterialIssueHub: React.FC = () => {
           customerName: wo ? wo.customerName : null
         }
       })
+      .filter((l: any) => inDateRange(l.date || l.createdAt))
       .filter((l: any) => {
         const q = search.trim().toLowerCase()
         if (!q) return true
@@ -612,7 +636,12 @@ export const MaterialIssueHub: React.FC = () => {
           (l.user || '').toLowerCase().includes(q)
         )
       })
-  }, [stockLedger, workOrders, search])
+  }, [stockLedger, workOrders, search, dateFrom, dateTo])
+
+  const pagedGroups = useMemo(() => groupedByWorkOrder.slice((woPage - 1) * woPageSize, woPage * woPageSize), [groupedByWorkOrder, woPage, woPageSize])
+  const pagedDispatches = useMemo(() => materialDispatches.slice((histPage - 1) * histPageSize, histPage * histPageSize), [materialDispatches, histPage, histPageSize])
+
+  useEffect(() => { setWoPage(1); setHistPage(1) }, [search, statusFilter, woFilter, dateFrom, dateTo])
 
   // Handler: Open Issue Modal for a specific BOM item
   const handleOpenIssueForBom = (item: PlannedBomItem) => {
@@ -866,6 +895,61 @@ export const MaterialIssueHub: React.FC = () => {
     }
   }
 
+  const applyBomResult = (woId: string, res: any) => {
+    if (res?.bom) {
+      setWorkOrders(prev => prev.map(w => w.id === woId ? {
+        ...w,
+        bom: res.bom,
+        storesConfirmed: res.storesConfirmed ?? false,
+        storesPlanStatus: res.storesPlanStatus ?? w.storesPlanStatus,
+      } : w))
+    }
+  }
+
+  // Edit a previously confirmed line: reset it back to Pending so it can be re-decided
+  const handleEditConfirmedItem = async (item: PlannedBomItem) => {
+    const msg = item.mrNo
+      ? `This will reset "${item.material}" (MR ${item.mrNo} already raised) back to Pending. The existing MR will NOT be cancelled automatically. Continue?`
+      : `Reset "${item.material}" back to Pending so you can edit it?`
+    if (!window.confirm(msg)) return
+    try {
+      setConfirmingKey(item.id)
+      const res = await storesConfirmMaterial(item.workOrderId, {
+        action: 'reset',
+        partIndex: item.partIndex,
+        matId: item.matId,
+        bomIndex: item.bomIndex,
+        materialName: item.material,
+        confirmedBy: user?.name || 'Storekeeper',
+      })
+      applyBomResult(item.workOrderId, res)
+      setToastMsg({ type: 'info', text: `"${item.material}" is open for editing again.` })
+      await loadData(true)
+    } catch (err: any) {
+      setToastMsg({ type: 'error', text: err?.message || 'Failed to reset material.' })
+    } finally {
+      setConfirmingKey(null)
+    }
+  }
+
+  // Final submit of the whole Material Plan after reviewing every line
+  const handleSubmitPlan = async (wo: any) => {
+    try {
+      setConfirmingKey(`submit-${wo.id}`)
+      const res = await storesConfirmMaterial(wo.id, {
+        action: 'submit_plan',
+        confirmedBy: user?.name || 'Storekeeper',
+      })
+      applyBomResult(wo.id, { ...res, storesConfirmed: res?.storesConfirmed ?? true })
+      setToastMsg({ type: 'success', text: `Material Plan submitted for ${wo.orderNo || wo.id}.` })
+      setReviewWo(null)
+      await loadData(true)
+    } catch (err: any) {
+      setToastMsg({ type: 'error', text: err?.message || 'Failed to submit Material Plan.' })
+    } finally {
+      setConfirmingKey(null)
+    }
+  }
   // Handler: Navigate to LinearStockCutStudio for raw bars / remnants
   const handleNavigateToCutStudio = (item: PlannedBomItem) => {
     navigate('/inventory', {
@@ -906,10 +990,10 @@ export const MaterialIssueHub: React.FC = () => {
   }
 
   return (
-    <div className="space-y-5 pb-12">
+    <div className="space-y-5 animate-fade-in pb-16">
       {/* Floating / Inline Toast Alert */}
       {toastMsg && (
-        <div className={`px-4 py-3 rounded-xl text-xs font-semibold flex items-center justify-between gap-3 shadow-sm border ${
+        <div className={`px-4 py-3 rounded-none text-xs font-semibold flex items-center justify-between gap-3 border ${
           toastMsg.type === 'success' ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/25' :
           toastMsg.type === 'error' ? 'bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/25' :
           'bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/25'
@@ -918,129 +1002,139 @@ export const MaterialIssueHub: React.FC = () => {
             {toastMsg.type === 'success' ? <CheckCircle2 size={16} className="shrink-0" /> : <AlertTriangle size={16} className="shrink-0" />}
             <span>{toastMsg.text}</span>
           </div>
-          <button onClick={() => setToastMsg(null)} className="text-current opacity-60 hover:opacity-100 p-1 rounded-lg hover:bg-black/5">
+          <button onClick={() => setToastMsg(null)} className="text-current opacity-60 hover:opacity-100 p-1 rounded-none hover:bg-black/5">
             <X size={14} />
           </button>
         </div>
       )}
 
-      {/* ── CLEAN HEADER & NAVIGATION TABS ──────────────────────────────────── */}
-      <div className="flex flex-col gap-4 bg-surface border border-theme-subtle rounded-2xl p-4 sm:p-5 shadow-xs">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-xl bg-rex-500/10 border border-rex-500/25 flex items-center justify-center text-rex-600 dark:text-rex-400 shrink-0">
-              <PackageCheck size={20} />
-            </div>
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="text-lg font-bold tracking-tight text-primary">
-                  Stores Material Issue
-                </h1>
-                <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-surface2 text-secondary border border-theme-subtle">
-                  Material Plans &amp; Dispatch
-                </span>
-              </div>
-              <p className="text-xs text-muted mt-0.5">
-                Review planned Work Order materials — confirm stock, substitute alternates, raise MRs, and issue to floor.
-              </p>
-            </div>
-          </div>
+      <WorkflowPipelineBanner activeStage={4} />
 
-          <div className="flex items-center gap-2 flex-wrap">
-            <PageHelpButton moduleId="inventory-material-issue" />
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => loadData()}
-              disabled={loading}
-              className="rounded-lg border-theme-subtle text-xs h-8"
-            >
-              <RefreshCw size={13} className={`mr-1.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() => setActiveTab('direct_issue')}
-              className="rounded-lg text-xs font-bold bg-rex-600 hover:bg-rex-700 text-white shadow-xs h-8"
-            >
-              <Plus size={14} className="mr-1" /> Quick Direct Issue
-            </Button>
+      {/* Top Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-theme-subtle">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-none bg-emerald-500/10 text-emerald-600 border border-emerald-500/20 flex items-center justify-center shrink-0">
+            <PackageCheck size={22} />
+          </div>
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-xl font-bold text-primary tracking-tight">Stores Material Issue</h1>
+              <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 text-xs font-semibold rounded-none">
+                Stores &amp; Logistics
+              </Badge>
+            </div>
+            <p className="text-xs text-muted mt-0.5">
+              Review planned Work Order materials — confirm stock, substitute alternates, raise MRs, and issue to floor.
+            </p>
           </div>
         </div>
 
-        {/* Compact 4-Metric Strip + Segmented Tabs */}
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-3 border-t border-theme-subtle">
-          <div className="inline-flex items-center p-1 rounded-xl bg-surface2/70 border border-theme-subtle w-fit overflow-x-auto max-w-full">
-            {[
-              { id: 'requisitions', label: 'Material Plans', icon: ClipboardList, count: storeMetrics.pendingItems },
-              { id: 'direct_issue', label: 'Direct Issue', icon: Plus },
-              { id: 'history', label: 'Issue History', icon: History, count: storeMetrics.totalIssuedCount }
-            ].map(tab => {
-              const Icon = tab.icon
-              const isActive = activeTab === tab.id
-              return (
-                <button
-                  key={tab.id}
-                  onClick={() => setActiveTab(tab.id as TabType)}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-                    isActive
-                      ? 'bg-surface text-primary shadow-xs border border-theme-subtle'
-                      : 'text-secondary hover:text-primary'
-                  }`}
-                >
-                  <Icon size={13} className={isActive ? 'text-rex-600 dark:text-rex-400' : 'text-muted'} />
-                  <span>{tab.label}</span>
-                  {tab.count !== undefined && tab.count > 0 && (
-                    <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono font-bold ${
-                      isActive ? 'bg-rex-600 text-white' : 'bg-surface text-muted border border-theme-subtle'
-                    }`}>
-                      {tab.count}
-                    </span>
-                  )}
-                </button>
-              )
-            })}
-          </div>
-
-          <div className="flex items-center gap-3 flex-wrap text-xs">
-            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface2/60 border border-theme-subtle">
-              <span className="text-muted">Jobs:</span>
-              <strong className="font-mono text-primary">{storeMetrics.jobsNeedingMats}</strong>
-            </div>
-            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/20">
-              <span className="text-amber-700 dark:text-amber-300">Pending Confirm:</span>
-              <strong className="font-mono text-amber-700 dark:text-amber-300">{storeMetrics.pendingStoresItems}</strong>
-            </div>
-            <div className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border ${
-              storeMetrics.shortageItems > 0
-                ? 'bg-rose-500/10 border-rose-500/20 text-rose-700 dark:text-rose-300'
-                : 'bg-emerald-500/10 border-emerald-500/20 text-emerald-700 dark:text-emerald-300'
-            }`}>
-              <span>Shortages:</span>
-              <strong className="font-mono">{storeMetrics.shortageItems}</strong>
-            </div>
-            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-700 dark:text-emerald-300">
-              <span>Issued:</span>
-              <strong className="font-mono">{formatCurrency(storeMetrics.totalDispatchedValue)}</strong>
-            </div>
-          </div>
+        <div className="flex items-center gap-2 flex-wrap">
+          <PageHelpButton moduleId="inventory-material-issue" />
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={RefreshCw}
+            onClick={() => loadData()}
+            disabled={loading}
+            className="text-xs border border-theme-subtle hover:bg-surface2"
+          >
+            Refresh
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            icon={Plus}
+            onClick={() => setActiveTab('direct_issue')}
+            className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+          >
+            Quick Direct Issue
+          </Button>
         </div>
       </div>
 
+      {/* KPI Cards */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+        <GlassCard className="p-4 flex items-center justify-between">
+          <div>
+            <span className="text-xs text-muted font-medium">Jobs Needing Materials</span>
+            <div className="text-2xl font-mono font-bold text-primary mt-1">{storeMetrics.jobsNeedingMats}</div>
+          </div>
+          <div className="w-10 h-10 rounded-none bg-surface2 text-secondary border border-theme-subtle flex items-center justify-center">
+            <Factory size={18} />
+          </div>
+        </GlassCard>
+        <GlassCard className="p-4 flex items-center justify-between">
+          <div>
+            <span className="text-xs text-muted font-medium">Pending Confirm</span>
+            <div className="text-2xl font-mono font-bold text-amber-600 dark:text-amber-400 mt-1">{storeMetrics.pendingStoresItems}</div>
+          </div>
+          <div className="w-10 h-10 rounded-none bg-amber-500/10 text-amber-600 border border-amber-500/20 flex items-center justify-center">
+            <Clock size={18} />
+          </div>
+        </GlassCard>
+        <GlassCard className="p-4 flex items-center justify-between">
+          <div>
+            <span className="text-xs text-muted font-medium">Shortages</span>
+            <div className={`text-2xl font-mono font-bold mt-1 ${storeMetrics.shortageItems > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}>{storeMetrics.shortageItems}</div>
+          </div>
+          <div className={`w-10 h-10 rounded-none border flex items-center justify-center ${storeMetrics.shortageItems > 0 ? 'bg-rose-500/10 text-rose-600 border-rose-500/20' : 'bg-emerald-500/10 text-emerald-600 border-emerald-500/20'}`}>
+            <AlertTriangle size={18} />
+          </div>
+        </GlassCard>
+        <GlassCard className="p-4 flex items-center justify-between">
+          <div>
+            <span className="text-xs text-muted font-medium">Issued Value</span>
+            <div className="text-2xl font-mono font-bold text-emerald-600 dark:text-emerald-400 mt-1">{formatCurrency(storeMetrics.totalDispatchedValue)}</div>
+          </div>
+          <div className="w-10 h-10 rounded-none bg-emerald-500/10 text-emerald-600 border border-emerald-500/20 flex items-center justify-center">
+            <CheckCircle2 size={18} />
+          </div>
+        </GlassCard>
+      </div>
+
+      {/* Tabs */}
+      <div className="flex items-center gap-1 bg-surface border border-theme-subtle p-1 w-fit overflow-x-auto max-w-full">
+        {[
+          { id: 'requisitions', label: 'Material Plans', icon: ClipboardList, count: storeMetrics.pendingItems },
+          { id: 'direct_issue', label: 'Direct Issue', icon: Plus },
+          { id: 'history', label: 'Issue History', icon: History, count: storeMetrics.totalIssuedCount }
+        ].map(tab => {
+          const Icon = tab.icon
+          const isActive = activeTab === tab.id
+          return (
+            <button
+              key={tab.id}
+              onClick={() => setActiveTab(tab.id as TabType)}
+              className={`px-3 py-1.5 text-xs transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                isActive ? 'bg-emerald-500/15 text-emerald-600 font-bold' : 'text-muted hover:text-primary'
+              }`}
+            >
+              <Icon size={13} />
+              <span>{tab.label}</span>
+              {tab.count !== undefined && tab.count > 0 && (
+                <span className={`text-[10px] px-1.5 font-mono font-bold ${isActive ? 'bg-emerald-600 text-white' : 'bg-surface2 text-muted border border-theme-subtle'}`}>
+                  {tab.count}
+                </span>
+              )}
+            </button>
+          )
+        })}
+      </div>
       {/* ═════════════════════════════════════════════════════════════════════════════ */}
       {/* ── TAB 1: MASTER-DETAIL MATERIAL PLANS WORKBENCH ──────────────────────────── */}
       {/* ═════════════════════════════════════════════════════════════════════════════ */}
       {activeTab === 'requisitions' && (
         <div className="space-y-4">
           {loading ? (
-            <div className="p-16 text-center text-xs text-muted bg-surface border border-theme-subtle rounded-2xl">
+            <div className="p-16 text-center text-xs text-muted bg-surface border border-theme-subtle rounded-none">
               <RefreshCw size={24} className="mx-auto mb-2 animate-spin text-secondary" />
               Loading planned Work Order materials...
             </div>
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
               {/* LEFT SIDEBAR: PLANNED WORK ORDERS QUEUE */}
-              <div className="lg:col-span-4 bg-surface border border-theme-subtle rounded-2xl overflow-hidden shadow-xs flex flex-col">
+              <div className="lg:col-span-4 bg-surface border border-theme-subtle rounded-none overflow-hidden flex flex-col">
                 <div className="p-3 border-b border-theme-subtle space-y-2.5 bg-surface2/30">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-primary">Planned Work Orders</span>
@@ -1050,7 +1144,7 @@ export const MaterialIssueHub: React.FC = () => {
                     value={search}
                     onChange={setSearch}
                     placeholder="Search WO #, Material, Customer..."
-                    className="rounded-lg"
+                    className="rounded-none"
                   />
                   <div className="flex items-center gap-1 flex-wrap">
                     {[
@@ -1064,9 +1158,9 @@ export const MaterialIssueHub: React.FC = () => {
                         key={f.id}
                         type="button"
                         onClick={() => setStatusFilter(f.id as any)}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                        className={`px-2.5 py-1 rounded-none text-[11px] font-semibold transition-colors cursor-pointer ${
                           statusFilter === f.id
-                            ? 'bg-rex-600 text-white shadow-2xs'
+                            ? 'bg-rex-600 text-white'
                             : 'bg-surface border border-theme-subtle text-secondary hover:text-primary'
                         }`}
                       >
@@ -1074,7 +1168,15 @@ export const MaterialIssueHub: React.FC = () => {
                       </button>
                     ))}
                   </div>
-                </div>
+                  <div className="flex items-center gap-1.5 text-[11px]">
+                    <span className="text-muted font-bold uppercase text-[10px]">Date:</span>
+                    <input type="date" value={dateFrom} max={dateTo || undefined} onChange={e => setDateFrom(e.target.value)} className="flex-1 min-w-0 px-2 py-1 bg-surface border border-theme-subtle text-primary rounded-none" />
+                    <span className="text-muted">-</span>
+                    <input type="date" value={dateTo} min={dateFrom || undefined} onChange={e => setDateTo(e.target.value)} className="flex-1 min-w-0 px-2 py-1 bg-surface border border-theme-subtle text-primary rounded-none" />
+                    {(dateFrom || dateTo) && (
+                      <button type="button" onClick={() => { setDateFrom(''); setDateTo('') }} className="text-muted hover:text-primary" title="Clear dates"><X size={13} /></button>
+                    )}
+                  </div>                </div>
 
                 <div className="divide-y divide-theme-subtle max-h-[650px] overflow-y-auto">
                   {groupedByWorkOrder.length === 0 ? (
@@ -1092,7 +1194,7 @@ export const MaterialIssueHub: React.FC = () => {
                       )}
                     </div>
                   ) : (
-                    groupedByWorkOrder.map((group) => {
+                    pagedGroups.map((group) => {
                       const wo = group.workOrder
                       const isSelected = activeGroup?.workOrder.id === wo.id
                       const totalItems = group.items.length
@@ -1113,7 +1215,7 @@ export const MaterialIssueHub: React.FC = () => {
                             <span className="font-mono text-xs font-bold text-rex-600 dark:text-rex-400">
                               {wo.orderNo || wo.id}
                             </span>
-                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-none border ${
                               wo.storesConfirmed
                                 ? wo.mrRaised
                                   ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/25'
@@ -1136,12 +1238,13 @@ export const MaterialIssueHub: React.FC = () => {
                     })
                   )}
                 </div>
+                <Pagination currentPage={woPage} totalItems={groupedByWorkOrder.length} pageSize={woPageSize} onPageChange={setWoPage} onPageSizeChange={s => { setWoPageSize(s); setWoPage(1) }} pageSizeOptions={[10, 20, 50]} itemLabel="jobs" />
               </div>
 
               {/* RIGHT DETAIL: SELECTED WORK ORDER MATERIAL PLAN */}
               <div className="lg:col-span-8">
                 {!activeGroup ? (
-                  <div className="bg-surface border border-theme-subtle rounded-2xl p-14 text-center">
+                  <div className="bg-surface border border-theme-subtle rounded-none p-14 text-center">
                     <PackageCheck size={36} className="mx-auto text-muted mb-3 opacity-30" />
                     <p className="text-sm font-bold text-secondary">No Planned Material Orders Selected</p>
                     <p className="text-xs text-muted mt-1">
@@ -1157,12 +1260,12 @@ export const MaterialIssueHub: React.FC = () => {
                   const pct = totalReq > 0 ? Math.round((issuedCount / totalReq) * 100) : 0
 
                   return (
-                    <div className="bg-surface border border-theme-subtle rounded-2xl overflow-hidden shadow-xs">
+                    <div className="bg-surface border border-theme-subtle rounded-none overflow-hidden">
                       {/* Detail Header */}
                       <div className="p-4 sm:p-5 border-b border-theme-subtle bg-surface2/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                         <div className="space-y-1.5 min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-mono text-xs font-bold px-2.5 py-0.5 rounded-lg bg-rex-500/10 text-rex-600 dark:text-rex-400 border border-rex-500/25">
+                            <span className="font-mono text-xs font-bold px-2.5 py-0.5 rounded-none bg-rex-500/10 text-rex-600 dark:text-rex-400 border border-rex-500/25">
                               {wo.orderNo || wo.id}
                             </span>
                             <Badge
@@ -1171,11 +1274,11 @@ export const MaterialIssueHub: React.FC = () => {
                               className="rounded-full text-[10px]"
                             />
                             {wo.storesConfirmed ? (
-                              <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25">
+                              <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-none bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25">
                                 <CheckCircle2 size={11} /> {wo.mrRaised ? 'Stores Confirmed · MR Raised' : 'Stores Confirmed'}
                               </span>
                             ) : (
-                              <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/25">
+                              <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-none bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/25">
                                 <Clock size={11} /> Pending Stores Review ({confirmedCount}/{totalReq})
                               </span>
                             )}
@@ -1200,17 +1303,31 @@ export const MaterialIssueHub: React.FC = () => {
                               size="sm"
                               disabled={confirmingKey === `plan-${wo.id}`}
                               onClick={() => handleStoresConfirmAllPlan(wo)}
-                              className="rounded-lg text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-bold h-8"
+                              className="rounded-none text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-bold h-8"
                             >
                               <CheckCircle2 size={13} className="mr-1" />
                               {confirmingKey === `plan-${wo.id}` ? 'Confirming...' : 'Confirm All'}
+                            </Button>
+                          )}
+                          {wo.storesConfirmed ? (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 h-8 rounded-none bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                              <CheckCircle2 size={12} /> Plan Submitted
+                            </span>
+                          ) : (
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              onClick={() => setReviewWo(wo)}
+                              className="rounded-none text-xs font-bold h-8"
+                            >
+                              <ClipboardList size={13} className="mr-1" /> Review & Submit
                             </Button>
                           )}
                           <Button
                             variant="outline"
                             size="sm"
                             onClick={() => handlePrintBatchGinForJob(activeGroup)}
-                            className="rounded-lg text-xs border-theme-subtle h-8"
+                            className="rounded-none text-xs border-theme-subtle h-8"
                           >
                             <Printer size={13} className="mr-1" /> GIN
                           </Button>
@@ -1218,7 +1335,7 @@ export const MaterialIssueHub: React.FC = () => {
                             variant="outline"
                             size="sm"
                             onClick={() => navigate(`/production/work-orders/${wo.id}`)}
-                            className="rounded-lg text-xs border-theme-subtle h-8"
+                            className="rounded-none text-xs border-theme-subtle h-8"
                           >
                             <ExternalLink size={13} className="mr-1" /> Job
                           </Button>
@@ -1244,7 +1361,7 @@ export const MaterialIssueHub: React.FC = () => {
                                   <div className="flex items-center gap-1.5 flex-wrap">
                                     <span className="font-bold text-primary text-[13px]">{item.material}</span>
                                     {item.isSubstituted && (
-                                      <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20">
+                                      <span className="px-1.5 py-0.5 rounded-none text-[10px] font-bold bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20">
                                         Alternate
                                       </span>
                                     )}
@@ -1271,11 +1388,11 @@ export const MaterialIssueHub: React.FC = () => {
                                 <td className="py-3 px-3 text-center whitespace-nowrap">
                                   {item.invMatch ? (
                                     item.hasStock ? (
-                                      <span className="inline-flex items-center gap-1 text-[10.5px] font-bold px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
+                                      <span className="inline-flex items-center gap-1 text-[10.5px] font-bold px-2.5 py-1 rounded-none bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
                                         {item.stockQty} {item.invMatch.uom || item.unit}
                                       </span>
                                     ) : (
-                                      <span className="inline-flex items-center gap-1 text-[10.5px] font-bold px-2.5 py-1 rounded-full bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/20">
+                                      <span className="inline-flex items-center gap-1 text-[10.5px] font-bold px-2.5 py-1 rounded-none bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/20">
                                         Short ({item.stockQty})
                                       </span>
                                     )
@@ -1286,75 +1403,87 @@ export const MaterialIssueHub: React.FC = () => {
 
                                 <td className="py-3 px-3 text-center whitespace-nowrap">
                                   {item.storesStatus === 'MR Raised' || item.mrNo ? (
-                                    <span className="inline-flex items-center gap-1 text-[10.5px] font-mono font-bold px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                                    <span className="inline-flex items-center gap-1 text-[10.5px] font-mono font-bold px-2.5 py-1 rounded-none bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
                                       <ShoppingCart size={10} /> {item.mrNo || 'MR Raised'}
                                     </span>
                                   ) : item.storesStatus === 'Confirmed In Stock' ? (
-                                    <span className="inline-flex items-center gap-1 text-[10.5px] font-bold px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                                    <span className="inline-flex items-center gap-1 text-[10.5px] font-bold px-2.5 py-1 rounded-none bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
                                       <CheckCircle2 size={10} /> Confirmed
                                     </span>
                                   ) : (
-                                    <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold px-2.5 py-1 rounded-full bg-surface2 text-muted border border-theme-subtle">
+                                    <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold px-2.5 py-1 rounded-none bg-surface2 text-muted border border-theme-subtle">
                                       Pending
                                     </span>
                                   )}
                                 </td>
 
                                 <td className="py-3 px-4 text-right">
-                                  <div className="flex items-center justify-end gap-1.5 flex-wrap">
-                                    {(!item.storesStatus || item.storesStatus === 'Pending') && (
-                                      <>
+                                  <div className="flex items-center justify-end gap-2 flex-wrap">
+                                    {/* Stores decision group */}
+                                    {(!item.storesStatus || item.storesStatus === 'Pending') ? (
+                                      <div className="inline-flex items-stretch border border-theme-subtle divide-x divide-theme-subtle bg-surface">
                                         <button
                                           type="button"
                                           disabled={confirmingKey === item.id}
                                           onClick={() => handleStoresConfirmItem(item, 'confirm_stock')}
-                                          className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 transition-colors disabled:opacity-50"
+                                          className="px-2.5 py-1.5 text-[11px] font-bold inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10 transition-colors disabled:opacity-50"
                                           title="Confirm material is available in Stores"
                                         >
-                                          Confirm
+                                          <CheckCircle2 size={12} /> Confirm
                                         </button>
                                         <button
                                           type="button"
                                           disabled={confirmingKey === item.id}
                                           onClick={() => handleOpenAlternateModal(item)}
-                                          className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-purple-500/10 hover:bg-purple-500/20 text-purple-700 dark:text-purple-300 border border-purple-500/30 transition-colors disabled:opacity-50"
+                                          className="px-2.5 py-1.5 text-[11px] font-bold inline-flex items-center gap-1 text-purple-700 dark:text-purple-300 hover:bg-purple-500/10 transition-colors disabled:opacity-50"
                                           title="Select an alternate material"
                                         >
-                                          Alternate
+                                          <ArrowLeftRight size={12} /> Alternate
                                         </button>
                                         <button
                                           type="button"
                                           disabled={confirmingKey === item.id}
                                           onClick={() => handleStoresConfirmItem(item, 'raise_mr')}
-                                          className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-300 border border-rose-500/30 transition-colors disabled:opacity-50"
+                                          className="px-2.5 py-1.5 text-[11px] font-bold inline-flex items-center gap-1 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 transition-colors disabled:opacity-50"
                                           title="Raise MR for Purchasing"
                                         >
-                                          {confirmingKey === item.id ? 'Saving...' : 'Raise MR'}
+                                          <ShoppingCart size={12} /> {confirmingKey === item.id ? 'Saving...' : 'Raise MR'}
                                         </button>
-                                      </>
-                                    )}
+                                      </div>
+                                    ) : item.alreadyIssuedQty <= 0 ? (
+                                      <button
+                                        type="button"
+                                        disabled={confirmingKey === item.id}
+                                        onClick={() => handleEditConfirmedItem(item)}
+                                        className="px-2.5 py-1.5 text-[11px] font-bold inline-flex items-center gap-1 border border-theme-subtle bg-surface text-secondary hover:text-primary hover:bg-surface2 transition-colors disabled:opacity-50"
+                                        title="Change this confirmation (resets to Pending)"
+                                      >
+                                        <Pencil size={12} /> {confirmingKey === item.id ? 'Resetting...' : 'Change'}
+                                      </button>
+                                    ) : null}
 
+                                    {/* Issue / dispatched */}
                                     {item.status !== 'Issued' ? (
-                                      <>
+                                      <div className="inline-flex items-center gap-1.5">
                                         <button
                                           type="button"
                                           onClick={() => handleOpenIssueForBom(item)}
-                                          className="px-3 py-1 rounded-lg text-[11px] font-bold bg-rex-600 hover:bg-rex-700 text-white shadow-2xs transition-colors inline-flex items-center gap-1"
+                                          className="px-3 py-1.5 text-[11px] font-bold bg-emerald-600 hover:bg-emerald-700 text-white transition-colors inline-flex items-center gap-1"
                                           title="Issue material from stock to this job"
                                         >
-                                          <Package size={11} /> Issue
+                                          <Package size={12} /> Issue
                                         </button>
                                         {(item.dia || item.length || item.profile === 'Round Bar') && (
                                           <button
                                             type="button"
                                             onClick={() => handleNavigateToCutStudio(item)}
-                                            className="p-1.5 rounded-lg text-amber-600 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 transition-colors"
+                                            className="p-1.5 text-amber-600 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 transition-colors"
                                             title="Cut in Linear Stock Studio"
                                           >
-                                            <Scissors size={12} />
+                                            <Scissors size={13} />
                                           </button>
                                         )}
-                                      </>
+                                      </div>
                                     ) : (
                                       <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-bold inline-flex items-center gap-1 px-2">
                                         <Check size={12} /> Dispatched
@@ -1536,7 +1665,7 @@ export const MaterialIssueHub: React.FC = () => {
                 variant="primary" 
                 type="submit" 
                 disabled={submitting} 
-                className="rounded-none text-xs font-bold bg-rex-600 hover:bg-rex-700 text-white shadow-xs"
+                className="rounded-none text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white"
               >
                 {submitting ? 'Issuing...' : 'Confirm Dispatch & Deduct Stock'}
               </Button>
@@ -1561,7 +1690,11 @@ export const MaterialIssueHub: React.FC = () => {
                 />
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                <input type="date" value={dateFrom} max={dateTo || undefined} onChange={e => setDateFrom(e.target.value)} className="px-2 py-1 text-xs bg-surface border border-theme-subtle text-primary rounded-none" />
+                <span className="text-muted text-xs">to</span>
+                <input type="date" value={dateTo} min={dateFrom || undefined} onChange={e => setDateTo(e.target.value)} className="px-2 py-1 text-xs bg-surface border border-theme-subtle text-primary rounded-none" />
+                {(dateFrom || dateTo) && <button type="button" onClick={() => { setDateFrom(''); setDateTo('') }} className="text-muted hover:text-primary"><X size={13} /></button>}
                 <span className="text-xs text-muted font-mono">
                   Showing <strong>{materialDispatches.length}</strong> material dispatch records
                 </span>
@@ -1602,7 +1735,7 @@ export const MaterialIssueHub: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-theme-subtle">
-                    {materialDispatches.map((record: any) => {
+                    {pagedDispatches.map((record: any) => {
                       const matCost = Number(record.totalCost || (Number(record.qty || 0) * Number(record.unitCost || 0)))
                       return (
                         <tr key={record.id} className="hover:bg-surface2/20">
@@ -1657,6 +1790,7 @@ export const MaterialIssueHub: React.FC = () => {
                 </table>
               </div>
             )}
+            <Pagination currentPage={histPage} totalItems={materialDispatches.length} pageSize={histPageSize} onPageChange={setHistPage} onPageSizeChange={s => { setHistPageSize(s); setHistPage(1) }} itemLabel="records" />
           </GlassCard>
         </div>
       )}
@@ -1793,7 +1927,7 @@ export const MaterialIssueHub: React.FC = () => {
             <Button variant="ghost" type="button" onClick={() => setShowIssueModal(false)} className="rounded-none">
               Cancel
             </Button>
-            <Button variant="primary" type="submit" disabled={submitting} className="rounded-none bg-rex-600 hover:bg-rex-700 text-white font-bold shadow-xs">
+            <Button variant="primary" type="submit" disabled={submitting} className="rounded-none bg-emerald-600 hover:bg-emerald-700 text-white font-bold">
               {submitting ? 'Issuing...' : 'Confirm Dispatch & Deduct Stock'}
             </Button>
           </div>
@@ -1954,6 +2088,67 @@ export const MaterialIssueHub: React.FC = () => {
       )}
 
       {/* ── ALTERNATE MATERIAL MODAL ───────────────────────────────────────────── */}
+      <Modal
+        isOpen={Boolean(reviewWo)}
+        onClose={() => setReviewWo(null)}
+        title={`Review Material Plan — ${reviewWo?.orderNo || reviewWo?.id || ''}`}
+        size="xl"
+      >
+        {reviewWo && (() => {
+          const rItems = allBomRequirements.filter(i => i.workOrderId === reviewWo.id)
+          const isHandled = (i: PlannedBomItem) => i.storesStatus === 'Confirmed In Stock' || i.storesStatus === 'MR Raised' || Boolean(i.mrNo)
+          const pendingCount = rItems.filter(i => !isHandled(i)).length
+          return (
+            <div className="p-4 space-y-4">
+              <div className="overflow-x-auto border border-theme-subtle">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="bg-surface2/40 text-left text-[11px] text-muted font-bold uppercase">
+                      <th className="py-2 px-3">Material</th>
+                      <th className="py-2 px-3 text-right">Qty</th>
+                      <th className="py-2 px-3 text-center">Stock</th>
+                      <th className="py-2 px-3 text-center">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-theme-subtle">
+                    {rItems.map(i => (
+                      <tr key={i.id}>
+                        <td className="py-2 px-3">
+                          <div className="font-bold text-primary">{i.material}</div>
+                          <div className="text-[11px] text-muted">{i.partTitle}{i.originalMaterial && i.originalMaterial !== i.material ? `· Replaces: ${i.originalMaterial}` : ''}</div>
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono">{i.requiredQty} {i.unit}</td>
+                        <td className="py-2 px-3 text-center font-mono">{i.invMatch ? i.stockQty : '—'}</td>
+                        <td className="py-2 px-3 text-center">
+                          {i.mrNo ? <span className="text-amber-600 font-bold">{i.mrNo}</span>
+                            : i.storesStatus === 'Confirmed In Stock' ? <span className="text-emerald-600 font-bold">Confirmed</span>
+                            : <span className="text-rose-600 font-bold">Pending</span>}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {pendingCount > 0 && (
+                <div className="text-xs text-rose-600 font-semibold">
+                  {pendingCount} material(s) still Pending. Confirm, use an Alternate, or Raise MR for each before submitting.
+                </div>
+              )}
+              <div className="flex justify-end gap-2">
+                <Button variant="outline" size="sm" onClick={() => setReviewWo(null)}>Back to Edit</Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={pendingCount > 0 || confirmingKey === `submit-${reviewWo.id}`}
+                  onClick={() => handleSubmitPlan(reviewWo)}
+                >
+                  {confirmingKey === `submit-${reviewWo.id}` ? 'Submitting...' : 'Submit Material Plan'}
+                </Button>
+              </div>
+            </div>
+          )
+        })()}
+      </Modal>
       <Modal
         isOpen={Boolean(altModalItem)}
         onClose={() => setAltModalItem(null)}

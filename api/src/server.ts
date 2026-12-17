@@ -22098,6 +22098,12 @@ app.get('/api/production/work-orders/:id', async (req, res) => {
     const wfPlannedOne = Boolean(wo.workflowPlanned === 1 || wo.workflowPlanned === true || wo.bomSubmitted === 1 || wo.bomSubmitted === true);
     const drwUploadedOne = Boolean(wo.drawingsUploaded === 1 || wo.drawingsUploaded === true);
     const storesConfOne = Boolean(wo.storesConfirmed === 1 || wo.storesConfirmed === true);
+    let parsedBom: any[] = [];
+    try {
+      parsedBom = typeof wo.bom === 'string' ? JSON.parse(wo.bom || '[]') : (Array.isArray(wo.bom) ? wo.bom : []);
+    } catch {
+      parsedBom = [];
+    }
     const hasBomMrOne = Array.isArray(parsedBom) && parsedBom.some((b: any) =>
       b?.mrNo || b?.storesStatus === 'MR Raised' || b?.substituteRequest?.mrNo ||
       (Array.isArray(b?.allMaterials) && b.allMaterials.some((m: any) => m?.mrNo || m?.storesStatus === 'MR Raised')) ||
@@ -23589,8 +23595,23 @@ app.post('/api/production/work-orders/:id/stores-confirm-material', async (req, 
       (b: any) => b && (Array.isArray(b.allMaterials) || Array.isArray(b.autoMats) || Array.isArray(b.manualMats))
     );
 
-    const applyLineStatus = (line: any, statusVal: 'Confirmed In Stock' | 'MR Raised', mrInfo?: { mrId: string; mrNo: string; mrQty: number }) => {
+    const applyLineStatus = (line: any, statusVal: 'Confirmed In Stock' | 'MR Raised' | 'Pending', mrInfo?: { mrId: string; mrNo: string; mrQty: number }) => {
       if (!line || typeof line !== 'object') return line;
+      if (action === 'reset') {
+        if (line.originalMaterial) {
+          line.material = line.originalMaterial;
+          delete line.originalMaterial;
+          line.isSubstituted = false;
+          delete line.substitutionDetails;
+        }
+        line.storesStatus = 'Pending';
+        delete line.storesConfirmedBy;
+        delete line.storesConfirmedAt;
+        delete line.mrId;
+        delete line.mrNo;
+        delete line.mrQty;
+        return line;
+      }
       if (action === 'alternate' && alternateMaterial) {
         const origName = line.originalMaterial || line.material || line.name || targetMatName;
         line.originalMaterial = origName;
@@ -23696,8 +23717,8 @@ app.post('/api/production/work-orders/:id/stores-confirm-material', async (req, 
           }
         });
       }
-    } else if (action === 'confirm_stock' || action === 'raise_mr' || action === 'alternate') {
-      const targetStatus = action === 'raise_mr' ? 'MR Raised' : 'Confirmed In Stock';
+    } else if (action === 'confirm_stock' || action === 'raise_mr' || action === 'alternate' || action === 'reset') {
+      const targetStatus = action === 'reset' ? 'Pending' : action === 'raise_mr' ? 'MR Raised' : 'Confirmed In Stock';
       if (isStructuredBom) {
         let updated = false;
         bomItems.forEach((b: any, bIdx: number) => {
@@ -23758,7 +23779,11 @@ app.post('/api/production/work-orders/:id/stores-confirm-material', async (req, 
     const handledLines = allLines.filter((l: any) => l.storesStatus === 'Confirmed In Stock' || l.storesStatus === 'MR Raised').length;
     const anyMr = allLines.some((l: any) => l.storesStatus === 'MR Raised' || Boolean(l.mrNo));
     const allHandled = totalLines > 0 && handledLines >= totalLines;
-    const finalStoresConfirmed = action === 'confirm_plan' ? true : allHandled;
+    // Plan is only 'confirmed' once Stores explicitly reviews and submits it
+    if (action === 'submit_plan' && !allHandled) {
+      return res.status(400).json({ error: 'All materials must be confirmed (or MR raised) before submitting.' });
+    }
+    const finalStoresConfirmed = action === 'submit_plan';
     const finalStoresPlanStatus = finalStoresConfirmed
       ? (anyMr ? 'MR Raised' : 'Confirmed')
       : (anyMr ? 'MR Raised (Partial)' : handledLines > 0 ? 'In Progress' : 'Pending Stores');
