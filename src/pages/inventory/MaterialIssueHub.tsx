@@ -895,6 +895,51 @@ export const MaterialIssueHub: React.FC = () => {
     }
   }
 
+  // Handler: Raise ONE consolidated MR for all shortage / pending items in a Work Order
+  const handleRaiseBulkMrForWorkOrder = async (wo: any, items: PlannedBomItem[]) => {
+    const pendingItems = items.filter(i => !i.storesStatus || i.storesStatus === 'Pending')
+    if (pendingItems.length === 0) return
+    const shortageItems = pendingItems.filter(i => !i.hasStock)
+    const targetItems = shortageItems.length > 0 ? shortageItems : pendingItems
+    try {
+      setConfirmingKey(`mr-bulk-${wo.id}`)
+      const payloadItems = targetItems.map(item => ({
+        partIndex: item.partIndex,
+        matId: item.matId,
+        bomIndex: item.bomIndex,
+        materialName: item.material,
+        itemId: item.invMatch?.id || undefined,
+        qty: Math.max(0.01, item.hasStock ? item.requiredQty : Math.max(item.pendingQty - item.stockQty, item.requiredQty - item.stockQty, 1)),
+        unit: item.unit,
+        unitCost: item.unitCost,
+      }))
+      const res = await storesConfirmMaterial(wo.id, {
+        action: 'raise_mr_bulk',
+        items: payloadItems,
+        confirmedBy: user?.name || 'Storekeeper',
+        priority: wo.priority || 'High',
+      })
+      if (res?.bom) {
+        setWorkOrders(prev => prev.map(w => w.id === wo.id ? {
+          ...w,
+          bom: res.bom,
+          storesConfirmed: res.storesConfirmed ?? w.storesConfirmed,
+          storesPlanStatus: res.storesPlanStatus ?? w.storesPlanStatus,
+          mrRaised: true,
+        } : w))
+      }
+      setToastMsg({
+        type: 'success',
+        text: `Consolidated MR ${res.mrNo || ''} raised for ${targetItems.length} item(s) on ${wo.orderNo || wo.id}.`
+      })
+      await loadData(true)
+    } catch (err: any) {
+      setToastMsg({ type: 'error', text: err?.message || 'Failed to raise MR for Work Order.' })
+    } finally {
+      setConfirmingKey(null)
+    }
+  }
+
   const applyBomResult = (woId: string, res: any) => {
     if (res?.bom) {
       setWorkOrders(prev => prev.map(w => w.id === woId ? {
@@ -1297,6 +1342,19 @@ export const MaterialIssueHub: React.FC = () => {
                         </div>
 
                         <div className="flex items-center gap-2 flex-wrap shrink-0">
+                          {items.some(i => (!i.storesStatus || i.storesStatus === 'Pending') && !i.hasStock) && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={confirmingKey === `mr-bulk-${wo.id}`}
+                              onClick={() => handleRaiseBulkMrForWorkOrder(wo, items)}
+                              className="rounded-none text-xs border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 font-bold h-8"
+                              title="Raise one consolidated MR for all shortage items in this Work Order"
+                            >
+                              <ShoppingCart size={13} className="mr-1" />
+                              {confirmingKey === `mr-bulk-${wo.id}` ? 'Raising MR...' : 'Raise MR (Shortages)'}
+                            </Button>
+                          )}
                           {items.some(i => !i.storesStatus || i.storesStatus === 'Pending') && (
                             <Button
                               variant="primary"

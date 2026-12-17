@@ -14,7 +14,7 @@ import { DataTable, Column } from '@/components/ui/DataTable'
 import { Badge } from '@/components/ui/Badge'
 import { Modal } from '@/components/ui/Modal'
 import { formatCurrency } from '@/lib/utils'
-import { fetchWorkOrders, deleteWorkOrder, updateWorkOrder, fetchFinishedGoodsOrders, fetchInvoices, fetchMRs, fetchAllCustomerGRNs, fetchPOs, fetchGRNs, fetchServiceJobById, updateServiceJobDiagnosis, ServiceInspectionJob, ServiceJobItem } from '@/lib/api'
+import { fetchWorkOrders, deleteWorkOrder, updateWorkOrder, fetchFinishedGoodsOrders, fetchInvoices, fetchMRs, fetchAllCustomerGRNs, fetchPOs, fetchGRNs, fetchServiceJobById, updateServiceJobDiagnosis, ServiceInspectionJob, ServiceJobItem, ServiceJobAttachment } from '@/lib/api'
 import { TraceabilityDropdown, TraceNode } from '@/components/TraceabilityDropdown'
 import { WorkOrderManualBomEditorModal } from '@/components/production/WorkOrderManualBomEditorModal'
 import { WorkOrderCreateModal } from '@/components/production/WorkOrderCreateModal'
@@ -23,6 +23,7 @@ import { ActualBomModal } from '@/components/production/ActualBomModal'
 import { SalesOrderPrintModal } from '@/components/crm/SalesOrderPrintModal'
 import { GatePassPrintModal } from '@/components/GatePassPrintModal'
 import { ServiceFindingsPrintView } from '@/components/production/ServiceFindingsPrintView'
+import { ServiceAttachmentUploader } from '@/components/production/ServiceAttachmentUploader'
 import { ShoppingBag, Truck, ChevronDown, UserCheck, GitBranch } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
 import { useSettings } from '@/contexts/SettingsContext'
@@ -122,6 +123,7 @@ export const WorkOrders: React.FC = () => {
   const [findingsJob, setFindingsJob] = useState<ServiceInspectionJob | null>(null)
   const [findingsItems, setFindingsItems] = useState<ServiceJobItem[]>([])
   const [findingsSummary, setFindingsSummary] = useState('')
+  const [findingsAttachments, setFindingsAttachments] = useState<ServiceJobAttachment[]>([])
   const [savingFindings, setSavingFindings] = useState(false)
   const [printFindingsJob, setPrintFindingsJob] = useState<ServiceInspectionJob | null>(null)
 
@@ -130,7 +132,13 @@ export const WorkOrders: React.FC = () => {
       const ref = row.orderNo || row.id
       const job = await fetchServiceJobById(ref)
       const items = Array.isArray(job.items) && job.items.length > 0
-        ? job.items.map(it => ({ ...it, findings: it.findings || '', recommendedAction: it.recommendedAction || '' }))
+        ? job.items.map(it => ({
+            ...it,
+            findings: it.findings || '',
+            recommendedAction: it.recommendedAction || '',
+            attachments: Array.isArray(it.attachments) ? it.attachments : [],
+            findingsAttachments: Array.isArray(it.findingsAttachments) ? it.findingsAttachments : []
+          }))
         : [{
             id: 'item-1',
             itemName: job.itemName || row.title || 'Equipment',
@@ -139,11 +147,14 @@ export const WorkOrders: React.FC = () => {
             qty: 1,
             customerProblem: job.customerProblem || '',
             findings: job.findings || '',
-            recommendedAction: ''
+            recommendedAction: '',
+            attachments: [],
+            findingsAttachments: []
           }]
       setFindingsJob(job)
       setFindingsItems(items)
       setFindingsSummary(job.findings || '')
+      setFindingsAttachments(Array.isArray(job.findingsAttachments) ? job.findingsAttachments : [])
     } catch (err: any) {
       alert(err.message || 'Could not load linked Service & Inspection request')
     }
@@ -157,6 +168,7 @@ export const WorkOrders: React.FC = () => {
       await updateServiceJobDiagnosis(findingsJob.id, {
         items: findingsItems,
         findings: findingsSummary,
+        findingsAttachments,
         requiredParts: findingsJob.requiredParts || [],
         requiredOperations: findingsJob.requiredOperations || [],
         estimatedRepairCost: Number(findingsJob.estimatedRepairCost || 0),
@@ -1602,6 +1614,16 @@ export const WorkOrders: React.FC = () => {
                       <span className="font-semibold text-secondary">Problem:</span> {item.customerProblem}
                     </div>
                   )}
+                  {Array.isArray(item.attachments) && item.attachments.length > 0 && (
+                    <div className="bg-surface px-2 py-1.5 border border-theme-subtle">
+                      <ServiceAttachmentUploader
+                        attachments={item.attachments}
+                        label="Intake Item Photos / Attachments"
+                        readOnly
+                        compact
+                      />
+                    </div>
+                  )}
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
                     <div className="md:col-span-2">
                       <label className="block text-[11px] font-bold text-secondary mb-1">Technical Findings *</label>
@@ -1633,6 +1655,19 @@ export const WorkOrders: React.FC = () => {
                       />
                     </div>
                   </div>
+                  <div className="pt-1 border-t border-theme-subtle/60">
+                    <ServiceAttachmentUploader
+                      attachments={item.findingsAttachments || []}
+                      onChange={(atts) => {
+                        const updated = [...findingsItems]
+                        updated[idx] = { ...updated[idx], findingsAttachments: atts }
+                        setFindingsItems(updated)
+                      }}
+                      folder="service_findings"
+                      label={`Item #${idx + 1} Findings Photos / Attachments`}
+                      compact
+                    />
+                  </div>
                 </div>
               ))}
             </div>
@@ -1646,6 +1681,15 @@ export const WorkOrders: React.FC = () => {
                 onChange={(e) => setFindingsSummary(e.target.value)}
                 className="w-full px-2.5 py-1.5 text-xs bg-surface border border-theme-subtle rounded-none text-primary"
               />
+              <div className="mt-2 p-2.5 bg-surface2/40 border border-theme-subtle">
+                <ServiceAttachmentUploader
+                  attachments={findingsAttachments}
+                  onChange={setFindingsAttachments}
+                  folder="service_findings"
+                  label="Overall Findings Photos / Attachments (Reports, Photos, PDFs)"
+                  compact
+                />
+              </div>
             </div>
 
             <div className="flex justify-end gap-2 pt-3 border-t border-theme-subtle">

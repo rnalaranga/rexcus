@@ -1779,7 +1779,17 @@ export const createMRForShortage = async (woId: string, data: {
 };
 
 export const storesConfirmMaterial = async (woId: string, data: {
-  action: 'confirm_stock' | 'raise_mr' | 'confirm_plan' | 'alternate' | 'reset' | 'submit_plan';
+  action: 'confirm_stock' | 'raise_mr' | 'raise_mr_bulk' | 'confirm_plan' | 'alternate' | 'reset' | 'submit_plan';
+  items?: Array<{
+    partIndex?: number;
+    matId?: string;
+    bomIndex?: number;
+    materialName?: string;
+    itemId?: string;
+    qty?: number;
+    unit?: string;
+    unitCost?: number;
+  }>;
   partIndex?: number;
   matId?: string;
   bomIndex?: number;
@@ -2220,6 +2230,15 @@ export const deleteChequeRecord = async (id: string) => {
 // SERVICE & INSPECTION JOBS API
 // ==========================================
 
+export interface ServiceJobAttachment {
+  id: string;
+  name: string;
+  url: string;
+  type?: string;
+  size?: number;
+  uploadedAt?: string;
+}
+
 export interface ServiceJobItem {
   id: string;
   itemName: string;
@@ -2231,6 +2250,8 @@ export interface ServiceJobItem {
   initialCondition?: string;
   findings?: string;
   recommendedAction?: string;
+  attachments?: ServiceJobAttachment[];
+  findingsAttachments?: ServiceJobAttachment[];
 }
 
 export interface ServiceInspectionJob {
@@ -2257,6 +2278,7 @@ export interface ServiceInspectionJob {
   priority?: string;
   assignedTechnician?: string | null;
   findings?: string | null;
+  findingsAttachments?: ServiceJobAttachment[];
   requiredParts?: Array<{
     id?: string;
     name: string;

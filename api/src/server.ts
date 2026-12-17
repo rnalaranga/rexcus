@@ -2268,6 +2268,7 @@ async function runDatabaseSync() {
     "ALTER TABLE service_inspection_jobs ADD COLUMN dispatchMode VARCHAR(20) DEFAULT NULL",
     "ALTER TABLE service_inspection_jobs ADD COLUMN dispatchNoteId VARCHAR(50) DEFAULT NULL",
     "ALTER TABLE service_inspection_jobs ADD COLUMN dispatchNoteNo VARCHAR(100) DEFAULT NULL",
+    "ALTER TABLE service_inspection_jobs ADD COLUMN findingsAttachments LONGTEXT DEFAULT NULL",
     "ALTER TABLE leads ADD COLUMN leadType VARCHAR(20) DEFAULT 'custom'"
   ];
 
@@ -7413,6 +7414,7 @@ app.post('/api/crm/grns', async (req, res) => {
     delete data.isExisting;
     if (data.contacts && typeof data.contacts === 'object') data.contacts = JSON.stringify(data.contacts);
     if (data.photos && typeof data.photos === 'object') data.photos = JSON.stringify(data.photos);
+    if (data.findingsAttachments && typeof data.findingsAttachments === 'object') data.findingsAttachments = JSON.stringify(data.findingsAttachments);
     
     // Auto-migrate column if missing
     try {
@@ -7463,6 +7465,7 @@ app.put('/api/crm/grns/:id', async (req, res) => {
     delete data.isExisting;
     if (data.contacts && typeof data.contacts === 'object') data.contacts = JSON.stringify(data.contacts);
     if (data.photos && typeof data.photos === 'object') data.photos = JSON.stringify(data.photos);
+    if (data.findingsAttachments && typeof data.findingsAttachments === 'object') data.findingsAttachments = JSON.stringify(data.findingsAttachments);
 
     // Auto-migrate column if missing
     try {
@@ -24115,38 +24118,90 @@ app.post('/api/production/work-orders/:id/create-mr-shortage', async (req, res) 
     if (!item) return res.status(400).json({ error: 'Material details or valid BOM item index required.' });
 
     const shortageQty = item.substituteRequest ? item.substituteRequest.shortageQty : Number(item.qty || 1);
-    const mrId = 'MR-' + Date.now().toString().slice(-6);
-    const mrNo = `MR-${new Date().getFullYear()}-${Date.now().toString().slice(-4)}`;
+    const woRef = wo.orderNo || id;
+    const nowSql = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const reqDateSql = wo.plannedStartDate ? String(wo.plannedStartDate).slice(0, 10) : new Date().toISOString().slice(0, 10);
 
-    const mrItems = [
-      {
-        id: 'MRI-1',
-        materialName: item.material,
-        description: `Procurement for Work Order ${wo.orderNo || id} (${wo.title || ''})`,
-        qty: shortageQty,
-        uom: item.unit || 'pcs',
-        estimatedUnitCost: Number(item.unitCost || 0),
-        estimatedTotal: shortageQty * Number(item.unitCost || 0),
-        requiredDate: wo.plannedStartDate || new Date().toISOString().slice(0, 10)
+    const [existingMrs]: any = await db.query(
+      "SELECT * FROM material_requests WHERE (workOrderNo = ? OR workOrderNo = ?) AND LOWER(COALESCE(status, '')) IN ('pending', 'draft', 'open') ORDER BY createdAt DESC LIMIT 1",
+      [woRef, id]
+    );
+
+    let mrId = '';
+    if (existingMrs && existingMrs.length > 0) {
+      const existingMr = existingMrs[0];
+      mrId = existingMr.id;
+      let existingItems: any[] = [];
+      try {
+        existingItems = typeof existingMr.items === 'string' ? JSON.parse(existingMr.items || '[]') : (Array.isArray(existingMr.items) ? existingMr.items : []);
+      } catch { existingItems = []; }
+      const matchIdx = existingItems.findIndex((ei: any) =>
+        String(ei.materialName || ei.name || '').trim().toLowerCase() === String(item.material || '').trim().toLowerCase()
+      );
+      if (matchIdx >= 0) {
+        existingItems[matchIdx].qty = shortageQty;
+        existingItems[matchIdx].estimatedTotal = shortageQty * Number(item.unitCost || existingItems[matchIdx].estimatedUnitCost || 0);
+      } else {
+        existingItems.push({
+          id: `MRI-${existingItems.length + 1}`,
+          materialName: item.material,
+          description: `Procurement for Work Order ${woRef} (${wo.title || ''})`,
+          qty: shortageQty,
+          uom: item.unit || 'pcs',
+          estimatedUnitCost: Number(item.unitCost || 0),
+          estimatedTotal: shortageQty * Number(item.unitCost || 0),
+          requiredDate: reqDateSql
+        });
       }
-    ];
+      await db.query('UPDATE material_requests SET items = ?, updatedAt = ? WHERE id = ?', [
+        JSON.stringify(existingItems),
+        nowSql,
+        mrId
+      ]);
+    } else {
+      const [seqRows]: any = await db.query("SELECT next_number, padding, prefix FROM document_sequences WHERE id = 'material_request'");
+      if (seqRows && seqRows.length > 0) {
+        const nextNum = Number(seqRows[0].next_number) || 1001;
+        const pad = Number(seqRows[0].padding) || 4;
+        const pfx = seqRows[0].prefix || 'MR-';
+        mrId = `${pfx}${String(nextNum).padStart(pad, '0')}`;
+        await db.query("UPDATE document_sequences SET next_number = next_number + 1, updated_at = NOW() WHERE id = 'material_request'");
+      } else {
+        mrId = `MR-${new Date().getFullYear()}-${Date.now().toString().slice(-4)}`;
+      }
 
-    const mrData = {
-      id: mrId,
-      mrNo,
-      department: department || 'Production',
-      priority: priority || 'High',
-      status: 'Pending',
-      workOrderNo: wo.orderNo || id,
-      workOrderNos: JSON.stringify([wo.orderNo || id]),
-      items: JSON.stringify(mrItems),
-      requestedBy: requestedBy || 'Department Head',
-      notes: notes || `Auto-generated Purchase MR due to material shortage for Work Order ${wo.orderNo || id}`,
-      createdAt: new Date().toISOString().slice(0, 19).replace('T', ' '),
-      updatedAt: new Date().toISOString().slice(0, 19).replace('T', ' ')
-    };
+      const mrItems = [
+        {
+          id: 'MRI-1',
+          materialName: item.material,
+          description: `Procurement for Work Order ${woRef} (${wo.title || ''})`,
+          qty: shortageQty,
+          uom: item.unit || 'pcs',
+          estimatedUnitCost: Number(item.unitCost || 0),
+          estimatedTotal: shortageQty * Number(item.unitCost || 0),
+          requiredDate: reqDateSql
+        }
+      ];
 
-    await db.query('INSERT INTO material_requests SET ?', mrData);
+      const mrData = {
+        id: mrId,
+        department: department || 'Production',
+        priority: priority || 'High',
+        status: 'Pending',
+        workOrderNo: woRef,
+        workOrderNos: JSON.stringify([woRef]),
+        date: nowSql,
+        requiredDate: reqDateSql,
+        items: JSON.stringify(mrItems),
+        requestedBy: requestedBy || 'Department Head',
+        notes: notes || `Auto-generated Purchase MR due to material shortage for Work Order ${woRef}`,
+        createdAt: nowSql,
+        updatedAt: nowSql
+      };
+
+      await db.query('INSERT INTO material_requests SET ?', mrData);
+    }
+    const mrNo = mrId;
 
     // Update substituteRequest if present
     if (!item.substituteRequest) {
@@ -24200,7 +24255,7 @@ app.post('/api/production/work-orders/:id/create-mr-shortage', async (req, res) 
           mrId,
           mrNo,
           wo.customer || 'Production',
-          mrItems[0]?.estimatedTotal || 0,
+          shortageQty * Number(item.unitCost || 0),
           requestedBy || 'Department Head',
           `Created Material Request ${mrNo} for ${item.material} against Work Order ${wo.orderNo || id}`,
           JSON.stringify({ workOrderId: id, mrId, mrNo })
@@ -24339,46 +24394,129 @@ app.post('/api/production/work-orders/:id/stores-confirm-material', async (req, 
     };
 
     let mrInfo: { mrId: string; mrNo: string; mrQty: number } | undefined;
+    const bulkItemsInput: any[] = Array.isArray(req.body?.items) ? req.body.items : [];
 
-    if (action === 'raise_mr') {
-      const mrQty = Math.max(0.01, Number(qty || 1));
-      const mrId = 'MR-' + Date.now().toString().slice(-6) + '-' + Math.random().toString(36).slice(2, 4).toUpperCase();
-      const mrNo = `MR-${new Date().getFullYear()}-${Date.now().toString().slice(-4)}`;
-      const matLabel = targetMatName || 'Raw Material';
+    if (action === 'raise_mr' || action === 'raise_mr_bulk') {
+      const woRef = wo.orderNo || id;
+      const nowSql = new Date().toISOString().slice(0, 19).replace('T', ' ');
+      const reqDateSql = wo.plannedStartDate ? String(wo.plannedStartDate).slice(0, 10) : new Date().toISOString().slice(0, 10);
 
-      const mrItems = [
-        {
-          id: 'MRI-1',
-          materialName: matLabel,
-          inventoryId: itemId || null,
-          description: `Stores MR for Work Order ${wo.orderNo || id} (${wo.title || ''})`,
-          qty: mrQty,
-          uom: unit || 'pcs',
-          estimatedUnitCost: Number(unitCost || 0),
-          estimatedTotal: mrQty * Number(unitCost || 0),
-          requiredDate: wo.plannedStartDate || new Date().toISOString().slice(0, 10)
+      const requestedLines = action === 'raise_mr_bulk' && bulkItemsInput.length > 0
+        ? bulkItemsInput.map((bi: any) => ({
+            partIndex: bi.partIndex,
+            matId: bi.matId,
+            bomIndex: bi.bomIndex,
+            materialName: String(bi.materialName || 'Raw Material').trim(),
+            itemId: bi.itemId || null,
+            qty: Math.max(0.01, Number(bi.qty || 1)),
+            unit: bi.unit || 'pcs',
+            unitCost: Number(bi.unitCost || 0)
+          }))
+        : [{
+            partIndex,
+            matId,
+            bomIndex,
+            materialName: targetMatName || 'Raw Material',
+            itemId: itemId || null,
+            qty: Math.max(0.01, Number(qty || 1)),
+            unit: unit || 'pcs',
+            unitCost: Number(unitCost || 0)
+          }];
+
+      const [existingMrs]: any = await db.query(
+        "SELECT * FROM material_requests WHERE (workOrderNo = ? OR workOrderNo = ?) AND LOWER(COALESCE(status, '')) IN ('pending', 'draft', 'open') ORDER BY createdAt DESC LIMIT 1",
+        [woRef, id]
+      );
+
+      let mrId = '';
+      if (existingMrs && existingMrs.length > 0) {
+        const existingMr = existingMrs[0];
+        mrId = existingMr.id;
+        let existingItems: any[] = [];
+        try {
+          existingItems = typeof existingMr.items === 'string' ? JSON.parse(existingMr.items || '[]') : (Array.isArray(existingMr.items) ? existingMr.items : []);
+        } catch { existingItems = []; }
+
+        requestedLines.forEach((rl) => {
+          const matchIdx = existingItems.findIndex((ei: any) =>
+            (rl.itemId && ei.inventoryId && String(ei.inventoryId) === String(rl.itemId)) ||
+            String(ei.materialName || ei.name || '').trim().toLowerCase() === rl.materialName.toLowerCase()
+          );
+          if (matchIdx >= 0) {
+            existingItems[matchIdx].qty = rl.qty;
+            existingItems[matchIdx].uom = rl.unit || existingItems[matchIdx].uom || 'pcs';
+            existingItems[matchIdx].estimatedUnitCost = rl.unitCost || Number(existingItems[matchIdx].estimatedUnitCost || 0);
+            existingItems[matchIdx].estimatedTotal = rl.qty * Number(existingItems[matchIdx].estimatedUnitCost || 0);
+          } else {
+            existingItems.push({
+              id: `MRI-${existingItems.length + 1}`,
+              materialName: rl.materialName,
+              inventoryId: rl.itemId || null,
+              description: `Stores MR for Work Order ${woRef} (${wo.title || ''})`,
+              qty: rl.qty,
+              uom: rl.unit,
+              estimatedUnitCost: rl.unitCost,
+              estimatedTotal: rl.qty * rl.unitCost,
+              requiredDate: reqDateSql
+            });
+          }
+        });
+
+        await db.query('UPDATE material_requests SET items = ?, updatedAt = ? WHERE id = ?', [
+          JSON.stringify(existingItems),
+          nowSql,
+          mrId
+        ]);
+      } else {
+        const [seqRows]: any = await db.query("SELECT next_number, padding, prefix FROM document_sequences WHERE id = 'material_request'");
+        if (seqRows && seqRows.length > 0) {
+          const nextNum = Number(seqRows[0].next_number) || 1001;
+          const pad = Number(seqRows[0].padding) || 4;
+          const pfx = seqRows[0].prefix || 'MR-';
+          mrId = `${pfx}${String(nextNum).padStart(pad, '0')}`;
+          await db.query("UPDATE document_sequences SET next_number = next_number + 1, updated_at = NOW() WHERE id = 'material_request'");
+        } else {
+          mrId = `MR-${new Date().getFullYear()}-${Date.now().toString().slice(-4)}`;
         }
-      ];
 
-      const mrData = {
-        id: mrId,
-        mrNo,
-        department: 'Stores',
-        priority: priority || wo.priority || 'High',
-        status: 'Pending',
-        workOrderNo: wo.orderNo || id,
-        workOrderNos: JSON.stringify([wo.orderNo || id]),
-        items: JSON.stringify(mrItems),
-        requestedBy: actor,
-        notes: notes || `Stores Material Requisition for Work Order ${wo.orderNo || id} (${matLabel})`,
-        createdAt: new Date().toISOString().slice(0, 19).replace('T', ' '),
-        updatedAt: new Date().toISOString().slice(0, 19).replace('T', ' ')
-      };
+        const mrItems = requestedLines.map((rl, idx) => ({
+          id: `MRI-${idx + 1}`,
+          materialName: rl.materialName,
+          inventoryId: rl.itemId || null,
+          description: `Stores MR for Work Order ${woRef} (${wo.title || ''})`,
+          qty: rl.qty,
+          uom: rl.unit,
+          estimatedUnitCost: rl.unitCost,
+          estimatedTotal: rl.qty * rl.unitCost,
+          requiredDate: reqDateSql
+        }));
 
-      await db.query('INSERT INTO material_requests SET ?', mrData);
+        const matSummary = requestedLines.length > 1
+          ? `${requestedLines[0].materialName} (+${requestedLines.length - 1} more)`
+          : (requestedLines[0]?.materialName || 'Raw Material');
+
+        const mrData = {
+          id: mrId,
+          department: 'Stores',
+          priority: priority || wo.priority || 'High',
+          status: 'Pending',
+          workOrderNo: woRef,
+          workOrderNos: JSON.stringify([woRef]),
+          date: nowSql,
+          requiredDate: reqDateSql,
+          items: JSON.stringify(mrItems),
+          requestedBy: actor,
+          notes: notes || `Stores Material Requisition for Work Order ${woRef} (${matSummary})`,
+          createdAt: nowSql,
+          updatedAt: nowSql
+        };
+
+        await db.query('INSERT INTO material_requests SET ?', mrData);
+      }
+
       createdMrId = mrId;
-      createdMrNo = mrNo;
-      mrInfo = { mrId, mrNo, mrQty };
+      createdMrNo = mrId;
+      mrInfo = { mrId, mrNo: mrId, mrQty: requestedLines[0]?.qty || 1 };
     }
 
     if (action === 'confirm_plan') {
@@ -24401,6 +24539,40 @@ app.post('/api/production/work-orders/:id/stores-confirm-material', async (req, 
           }
         });
       }
+    } else if (action === 'raise_mr_bulk' && Array.isArray(req.body?.items)) {
+      const bulkTargets: any[] = req.body.items;
+      bulkTargets.forEach((bt: any) => {
+        const bName = String(bt.materialName || '').trim().toLowerCase();
+        const bMatId = bt.matId;
+        const bPartIdx = bt.partIndex;
+        const bBomIdx = bt.bomIndex;
+        const bQty = Math.max(0.01, Number(bt.qty || 1));
+        const lineMrInfo = mrInfo ? { ...mrInfo, mrQty: bQty } : undefined;
+        const lineMatches = (line: any) => {
+          if (!line || typeof line !== 'object') return false;
+          if (bMatId && line.id && String(line.id) === String(bMatId)) return true;
+          if (bName && String(line.material || line.name || '').trim().toLowerCase() === bName) return true;
+          return false;
+        };
+        if (isStructuredBom) {
+          bomItems.forEach((b: any, bIdx: number) => {
+            if (bPartIdx !== undefined && bPartIdx !== null && Number(bPartIdx) !== bIdx) return;
+            ['autoMats', 'manualMats', 'allMaterials'].forEach((key) => {
+              if (Array.isArray(b[key])) {
+                b[key].forEach((m: any) => {
+                  if (lineMatches(m)) applyLineStatus(m, 'MR Raised', lineMrInfo);
+                });
+              }
+            });
+          });
+        } else if (bBomIdx !== undefined && bBomIdx !== null && bomItems[Number(bBomIdx)]) {
+          applyLineStatus(bomItems[Number(bBomIdx)], 'MR Raised', lineMrInfo);
+        } else {
+          bomItems.forEach((b: any) => {
+            if (lineMatches(b)) applyLineStatus(b, 'MR Raised', lineMrInfo);
+          });
+        }
+      });
     } else if (action === 'confirm_stock' || action === 'raise_mr' || action === 'alternate' || action === 'reset') {
       const targetStatus = action === 'reset' ? 'Pending' : action === 'raise_mr' ? 'MR Raised' : 'Confirmed In Stock';
       if (isStructuredBom) {
@@ -25727,6 +25899,7 @@ app.get('/api/production/service-jobs', async (req, res) => {
       try { row.requiredParts = typeof row.requiredParts === 'string' ? JSON.parse(row.requiredParts) : (row.requiredParts || []); } catch (e) { row.requiredParts = []; }
       try { row.requiredOperations = typeof row.requiredOperations === 'string' ? JSON.parse(row.requiredOperations) : (row.requiredOperations || []); } catch (e) { row.requiredOperations = []; }
       try { row.photos = typeof row.photos === 'string' ? JSON.parse(row.photos) : (row.photos || []); } catch (e) { row.photos = []; }
+      try { row.findingsAttachments = typeof row.findingsAttachments === 'string' && row.findingsAttachments ? JSON.parse(row.findingsAttachments) : (Array.isArray(row.findingsAttachments) ? row.findingsAttachments : []); } catch (e) { row.findingsAttachments = []; }
       try {
         row.items = typeof row.items === 'string' && row.items ? JSON.parse(row.items) : (Array.isArray(row.items) ? row.items : []);
       } catch (e) { row.items = []; }
@@ -25767,6 +25940,7 @@ app.get('/api/production/service-jobs/:id', async (req, res) => {
     try { job.requiredParts = typeof job.requiredParts === 'string' ? JSON.parse(job.requiredParts) : (job.requiredParts || []); } catch (e) { job.requiredParts = []; }
     try { job.requiredOperations = typeof job.requiredOperations === 'string' ? JSON.parse(job.requiredOperations) : (job.requiredOperations || []); } catch (e) { job.requiredOperations = []; }
     try { job.photos = typeof job.photos === 'string' ? JSON.parse(job.photos) : (job.photos || []); } catch (e) { job.photos = []; }
+    try { job.findingsAttachments = typeof job.findingsAttachments === 'string' && job.findingsAttachments ? JSON.parse(job.findingsAttachments) : (Array.isArray(job.findingsAttachments) ? job.findingsAttachments : []); } catch (e) { job.findingsAttachments = []; }
     try {
       job.items = typeof job.items === 'string' && job.items ? JSON.parse(job.items) : (Array.isArray(job.items) ? job.items : []);
     } catch (e) { job.items = []; }
@@ -25883,7 +26057,9 @@ app.post('/api/production/service-jobs', async (req, res) => {
       customerProblem: it.customerProblem || '',
       initialCondition: it.initialCondition || '',
       findings: it.findings || '',
-      recommendedAction: it.recommendedAction || ''
+      recommendedAction: it.recommendedAction || '',
+      attachments: Array.isArray(it.attachments) ? it.attachments : [],
+      findingsAttachments: Array.isArray(it.findingsAttachments) ? it.findingsAttachments : []
     }));
 
     const summaryItemName = normalizedItems.length > 1
@@ -26154,6 +26330,7 @@ app.put('/api/production/service-jobs/:id/diagnosis', async (req, res) => {
 
     const {
       findings,
+      findingsAttachments,
       items,
       requiredParts,
       requiredOperations,
@@ -26195,6 +26372,7 @@ app.put('/api/production/service-jobs/:id/diagnosis', async (req, res) => {
     await db.query(
       `UPDATE service_inspection_jobs 
        SET findings = ?, 
+           findingsAttachments = ?,
            items = ?,
            requiredParts = ?, 
            requiredOperations = ?, 
@@ -26210,6 +26388,7 @@ app.put('/api/production/service-jobs/:id/diagnosis', async (req, res) => {
        WHERE id = ?`,
       [
         finalFindings,
+        findingsAttachments !== undefined ? JSON.stringify(Array.isArray(findingsAttachments) ? findingsAttachments : []) : job.findingsAttachments,
         updatedItems.length > 0 ? JSON.stringify(updatedItems) : job.items,
         JSON.stringify(requiredParts || []),
         JSON.stringify(requiredOperations || []),
@@ -27053,6 +27232,7 @@ app.put('/api/production/service-jobs/:id', async (req, res) => {
     if (data.requiredOperations && typeof data.requiredOperations === 'object') data.requiredOperations = JSON.stringify(data.requiredOperations);
     if (data.timeline && typeof data.timeline === 'object') data.timeline = JSON.stringify(data.timeline);
     if (data.photos && typeof data.photos === 'object') data.photos = JSON.stringify(data.photos);
+    if (data.findingsAttachments && typeof data.findingsAttachments === 'object') data.findingsAttachments = JSON.stringify(data.findingsAttachments);
 
     await db.query('UPDATE service_inspection_jobs SET ?, updatedAt = NOW() WHERE id = ?', [data, existing.id]);
     res.json({ success: true });

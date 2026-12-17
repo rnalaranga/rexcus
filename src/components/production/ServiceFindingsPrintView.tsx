@@ -301,6 +301,44 @@ export const ServiceFindingsPrintView: React.FC<ServiceFindingsPrintViewProps> =
               </div>
             )}
 
+            {/* Attached Inspection Photos */}
+            {(() => {
+              const allPhotos: Array<{ label: string; url: string; name: string }> = [];
+              itemsList.forEach((it, idx) => {
+                (it.attachments || []).forEach((a) => {
+                  if (/\.(png|jpe?g|gif|webp|bmp|svg)(\?.*)?$/i.test(a.name || a.url) || (a.type || '').startsWith('image/') || (a.url || '').startsWith('data:image/')) {
+                    allPhotos.push({ label: `Item #${idx + 1} Intake: ${it.itemName}`, url: a.url, name: a.name });
+                  }
+                });
+                (it.findingsAttachments || []).forEach((a) => {
+                  if (/\.(png|jpe?g|gif|webp|bmp|svg)(\?.*)?$/i.test(a.name || a.url) || (a.type || '').startsWith('image/') || (a.url || '').startsWith('data:image/')) {
+                    allPhotos.push({ label: `Item #${idx + 1} Findings: ${it.itemName}`, url: a.url, name: a.name });
+                  }
+                });
+              });
+              (job.findingsAttachments || []).forEach((a) => {
+                if (/\.(png|jpe?g|gif|webp|bmp|svg)(\?.*)?$/i.test(a.name || a.url) || (a.type || '').startsWith('image/') || (a.url || '').startsWith('data:image/')) {
+                  allPhotos.push({ label: 'Overall Findings', url: a.url, name: a.name });
+                }
+              });
+              if (allPhotos.length === 0) return null;
+              return (
+                <div className="px-2.5 pb-2.5 print-no-break">
+                  <div className="border border-black p-2 bg-white">
+                    <div className="font-bold text-[9.5px] uppercase mb-1.5">Inspection &amp; Item Photos</div>
+                    <div className="grid grid-cols-4 gap-2">
+                      {allPhotos.map((p, i) => (
+                        <div key={i} className="border border-gray-300 p-1 text-center">
+                          <img src={resolveFileUrl(p.url)} alt={p.name} className="w-full h-24 object-contain mx-auto" />
+                          <div className="text-[8px] text-gray-700 mt-0.5 truncate">{p.label}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+
             {/* Required Spare Parts & Machining Operations */}
             {(parts.length > 0 || ops.length > 0) && (
               <div className="px-2.5 pb-2.5 space-y-2 print-no-break">

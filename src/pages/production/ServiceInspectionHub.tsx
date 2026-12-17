@@ -40,6 +40,7 @@ import {
 import { useAuth } from '@/contexts/AuthContext'
 import { useSettings } from '@/contexts/SettingsContext'
 import { ServiceFindingsPrintView } from '@/components/production/ServiceFindingsPrintView'
+import { ServiceAttachmentUploader } from '@/components/production/ServiceAttachmentUploader'
 
 const createEmptyItem = (idx = 1): ServiceJobItem => ({
   id: `item-${Date.now()}-${idx}`,
@@ -51,7 +52,9 @@ const createEmptyItem = (idx = 1): ServiceJobItem => ({
   customerProblem: '',
   initialCondition: '',
   findings: '',
-  recommendedAction: ''
+  recommendedAction: '',
+  attachments: [],
+  findingsAttachments: []
 })
 
 export const ServiceInspectionHub: React.FC = () => {
@@ -143,6 +146,7 @@ export const ServiceInspectionHub: React.FC = () => {
   // Form States for Diagnosis
   const [diagForm, setDiagForm] = useState<{
     findings: string;
+    findingsAttachments: any[];
     items: ServiceJobItem[];
     requiredParts: any[];
     requiredOperations: any[];
@@ -152,6 +156,7 @@ export const ServiceInspectionHub: React.FC = () => {
     notes: string;
   }>({
     findings: '',
+    findingsAttachments: [],
     items: [],
     requiredParts: [],
     requiredOperations: [],
@@ -484,7 +489,13 @@ export const ServiceInspectionHub: React.FC = () => {
       try { ops = JSON.parse(ops); } catch (e) { ops = []; }
     }
     const jobItems: ServiceJobItem[] = Array.isArray(job.items) && job.items.length > 0
-      ? job.items.map(it => ({ ...it, findings: it.findings || '', recommendedAction: it.recommendedAction || '' }))
+      ? job.items.map(it => ({
+          ...it,
+          findings: it.findings || '',
+          recommendedAction: it.recommendedAction || '',
+          attachments: Array.isArray(it.attachments) ? it.attachments : [],
+          findingsAttachments: Array.isArray(it.findingsAttachments) ? it.findingsAttachments : []
+        }))
       : [{
           id: 'item-1',
           itemName: job.itemName || '',
@@ -495,10 +506,13 @@ export const ServiceInspectionHub: React.FC = () => {
           customerProblem: job.customerProblem || '',
           initialCondition: job.initialCondition || '',
           findings: job.findings || '',
-          recommendedAction: ''
+          recommendedAction: '',
+          attachments: [],
+          findingsAttachments: []
         }]
     setDiagForm({
       findings: job.findings || '',
+      findingsAttachments: Array.isArray(job.findingsAttachments) ? job.findingsAttachments : [],
       items: jobItems,
       requiredParts: parts.length > 0 ? parts : [{ id: '1', name: '', partNo: '', qty: 1, unitPrice: 0, total: 0, isAvailable: true }],
       requiredOperations: ops.length > 0 ? ops : [{ id: '1', operationName: 'Dismantling & Technical Inspection', machineName: 'Service Bench', estimatedHours: 2, hourlyRate: 1500, total: 3000, description: '' }],
@@ -1577,6 +1591,20 @@ export const ServiceInspectionHub: React.FC = () => {
                     />
                   </div>
                 </div>
+
+                <div className="pt-1 border-t border-theme-subtle/60">
+                  <ServiceAttachmentUploader
+                    attachments={item.attachments || []}
+                    onChange={(atts) => {
+                      const updated = [...intakeForm.items]
+                      updated[idx] = { ...updated[idx], attachments: atts }
+                      setIntakeForm({ ...intakeForm, items: updated })
+                    }}
+                    folder="service_intake_items"
+                    label={`Item #${idx + 1} Photos / Attachments`}
+                    compact
+                  />
+                </div>
               </div>
             ))}
           </div>
@@ -1673,6 +1701,16 @@ export const ServiceInspectionHub: React.FC = () => {
                     <span className="font-semibold text-secondary">Reported Problem:</span> {item.customerProblem}
                   </div>
                 )}
+                {Array.isArray(item.attachments) && item.attachments.length > 0 && (
+                  <div className="bg-surface px-2 py-1.5 border border-theme-subtle">
+                    <ServiceAttachmentUploader
+                      attachments={item.attachments}
+                      label="Intake Item Photos / Attachments"
+                      readOnly
+                      compact
+                    />
+                  </div>
+                )}
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
                   <div className="md:col-span-2">
                     <label className="block text-[11px] font-bold text-secondary mb-1">Technical Findings for Item #{idx + 1} *</label>
@@ -1703,6 +1741,19 @@ export const ServiceInspectionHub: React.FC = () => {
                       className="w-full px-2.5 py-1.5 text-xs bg-surface border border-theme-subtle rounded-none text-primary focus:outline-none focus:border-rex-500"
                     />
                   </div>
+                </div>
+                <div className="pt-1 border-t border-theme-subtle/60">
+                  <ServiceAttachmentUploader
+                    attachments={item.findingsAttachments || []}
+                    onChange={(atts) => {
+                      const updated = [...diagForm.items]
+                      updated[idx] = { ...updated[idx], findingsAttachments: atts }
+                      setDiagForm({ ...diagForm, items: updated })
+                    }}
+                    folder="service_findings"
+                    label={`Item #${idx + 1} Findings Photos / Attachments`}
+                    compact
+                  />
                 </div>
               </div>
             ))}
@@ -1773,6 +1824,15 @@ export const ServiceInspectionHub: React.FC = () => {
             />
             <div className="text-[10px] text-muted mt-0.5">
               Press <kbd className="px-1 py-0.5 bg-surface2 border border-theme-subtle rounded text-[9px] font-mono">Enter</kbd> while in a bulleted line to auto-continue next bullet. Click <strong>+ Add Bullet</strong> to start a line.
+            </div>
+            <div className="mt-2 p-2.5 bg-surface2/40 border border-theme-subtle">
+              <ServiceAttachmentUploader
+                attachments={diagForm.findingsAttachments || []}
+                onChange={(atts) => setDiagForm({ ...diagForm, findingsAttachments: atts })}
+                folder="service_findings"
+                label="Overall Findings Photos / Attachments (Reports, Photos, PDFs)"
+                compact
+              />
             </div>
           </div>
 
