@@ -61,6 +61,42 @@ export const getNextSampleGrnId = (existingGrns: any[] = [], currentList: any[] 
   return `S-${(maxNum + 1).toString().padStart(4, '0')}`;
 };
 
+const BufferedInput: React.FC<{
+  value: string;
+  onCommit: (val: string) => void;
+  uppercase?: boolean;
+  className?: string;
+  placeholder?: string;
+  required?: boolean;
+  type?: string;
+}> = React.memo(({ value, onCommit, uppercase, ...props }) => {
+  const [local, setLocal] = useState(value || '');
+  const timerRef = React.useRef<any>(null);
+
+  useEffect(() => {
+    setLocal(value || '');
+  }, [value]);
+
+  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const next = uppercase ? e.target.value.toUpperCase() : e.target.value;
+    setLocal(next);
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      onCommit(next);
+    }, 250);
+  };
+
+  const handleBlur = () => {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    if (local !== (value || '')) onCommit(local);
+  };
+
+  return <input {...props} value={local} onChange={handleChange} onBlur={handleBlur} />;
+});
+
 export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
@@ -2446,10 +2482,11 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
                 <label className="text-[10px] font-semibold text-secondary uppercase tracking-wider">
                   Company / Business Name <span className="text-rex-500">*</span> (BLOCK CAPITALS)
                 </label>
-                <input
+                <BufferedInput
                   required
+                  uppercase
                   value={formData.company}
-                  onChange={e => setFormData({ ...formData, company: e.target.value.toUpperCase() })}
+                  onCommit={val => setFormData((prev: any) => ({ ...prev, company: val }))}
                   className="w-full input-base uppercase font-semibold"
                   placeholder="E.G. TECHNOVA PVT LTD"
                 />
@@ -2459,10 +2496,10 @@ export const Leads: React.FC<{ initialView?: ViewMode }> = ({ initialView }) => 
                 <label className="text-[10px] font-semibold text-secondary uppercase tracking-wider">
                   Contact Person Name <span className="text-rex-500">*</span>
                 </label>
-                <input
+                <BufferedInput
                   required
                   value={formData.name}
-                  onChange={e => setFormData({ ...formData, name: e.target.value })}
+                  onCommit={val => setFormData((prev: any) => ({ ...prev, name: val }))}
                   className="w-full input-base"
                   placeholder="e.g. Kasun Herath"
                 />
