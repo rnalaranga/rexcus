@@ -511,6 +511,17 @@ export const changeSalesOrderNumber = async (id: string, newOrderNo: string) => 
   return json;
 };
 
+export const assignWorkOrderToSalesOrder = async (orderIdOrNo: string, workOrderNo: string, changedBy?: string) => {
+  const res = await fetch(`${API_URL}/finished-goods-orders/${encodeURIComponent(orderIdOrNo)}/assign-work-order`, {
+    method: 'POST',
+    headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ workOrderNo, changedBy })
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(json.error || 'Failed to assign work order');
+  return json;
+};
+
 // -- SUPPLIERS --
 export const fetchSuppliers = async () => {
   const res = await fetch(`${API_URL}/suppliers`);

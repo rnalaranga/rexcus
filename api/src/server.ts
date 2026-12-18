@@ -3828,6 +3828,108 @@ app.put('/api/users/:id', async (req, res) => {
   }
 });
 
+// ASSIGN / REASSIGN WORK ORDER TO A SALES ORDER (DETACHING FROM PREVIOUS SO)
+app.post('/api/finished-goods-orders/:id/assign-work-order', async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    const rawSoId = decodeURIComponent(req.params.id || '').trim();
+    const rawWoNo = String(req.body.workOrderNo || req.body.woNo || '').trim().replace(/\s+/g, '');
+    const changedBy = String(req.body.changedBy || 'Admin').trim();
+
+    if (!rawWoNo) {
+      return res.status(400).json({ error: 'Work Order number is required.' });
+    }
+
+    // 1. Find target Sales Order
+    const [soRows]: any = await conn.query(
+      'SELECT * FROM finished_goods_orders WHERE id = ? OR orderNo = ? LIMIT 1',
+      [rawSoId, rawSoId]
+    );
+    if (!soRows || soRows.length === 0) {
+      return res.status(404).json({ error: 'Target Sales Order not found.' });
+    }
+    const targetSO = soRows[0];
+    const targetOrderNo = targetSO.orderNo || targetSO.id;
+
+    // 2. Find target Work Order (exact or case-insensitive match on id or orderNo)
+    const [woRows]: any = await conn.query(
+      'SELECT * FROM work_orders WHERE UPPER(id) = UPPER(?) OR UPPER(orderNo) = UPPER(?) LIMIT 1',
+      [rawWoNo, rawWoNo]
+    );
+    if (!woRows || woRows.length === 0) {
+      return res.status(404).json({ error: `Work Order "${rawWoNo}" not found.` });
+    }
+    const targetWO = woRows[0];
+    const previousSalesOrderNo = targetWO.salesOrderNo || null;
+
+    await conn.beginTransaction();
+
+    // 3. Detach any other Work Order currently assigned to this target Sales Order
+    await conn.query(
+      'UPDATE work_orders SET salesOrderNo = NULL, quoteId = NULL, updatedAt = NOW() WHERE salesOrderNo = ? AND id != ?',
+      [targetOrderNo, targetWO.id]
+    );
+
+    // 4. Reassign the target Work Order to the target Sales Order (detaching it from its previous SO)
+    const newCustomer = targetSO.customerCompany || targetSO.customerName || targetWO.customer;
+    const newCompany = targetSO.customerCompany || targetSO.customerName || targetWO.customerCompany;
+    const newPo = targetSO.customerPoNo || targetWO.customerPoNo || null;
+
+    await conn.query(
+      `UPDATE work_orders
+       SET salesOrderNo = ?, quoteId = ?, customerId = ?, customer = ?, customerCompany = ?, customerPoNo = ?, updatedAt = NOW()
+       WHERE id = ?`,
+      [
+        targetOrderNo,
+        targetSO.quoteId || null,
+        targetSO.customerId || targetWO.customerId || null,
+        newCustomer,
+        newCompany,
+        newPo,
+        targetWO.id
+      ]
+    );
+
+    // 5. Record audit log in soChangeInfo on target SO
+    let soChangeLog: any[] = [];
+    if (targetSO.soChangeInfo) {
+      try {
+        soChangeLog = typeof targetSO.soChangeInfo === 'string' ? JSON.parse(targetSO.soChangeInfo) : targetSO.soChangeInfo;
+        if (!Array.isArray(soChangeLog)) soChangeLog = [];
+      } catch {
+        soChangeLog = [];
+      }
+    }
+    soChangeLog.push({
+      action: 'ASSIGN_WORK_ORDER',
+      timestamp: new Date().toISOString(),
+      user: changedBy,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      previousSalesOrderNo,
+      newSalesOrderNo: targetOrderNo
+    });
+    await conn.query(
+      'UPDATE finished_goods_orders SET soChangeInfo = ?, lastEditedBy = ?, lastEditedAt = NOW() WHERE id = ?',
+      [JSON.stringify(soChangeLog), changedBy, targetSO.id]
+    );
+
+    await conn.commit();
+    res.json({
+      success: true,
+      workOrderId: targetWO.id,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      salesOrderNo: targetOrderNo,
+      previousSalesOrderNo
+    });
+  } catch (error: any) {
+    await conn.rollback();
+    console.error('Error assigning work order to sales order:', error);
+    res.status(500).json({ error: error.message || 'Internal Server Error' });
+  } finally {
+    conn.release();
+  }
+});
+
 app.put('/api/users/:id/password', async (req, res) => {
   try {
     const { password } = req.body;
@@ -10143,6 +10245,108 @@ app.post('/api/finished-goods-orders/:id/cancel', async (req, res) => {
   }
 });
 
+// ASSIGN / REASSIGN WORK ORDER TO A SALES ORDER (DETACHING FROM PREVIOUS SO)
+app.post('/api/finished-goods-orders/:id/assign-work-order', async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    const rawSoId = decodeURIComponent(req.params.id || '').trim();
+    const rawWoNo = String(req.body.workOrderNo || req.body.woNo || '').trim().replace(/\s+/g, '');
+    const changedBy = String(req.body.changedBy || 'Admin').trim();
+
+    if (!rawWoNo) {
+      return res.status(400).json({ error: 'Work Order number is required.' });
+    }
+
+    // 1. Find target Sales Order
+    const [soRows]: any = await conn.query(
+      'SELECT * FROM finished_goods_orders WHERE id = ? OR orderNo = ? LIMIT 1',
+      [rawSoId, rawSoId]
+    );
+    if (!soRows || soRows.length === 0) {
+      return res.status(404).json({ error: 'Target Sales Order not found.' });
+    }
+    const targetSO = soRows[0];
+    const targetOrderNo = targetSO.orderNo || targetSO.id;
+
+    // 2. Find target Work Order (exact or case-insensitive match on id or orderNo)
+    const [woRows]: any = await conn.query(
+      'SELECT * FROM work_orders WHERE UPPER(id) = UPPER(?) OR UPPER(orderNo) = UPPER(?) LIMIT 1',
+      [rawWoNo, rawWoNo]
+    );
+    if (!woRows || woRows.length === 0) {
+      return res.status(404).json({ error: `Work Order "${rawWoNo}" not found.` });
+    }
+    const targetWO = woRows[0];
+    const previousSalesOrderNo = targetWO.salesOrderNo || null;
+
+    await conn.beginTransaction();
+
+    // 3. Detach any other Work Order currently assigned to this target Sales Order
+    await conn.query(
+      'UPDATE work_orders SET salesOrderNo = NULL, quoteId = NULL, updatedAt = NOW() WHERE salesOrderNo = ? AND id != ?',
+      [targetOrderNo, targetWO.id]
+    );
+
+    // 4. Reassign the target Work Order to the target Sales Order (detaching it from its previous SO)
+    const newCustomer = targetSO.customerCompany || targetSO.customerName || targetWO.customer;
+    const newCompany = targetSO.customerCompany || targetSO.customerName || targetWO.customerCompany;
+    const newPo = targetSO.customerPoNo || targetWO.customerPoNo || null;
+
+    await conn.query(
+      `UPDATE work_orders
+       SET salesOrderNo = ?, quoteId = ?, customerId = ?, customer = ?, customerCompany = ?, customerPoNo = ?, updatedAt = NOW()
+       WHERE id = ?`,
+      [
+        targetOrderNo,
+        targetSO.quoteId || null,
+        targetSO.customerId || targetWO.customerId || null,
+        newCustomer,
+        newCompany,
+        newPo,
+        targetWO.id
+      ]
+    );
+
+    // 5. Record audit log in soChangeInfo on target SO
+    let soChangeLog: any[] = [];
+    if (targetSO.soChangeInfo) {
+      try {
+        soChangeLog = typeof targetSO.soChangeInfo === 'string' ? JSON.parse(targetSO.soChangeInfo) : targetSO.soChangeInfo;
+        if (!Array.isArray(soChangeLog)) soChangeLog = [];
+      } catch {
+        soChangeLog = [];
+      }
+    }
+    soChangeLog.push({
+      action: 'ASSIGN_WORK_ORDER',
+      timestamp: new Date().toISOString(),
+      user: changedBy,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      previousSalesOrderNo,
+      newSalesOrderNo: targetOrderNo
+    });
+    await conn.query(
+      'UPDATE finished_goods_orders SET soChangeInfo = ?, lastEditedBy = ?, lastEditedAt = NOW() WHERE id = ?',
+      [JSON.stringify(soChangeLog), changedBy, targetSO.id]
+    );
+
+    await conn.commit();
+    res.json({
+      success: true,
+      workOrderId: targetWO.id,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      salesOrderNo: targetOrderNo,
+      previousSalesOrderNo
+    });
+  } catch (error: any) {
+    await conn.rollback();
+    console.error('Error assigning work order to sales order:', error);
+    res.status(500).json({ error: error.message || 'Internal Server Error' });
+  } finally {
+    conn.release();
+  }
+});
+
 // CHANGE SALES ORDER NUMBER WITH CASCADE UPDATES
 app.post('/api/finished-goods-orders/:id/change-number', async (req, res) => {
   const conn = await db.getConnection();
@@ -10258,6 +10462,108 @@ app.post('/api/finished-goods-orders/:id/change-number', async (req, res) => {
   } catch (error: any) {
     await conn.rollback();
     console.error('Error changing sales order number:', error);
+    res.status(500).json({ error: error.message || 'Internal Server Error' });
+  } finally {
+    conn.release();
+  }
+});
+
+// ASSIGN / REASSIGN WORK ORDER TO A SALES ORDER (DETACHING FROM PREVIOUS SO)
+app.post('/api/finished-goods-orders/:id/assign-work-order', async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    const rawSoId = decodeURIComponent(req.params.id || '').trim();
+    const rawWoNo = String(req.body.workOrderNo || req.body.woNo || '').trim().replace(/\s+/g, '');
+    const changedBy = String(req.body.changedBy || 'Admin').trim();
+
+    if (!rawWoNo) {
+      return res.status(400).json({ error: 'Work Order number is required.' });
+    }
+
+    // 1. Find target Sales Order
+    const [soRows]: any = await conn.query(
+      'SELECT * FROM finished_goods_orders WHERE id = ? OR orderNo = ? LIMIT 1',
+      [rawSoId, rawSoId]
+    );
+    if (!soRows || soRows.length === 0) {
+      return res.status(404).json({ error: 'Target Sales Order not found.' });
+    }
+    const targetSO = soRows[0];
+    const targetOrderNo = targetSO.orderNo || targetSO.id;
+
+    // 2. Find target Work Order (exact or case-insensitive match on id or orderNo)
+    const [woRows]: any = await conn.query(
+      'SELECT * FROM work_orders WHERE UPPER(id) = UPPER(?) OR UPPER(orderNo) = UPPER(?) LIMIT 1',
+      [rawWoNo, rawWoNo]
+    );
+    if (!woRows || woRows.length === 0) {
+      return res.status(404).json({ error: `Work Order "${rawWoNo}" not found.` });
+    }
+    const targetWO = woRows[0];
+    const previousSalesOrderNo = targetWO.salesOrderNo || null;
+
+    await conn.beginTransaction();
+
+    // 3. Detach any other Work Order currently assigned to this target Sales Order
+    await conn.query(
+      'UPDATE work_orders SET salesOrderNo = NULL, quoteId = NULL, updatedAt = NOW() WHERE salesOrderNo = ? AND id != ?',
+      [targetOrderNo, targetWO.id]
+    );
+
+    // 4. Reassign the target Work Order to the target Sales Order (detaching it from its previous SO)
+    const newCustomer = targetSO.customerCompany || targetSO.customerName || targetWO.customer;
+    const newCompany = targetSO.customerCompany || targetSO.customerName || targetWO.customerCompany;
+    const newPo = targetSO.customerPoNo || targetWO.customerPoNo || null;
+
+    await conn.query(
+      `UPDATE work_orders
+       SET salesOrderNo = ?, quoteId = ?, customerId = ?, customer = ?, customerCompany = ?, customerPoNo = ?, updatedAt = NOW()
+       WHERE id = ?`,
+      [
+        targetOrderNo,
+        targetSO.quoteId || null,
+        targetSO.customerId || targetWO.customerId || null,
+        newCustomer,
+        newCompany,
+        newPo,
+        targetWO.id
+      ]
+    );
+
+    // 5. Record audit log in soChangeInfo on target SO
+    let soChangeLog: any[] = [];
+    if (targetSO.soChangeInfo) {
+      try {
+        soChangeLog = typeof targetSO.soChangeInfo === 'string' ? JSON.parse(targetSO.soChangeInfo) : targetSO.soChangeInfo;
+        if (!Array.isArray(soChangeLog)) soChangeLog = [];
+      } catch {
+        soChangeLog = [];
+      }
+    }
+    soChangeLog.push({
+      action: 'ASSIGN_WORK_ORDER',
+      timestamp: new Date().toISOString(),
+      user: changedBy,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      previousSalesOrderNo,
+      newSalesOrderNo: targetOrderNo
+    });
+    await conn.query(
+      'UPDATE finished_goods_orders SET soChangeInfo = ?, lastEditedBy = ?, lastEditedAt = NOW() WHERE id = ?',
+      [JSON.stringify(soChangeLog), changedBy, targetSO.id]
+    );
+
+    await conn.commit();
+    res.json({
+      success: true,
+      workOrderId: targetWO.id,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      salesOrderNo: targetOrderNo,
+      previousSalesOrderNo
+    });
+  } catch (error: any) {
+    await conn.rollback();
+    console.error('Error assigning work order to sales order:', error);
     res.status(500).json({ error: error.message || 'Internal Server Error' });
   } finally {
     conn.release();
@@ -10925,6 +11231,108 @@ app.post('/api/purchasing/pos/:id/advance-payment', async (req, res) => {
     await conn.rollback();
     console.error('PO advance payment error:', error);
     res.status(500).json({ error: error.message || 'Failed to record PO advance payment' });
+  } finally {
+    conn.release();
+  }
+});
+
+// ASSIGN / REASSIGN WORK ORDER TO A SALES ORDER (DETACHING FROM PREVIOUS SO)
+app.post('/api/finished-goods-orders/:id/assign-work-order', async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    const rawSoId = decodeURIComponent(req.params.id || '').trim();
+    const rawWoNo = String(req.body.workOrderNo || req.body.woNo || '').trim().replace(/\s+/g, '');
+    const changedBy = String(req.body.changedBy || 'Admin').trim();
+
+    if (!rawWoNo) {
+      return res.status(400).json({ error: 'Work Order number is required.' });
+    }
+
+    // 1. Find target Sales Order
+    const [soRows]: any = await conn.query(
+      'SELECT * FROM finished_goods_orders WHERE id = ? OR orderNo = ? LIMIT 1',
+      [rawSoId, rawSoId]
+    );
+    if (!soRows || soRows.length === 0) {
+      return res.status(404).json({ error: 'Target Sales Order not found.' });
+    }
+    const targetSO = soRows[0];
+    const targetOrderNo = targetSO.orderNo || targetSO.id;
+
+    // 2. Find target Work Order (exact or case-insensitive match on id or orderNo)
+    const [woRows]: any = await conn.query(
+      'SELECT * FROM work_orders WHERE UPPER(id) = UPPER(?) OR UPPER(orderNo) = UPPER(?) LIMIT 1',
+      [rawWoNo, rawWoNo]
+    );
+    if (!woRows || woRows.length === 0) {
+      return res.status(404).json({ error: `Work Order "${rawWoNo}" not found.` });
+    }
+    const targetWO = woRows[0];
+    const previousSalesOrderNo = targetWO.salesOrderNo || null;
+
+    await conn.beginTransaction();
+
+    // 3. Detach any other Work Order currently assigned to this target Sales Order
+    await conn.query(
+      'UPDATE work_orders SET salesOrderNo = NULL, quoteId = NULL, updatedAt = NOW() WHERE salesOrderNo = ? AND id != ?',
+      [targetOrderNo, targetWO.id]
+    );
+
+    // 4. Reassign the target Work Order to the target Sales Order (detaching it from its previous SO)
+    const newCustomer = targetSO.customerCompany || targetSO.customerName || targetWO.customer;
+    const newCompany = targetSO.customerCompany || targetSO.customerName || targetWO.customerCompany;
+    const newPo = targetSO.customerPoNo || targetWO.customerPoNo || null;
+
+    await conn.query(
+      `UPDATE work_orders
+       SET salesOrderNo = ?, quoteId = ?, customerId = ?, customer = ?, customerCompany = ?, customerPoNo = ?, updatedAt = NOW()
+       WHERE id = ?`,
+      [
+        targetOrderNo,
+        targetSO.quoteId || null,
+        targetSO.customerId || targetWO.customerId || null,
+        newCustomer,
+        newCompany,
+        newPo,
+        targetWO.id
+      ]
+    );
+
+    // 5. Record audit log in soChangeInfo on target SO
+    let soChangeLog: any[] = [];
+    if (targetSO.soChangeInfo) {
+      try {
+        soChangeLog = typeof targetSO.soChangeInfo === 'string' ? JSON.parse(targetSO.soChangeInfo) : targetSO.soChangeInfo;
+        if (!Array.isArray(soChangeLog)) soChangeLog = [];
+      } catch {
+        soChangeLog = [];
+      }
+    }
+    soChangeLog.push({
+      action: 'ASSIGN_WORK_ORDER',
+      timestamp: new Date().toISOString(),
+      user: changedBy,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      previousSalesOrderNo,
+      newSalesOrderNo: targetOrderNo
+    });
+    await conn.query(
+      'UPDATE finished_goods_orders SET soChangeInfo = ?, lastEditedBy = ?, lastEditedAt = NOW() WHERE id = ?',
+      [JSON.stringify(soChangeLog), changedBy, targetSO.id]
+    );
+
+    await conn.commit();
+    res.json({
+      success: true,
+      workOrderId: targetWO.id,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      salesOrderNo: targetOrderNo,
+      previousSalesOrderNo
+    });
+  } catch (error: any) {
+    await conn.rollback();
+    console.error('Error assigning work order to sales order:', error);
+    res.status(500).json({ error: error.message || 'Internal Server Error' });
   } finally {
     conn.release();
   }
@@ -14457,6 +14865,108 @@ app.post('/api/finance/receivables/settle', async (req, res) => {
   }
 });
 
+// ASSIGN / REASSIGN WORK ORDER TO A SALES ORDER (DETACHING FROM PREVIOUS SO)
+app.post('/api/finished-goods-orders/:id/assign-work-order', async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    const rawSoId = decodeURIComponent(req.params.id || '').trim();
+    const rawWoNo = String(req.body.workOrderNo || req.body.woNo || '').trim().replace(/\s+/g, '');
+    const changedBy = String(req.body.changedBy || 'Admin').trim();
+
+    if (!rawWoNo) {
+      return res.status(400).json({ error: 'Work Order number is required.' });
+    }
+
+    // 1. Find target Sales Order
+    const [soRows]: any = await conn.query(
+      'SELECT * FROM finished_goods_orders WHERE id = ? OR orderNo = ? LIMIT 1',
+      [rawSoId, rawSoId]
+    );
+    if (!soRows || soRows.length === 0) {
+      return res.status(404).json({ error: 'Target Sales Order not found.' });
+    }
+    const targetSO = soRows[0];
+    const targetOrderNo = targetSO.orderNo || targetSO.id;
+
+    // 2. Find target Work Order (exact or case-insensitive match on id or orderNo)
+    const [woRows]: any = await conn.query(
+      'SELECT * FROM work_orders WHERE UPPER(id) = UPPER(?) OR UPPER(orderNo) = UPPER(?) LIMIT 1',
+      [rawWoNo, rawWoNo]
+    );
+    if (!woRows || woRows.length === 0) {
+      return res.status(404).json({ error: `Work Order "${rawWoNo}" not found.` });
+    }
+    const targetWO = woRows[0];
+    const previousSalesOrderNo = targetWO.salesOrderNo || null;
+
+    await conn.beginTransaction();
+
+    // 3. Detach any other Work Order currently assigned to this target Sales Order
+    await conn.query(
+      'UPDATE work_orders SET salesOrderNo = NULL, quoteId = NULL, updatedAt = NOW() WHERE salesOrderNo = ? AND id != ?',
+      [targetOrderNo, targetWO.id]
+    );
+
+    // 4. Reassign the target Work Order to the target Sales Order (detaching it from its previous SO)
+    const newCustomer = targetSO.customerCompany || targetSO.customerName || targetWO.customer;
+    const newCompany = targetSO.customerCompany || targetSO.customerName || targetWO.customerCompany;
+    const newPo = targetSO.customerPoNo || targetWO.customerPoNo || null;
+
+    await conn.query(
+      `UPDATE work_orders
+       SET salesOrderNo = ?, quoteId = ?, customerId = ?, customer = ?, customerCompany = ?, customerPoNo = ?, updatedAt = NOW()
+       WHERE id = ?`,
+      [
+        targetOrderNo,
+        targetSO.quoteId || null,
+        targetSO.customerId || targetWO.customerId || null,
+        newCustomer,
+        newCompany,
+        newPo,
+        targetWO.id
+      ]
+    );
+
+    // 5. Record audit log in soChangeInfo on target SO
+    let soChangeLog: any[] = [];
+    if (targetSO.soChangeInfo) {
+      try {
+        soChangeLog = typeof targetSO.soChangeInfo === 'string' ? JSON.parse(targetSO.soChangeInfo) : targetSO.soChangeInfo;
+        if (!Array.isArray(soChangeLog)) soChangeLog = [];
+      } catch {
+        soChangeLog = [];
+      }
+    }
+    soChangeLog.push({
+      action: 'ASSIGN_WORK_ORDER',
+      timestamp: new Date().toISOString(),
+      user: changedBy,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      previousSalesOrderNo,
+      newSalesOrderNo: targetOrderNo
+    });
+    await conn.query(
+      'UPDATE finished_goods_orders SET soChangeInfo = ?, lastEditedBy = ?, lastEditedAt = NOW() WHERE id = ?',
+      [JSON.stringify(soChangeLog), changedBy, targetSO.id]
+    );
+
+    await conn.commit();
+    res.json({
+      success: true,
+      workOrderId: targetWO.id,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      salesOrderNo: targetOrderNo,
+      previousSalesOrderNo
+    });
+  } catch (error: any) {
+    await conn.rollback();
+    console.error('Error assigning work order to sales order:', error);
+    res.status(500).json({ error: error.message || 'Internal Server Error' });
+  } finally {
+    conn.release();
+  }
+});
+
 // ==========================================
 // MULTI-BILL VENDOR SETTLEMENT (AP KNOCK-OFF / CONSOLIDATED PAYMENT)
 // ==========================================
@@ -14743,6 +15253,108 @@ app.post('/api/finance/payables/settle', async (req, res) => {
     await conn.rollback();
     console.error('Vendor settlement error:', error);
     res.status(500).json({ error: error.message || 'Failed to settle vendor bills' });
+  } finally {
+    conn.release();
+  }
+});
+
+// ASSIGN / REASSIGN WORK ORDER TO A SALES ORDER (DETACHING FROM PREVIOUS SO)
+app.post('/api/finished-goods-orders/:id/assign-work-order', async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    const rawSoId = decodeURIComponent(req.params.id || '').trim();
+    const rawWoNo = String(req.body.workOrderNo || req.body.woNo || '').trim().replace(/\s+/g, '');
+    const changedBy = String(req.body.changedBy || 'Admin').trim();
+
+    if (!rawWoNo) {
+      return res.status(400).json({ error: 'Work Order number is required.' });
+    }
+
+    // 1. Find target Sales Order
+    const [soRows]: any = await conn.query(
+      'SELECT * FROM finished_goods_orders WHERE id = ? OR orderNo = ? LIMIT 1',
+      [rawSoId, rawSoId]
+    );
+    if (!soRows || soRows.length === 0) {
+      return res.status(404).json({ error: 'Target Sales Order not found.' });
+    }
+    const targetSO = soRows[0];
+    const targetOrderNo = targetSO.orderNo || targetSO.id;
+
+    // 2. Find target Work Order (exact or case-insensitive match on id or orderNo)
+    const [woRows]: any = await conn.query(
+      'SELECT * FROM work_orders WHERE UPPER(id) = UPPER(?) OR UPPER(orderNo) = UPPER(?) LIMIT 1',
+      [rawWoNo, rawWoNo]
+    );
+    if (!woRows || woRows.length === 0) {
+      return res.status(404).json({ error: `Work Order "${rawWoNo}" not found.` });
+    }
+    const targetWO = woRows[0];
+    const previousSalesOrderNo = targetWO.salesOrderNo || null;
+
+    await conn.beginTransaction();
+
+    // 3. Detach any other Work Order currently assigned to this target Sales Order
+    await conn.query(
+      'UPDATE work_orders SET salesOrderNo = NULL, quoteId = NULL, updatedAt = NOW() WHERE salesOrderNo = ? AND id != ?',
+      [targetOrderNo, targetWO.id]
+    );
+
+    // 4. Reassign the target Work Order to the target Sales Order (detaching it from its previous SO)
+    const newCustomer = targetSO.customerCompany || targetSO.customerName || targetWO.customer;
+    const newCompany = targetSO.customerCompany || targetSO.customerName || targetWO.customerCompany;
+    const newPo = targetSO.customerPoNo || targetWO.customerPoNo || null;
+
+    await conn.query(
+      `UPDATE work_orders
+       SET salesOrderNo = ?, quoteId = ?, customerId = ?, customer = ?, customerCompany = ?, customerPoNo = ?, updatedAt = NOW()
+       WHERE id = ?`,
+      [
+        targetOrderNo,
+        targetSO.quoteId || null,
+        targetSO.customerId || targetWO.customerId || null,
+        newCustomer,
+        newCompany,
+        newPo,
+        targetWO.id
+      ]
+    );
+
+    // 5. Record audit log in soChangeInfo on target SO
+    let soChangeLog: any[] = [];
+    if (targetSO.soChangeInfo) {
+      try {
+        soChangeLog = typeof targetSO.soChangeInfo === 'string' ? JSON.parse(targetSO.soChangeInfo) : targetSO.soChangeInfo;
+        if (!Array.isArray(soChangeLog)) soChangeLog = [];
+      } catch {
+        soChangeLog = [];
+      }
+    }
+    soChangeLog.push({
+      action: 'ASSIGN_WORK_ORDER',
+      timestamp: new Date().toISOString(),
+      user: changedBy,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      previousSalesOrderNo,
+      newSalesOrderNo: targetOrderNo
+    });
+    await conn.query(
+      'UPDATE finished_goods_orders SET soChangeInfo = ?, lastEditedBy = ?, lastEditedAt = NOW() WHERE id = ?',
+      [JSON.stringify(soChangeLog), changedBy, targetSO.id]
+    );
+
+    await conn.commit();
+    res.json({
+      success: true,
+      workOrderId: targetWO.id,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      salesOrderNo: targetOrderNo,
+      previousSalesOrderNo
+    });
+  } catch (error: any) {
+    await conn.rollback();
+    console.error('Error assigning work order to sales order:', error);
+    res.status(500).json({ error: error.message || 'Internal Server Error' });
   } finally {
     conn.release();
   }
@@ -15045,6 +15657,108 @@ app.put('/api/finance/payment-vouchers/:id/reallocate', async (req, res) => {
     await conn.rollback();
     console.error('Reallocate vendor payment error:', error);
     res.status(500).json({ error: error.message || 'Failed to reallocate vendor payment' });
+  } finally {
+    conn.release();
+  }
+});
+
+// ASSIGN / REASSIGN WORK ORDER TO A SALES ORDER (DETACHING FROM PREVIOUS SO)
+app.post('/api/finished-goods-orders/:id/assign-work-order', async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    const rawSoId = decodeURIComponent(req.params.id || '').trim();
+    const rawWoNo = String(req.body.workOrderNo || req.body.woNo || '').trim().replace(/\s+/g, '');
+    const changedBy = String(req.body.changedBy || 'Admin').trim();
+
+    if (!rawWoNo) {
+      return res.status(400).json({ error: 'Work Order number is required.' });
+    }
+
+    // 1. Find target Sales Order
+    const [soRows]: any = await conn.query(
+      'SELECT * FROM finished_goods_orders WHERE id = ? OR orderNo = ? LIMIT 1',
+      [rawSoId, rawSoId]
+    );
+    if (!soRows || soRows.length === 0) {
+      return res.status(404).json({ error: 'Target Sales Order not found.' });
+    }
+    const targetSO = soRows[0];
+    const targetOrderNo = targetSO.orderNo || targetSO.id;
+
+    // 2. Find target Work Order (exact or case-insensitive match on id or orderNo)
+    const [woRows]: any = await conn.query(
+      'SELECT * FROM work_orders WHERE UPPER(id) = UPPER(?) OR UPPER(orderNo) = UPPER(?) LIMIT 1',
+      [rawWoNo, rawWoNo]
+    );
+    if (!woRows || woRows.length === 0) {
+      return res.status(404).json({ error: `Work Order "${rawWoNo}" not found.` });
+    }
+    const targetWO = woRows[0];
+    const previousSalesOrderNo = targetWO.salesOrderNo || null;
+
+    await conn.beginTransaction();
+
+    // 3. Detach any other Work Order currently assigned to this target Sales Order
+    await conn.query(
+      'UPDATE work_orders SET salesOrderNo = NULL, quoteId = NULL, updatedAt = NOW() WHERE salesOrderNo = ? AND id != ?',
+      [targetOrderNo, targetWO.id]
+    );
+
+    // 4. Reassign the target Work Order to the target Sales Order (detaching it from its previous SO)
+    const newCustomer = targetSO.customerCompany || targetSO.customerName || targetWO.customer;
+    const newCompany = targetSO.customerCompany || targetSO.customerName || targetWO.customerCompany;
+    const newPo = targetSO.customerPoNo || targetWO.customerPoNo || null;
+
+    await conn.query(
+      `UPDATE work_orders
+       SET salesOrderNo = ?, quoteId = ?, customerId = ?, customer = ?, customerCompany = ?, customerPoNo = ?, updatedAt = NOW()
+       WHERE id = ?`,
+      [
+        targetOrderNo,
+        targetSO.quoteId || null,
+        targetSO.customerId || targetWO.customerId || null,
+        newCustomer,
+        newCompany,
+        newPo,
+        targetWO.id
+      ]
+    );
+
+    // 5. Record audit log in soChangeInfo on target SO
+    let soChangeLog: any[] = [];
+    if (targetSO.soChangeInfo) {
+      try {
+        soChangeLog = typeof targetSO.soChangeInfo === 'string' ? JSON.parse(targetSO.soChangeInfo) : targetSO.soChangeInfo;
+        if (!Array.isArray(soChangeLog)) soChangeLog = [];
+      } catch {
+        soChangeLog = [];
+      }
+    }
+    soChangeLog.push({
+      action: 'ASSIGN_WORK_ORDER',
+      timestamp: new Date().toISOString(),
+      user: changedBy,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      previousSalesOrderNo,
+      newSalesOrderNo: targetOrderNo
+    });
+    await conn.query(
+      'UPDATE finished_goods_orders SET soChangeInfo = ?, lastEditedBy = ?, lastEditedAt = NOW() WHERE id = ?',
+      [JSON.stringify(soChangeLog), changedBy, targetSO.id]
+    );
+
+    await conn.commit();
+    res.json({
+      success: true,
+      workOrderId: targetWO.id,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      salesOrderNo: targetOrderNo,
+      previousSalesOrderNo
+    });
+  } catch (error: any) {
+    await conn.rollback();
+    console.error('Error assigning work order to sales order:', error);
+    res.status(500).json({ error: error.message || 'Internal Server Error' });
   } finally {
     conn.release();
   }
@@ -15471,6 +16185,108 @@ app.post('/api/finance/recalculate-balances', async (req, res) => {
     await conn.rollback();
     console.error('Error recalculating balances:', error);
     res.status(500).json({ error: error.message });
+  } finally {
+    conn.release();
+  }
+});
+
+// ASSIGN / REASSIGN WORK ORDER TO A SALES ORDER (DETACHING FROM PREVIOUS SO)
+app.post('/api/finished-goods-orders/:id/assign-work-order', async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    const rawSoId = decodeURIComponent(req.params.id || '').trim();
+    const rawWoNo = String(req.body.workOrderNo || req.body.woNo || '').trim().replace(/\s+/g, '');
+    const changedBy = String(req.body.changedBy || 'Admin').trim();
+
+    if (!rawWoNo) {
+      return res.status(400).json({ error: 'Work Order number is required.' });
+    }
+
+    // 1. Find target Sales Order
+    const [soRows]: any = await conn.query(
+      'SELECT * FROM finished_goods_orders WHERE id = ? OR orderNo = ? LIMIT 1',
+      [rawSoId, rawSoId]
+    );
+    if (!soRows || soRows.length === 0) {
+      return res.status(404).json({ error: 'Target Sales Order not found.' });
+    }
+    const targetSO = soRows[0];
+    const targetOrderNo = targetSO.orderNo || targetSO.id;
+
+    // 2. Find target Work Order (exact or case-insensitive match on id or orderNo)
+    const [woRows]: any = await conn.query(
+      'SELECT * FROM work_orders WHERE UPPER(id) = UPPER(?) OR UPPER(orderNo) = UPPER(?) LIMIT 1',
+      [rawWoNo, rawWoNo]
+    );
+    if (!woRows || woRows.length === 0) {
+      return res.status(404).json({ error: `Work Order "${rawWoNo}" not found.` });
+    }
+    const targetWO = woRows[0];
+    const previousSalesOrderNo = targetWO.salesOrderNo || null;
+
+    await conn.beginTransaction();
+
+    // 3. Detach any other Work Order currently assigned to this target Sales Order
+    await conn.query(
+      'UPDATE work_orders SET salesOrderNo = NULL, quoteId = NULL, updatedAt = NOW() WHERE salesOrderNo = ? AND id != ?',
+      [targetOrderNo, targetWO.id]
+    );
+
+    // 4. Reassign the target Work Order to the target Sales Order (detaching it from its previous SO)
+    const newCustomer = targetSO.customerCompany || targetSO.customerName || targetWO.customer;
+    const newCompany = targetSO.customerCompany || targetSO.customerName || targetWO.customerCompany;
+    const newPo = targetSO.customerPoNo || targetWO.customerPoNo || null;
+
+    await conn.query(
+      `UPDATE work_orders
+       SET salesOrderNo = ?, quoteId = ?, customerId = ?, customer = ?, customerCompany = ?, customerPoNo = ?, updatedAt = NOW()
+       WHERE id = ?`,
+      [
+        targetOrderNo,
+        targetSO.quoteId || null,
+        targetSO.customerId || targetWO.customerId || null,
+        newCustomer,
+        newCompany,
+        newPo,
+        targetWO.id
+      ]
+    );
+
+    // 5. Record audit log in soChangeInfo on target SO
+    let soChangeLog: any[] = [];
+    if (targetSO.soChangeInfo) {
+      try {
+        soChangeLog = typeof targetSO.soChangeInfo === 'string' ? JSON.parse(targetSO.soChangeInfo) : targetSO.soChangeInfo;
+        if (!Array.isArray(soChangeLog)) soChangeLog = [];
+      } catch {
+        soChangeLog = [];
+      }
+    }
+    soChangeLog.push({
+      action: 'ASSIGN_WORK_ORDER',
+      timestamp: new Date().toISOString(),
+      user: changedBy,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      previousSalesOrderNo,
+      newSalesOrderNo: targetOrderNo
+    });
+    await conn.query(
+      'UPDATE finished_goods_orders SET soChangeInfo = ?, lastEditedBy = ?, lastEditedAt = NOW() WHERE id = ?',
+      [JSON.stringify(soChangeLog), changedBy, targetSO.id]
+    );
+
+    await conn.commit();
+    res.json({
+      success: true,
+      workOrderId: targetWO.id,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      salesOrderNo: targetOrderNo,
+      previousSalesOrderNo
+    });
+  } catch (error: any) {
+    await conn.rollback();
+    console.error('Error assigning work order to sales order:', error);
+    res.status(500).json({ error: error.message || 'Internal Server Error' });
   } finally {
     conn.release();
   }
@@ -15911,6 +16727,108 @@ app.delete('/api/finance/journals/:id', async (req, res) => {
   }
 });
 
+// ASSIGN / REASSIGN WORK ORDER TO A SALES ORDER (DETACHING FROM PREVIOUS SO)
+app.post('/api/finished-goods-orders/:id/assign-work-order', async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    const rawSoId = decodeURIComponent(req.params.id || '').trim();
+    const rawWoNo = String(req.body.workOrderNo || req.body.woNo || '').trim().replace(/\s+/g, '');
+    const changedBy = String(req.body.changedBy || 'Admin').trim();
+
+    if (!rawWoNo) {
+      return res.status(400).json({ error: 'Work Order number is required.' });
+    }
+
+    // 1. Find target Sales Order
+    const [soRows]: any = await conn.query(
+      'SELECT * FROM finished_goods_orders WHERE id = ? OR orderNo = ? LIMIT 1',
+      [rawSoId, rawSoId]
+    );
+    if (!soRows || soRows.length === 0) {
+      return res.status(404).json({ error: 'Target Sales Order not found.' });
+    }
+    const targetSO = soRows[0];
+    const targetOrderNo = targetSO.orderNo || targetSO.id;
+
+    // 2. Find target Work Order (exact or case-insensitive match on id or orderNo)
+    const [woRows]: any = await conn.query(
+      'SELECT * FROM work_orders WHERE UPPER(id) = UPPER(?) OR UPPER(orderNo) = UPPER(?) LIMIT 1',
+      [rawWoNo, rawWoNo]
+    );
+    if (!woRows || woRows.length === 0) {
+      return res.status(404).json({ error: `Work Order "${rawWoNo}" not found.` });
+    }
+    const targetWO = woRows[0];
+    const previousSalesOrderNo = targetWO.salesOrderNo || null;
+
+    await conn.beginTransaction();
+
+    // 3. Detach any other Work Order currently assigned to this target Sales Order
+    await conn.query(
+      'UPDATE work_orders SET salesOrderNo = NULL, quoteId = NULL, updatedAt = NOW() WHERE salesOrderNo = ? AND id != ?',
+      [targetOrderNo, targetWO.id]
+    );
+
+    // 4. Reassign the target Work Order to the target Sales Order (detaching it from its previous SO)
+    const newCustomer = targetSO.customerCompany || targetSO.customerName || targetWO.customer;
+    const newCompany = targetSO.customerCompany || targetSO.customerName || targetWO.customerCompany;
+    const newPo = targetSO.customerPoNo || targetWO.customerPoNo || null;
+
+    await conn.query(
+      `UPDATE work_orders
+       SET salesOrderNo = ?, quoteId = ?, customerId = ?, customer = ?, customerCompany = ?, customerPoNo = ?, updatedAt = NOW()
+       WHERE id = ?`,
+      [
+        targetOrderNo,
+        targetSO.quoteId || null,
+        targetSO.customerId || targetWO.customerId || null,
+        newCustomer,
+        newCompany,
+        newPo,
+        targetWO.id
+      ]
+    );
+
+    // 5. Record audit log in soChangeInfo on target SO
+    let soChangeLog: any[] = [];
+    if (targetSO.soChangeInfo) {
+      try {
+        soChangeLog = typeof targetSO.soChangeInfo === 'string' ? JSON.parse(targetSO.soChangeInfo) : targetSO.soChangeInfo;
+        if (!Array.isArray(soChangeLog)) soChangeLog = [];
+      } catch {
+        soChangeLog = [];
+      }
+    }
+    soChangeLog.push({
+      action: 'ASSIGN_WORK_ORDER',
+      timestamp: new Date().toISOString(),
+      user: changedBy,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      previousSalesOrderNo,
+      newSalesOrderNo: targetOrderNo
+    });
+    await conn.query(
+      'UPDATE finished_goods_orders SET soChangeInfo = ?, lastEditedBy = ?, lastEditedAt = NOW() WHERE id = ?',
+      [JSON.stringify(soChangeLog), changedBy, targetSO.id]
+    );
+
+    await conn.commit();
+    res.json({
+      success: true,
+      workOrderId: targetWO.id,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      salesOrderNo: targetOrderNo,
+      previousSalesOrderNo
+    });
+  } catch (error: any) {
+    await conn.rollback();
+    console.error('Error assigning work order to sales order:', error);
+    res.status(500).json({ error: error.message || 'Internal Server Error' });
+  } finally {
+    conn.release();
+  }
+});
+
 app.get('/api/finance/journals', async (req, res) => {
   try {
     const [entries]: any = await db.query('SELECT * FROM journal_entries ORDER BY date DESC, createdAt DESC');
@@ -16056,6 +16974,108 @@ app.put('/api/finance/journals/:id', async (req, res) => {
   }
 });
 
+// ASSIGN / REASSIGN WORK ORDER TO A SALES ORDER (DETACHING FROM PREVIOUS SO)
+app.post('/api/finished-goods-orders/:id/assign-work-order', async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    const rawSoId = decodeURIComponent(req.params.id || '').trim();
+    const rawWoNo = String(req.body.workOrderNo || req.body.woNo || '').trim().replace(/\s+/g, '');
+    const changedBy = String(req.body.changedBy || 'Admin').trim();
+
+    if (!rawWoNo) {
+      return res.status(400).json({ error: 'Work Order number is required.' });
+    }
+
+    // 1. Find target Sales Order
+    const [soRows]: any = await conn.query(
+      'SELECT * FROM finished_goods_orders WHERE id = ? OR orderNo = ? LIMIT 1',
+      [rawSoId, rawSoId]
+    );
+    if (!soRows || soRows.length === 0) {
+      return res.status(404).json({ error: 'Target Sales Order not found.' });
+    }
+    const targetSO = soRows[0];
+    const targetOrderNo = targetSO.orderNo || targetSO.id;
+
+    // 2. Find target Work Order (exact or case-insensitive match on id or orderNo)
+    const [woRows]: any = await conn.query(
+      'SELECT * FROM work_orders WHERE UPPER(id) = UPPER(?) OR UPPER(orderNo) = UPPER(?) LIMIT 1',
+      [rawWoNo, rawWoNo]
+    );
+    if (!woRows || woRows.length === 0) {
+      return res.status(404).json({ error: `Work Order "${rawWoNo}" not found.` });
+    }
+    const targetWO = woRows[0];
+    const previousSalesOrderNo = targetWO.salesOrderNo || null;
+
+    await conn.beginTransaction();
+
+    // 3. Detach any other Work Order currently assigned to this target Sales Order
+    await conn.query(
+      'UPDATE work_orders SET salesOrderNo = NULL, quoteId = NULL, updatedAt = NOW() WHERE salesOrderNo = ? AND id != ?',
+      [targetOrderNo, targetWO.id]
+    );
+
+    // 4. Reassign the target Work Order to the target Sales Order (detaching it from its previous SO)
+    const newCustomer = targetSO.customerCompany || targetSO.customerName || targetWO.customer;
+    const newCompany = targetSO.customerCompany || targetSO.customerName || targetWO.customerCompany;
+    const newPo = targetSO.customerPoNo || targetWO.customerPoNo || null;
+
+    await conn.query(
+      `UPDATE work_orders
+       SET salesOrderNo = ?, quoteId = ?, customerId = ?, customer = ?, customerCompany = ?, customerPoNo = ?, updatedAt = NOW()
+       WHERE id = ?`,
+      [
+        targetOrderNo,
+        targetSO.quoteId || null,
+        targetSO.customerId || targetWO.customerId || null,
+        newCustomer,
+        newCompany,
+        newPo,
+        targetWO.id
+      ]
+    );
+
+    // 5. Record audit log in soChangeInfo on target SO
+    let soChangeLog: any[] = [];
+    if (targetSO.soChangeInfo) {
+      try {
+        soChangeLog = typeof targetSO.soChangeInfo === 'string' ? JSON.parse(targetSO.soChangeInfo) : targetSO.soChangeInfo;
+        if (!Array.isArray(soChangeLog)) soChangeLog = [];
+      } catch {
+        soChangeLog = [];
+      }
+    }
+    soChangeLog.push({
+      action: 'ASSIGN_WORK_ORDER',
+      timestamp: new Date().toISOString(),
+      user: changedBy,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      previousSalesOrderNo,
+      newSalesOrderNo: targetOrderNo
+    });
+    await conn.query(
+      'UPDATE finished_goods_orders SET soChangeInfo = ?, lastEditedBy = ?, lastEditedAt = NOW() WHERE id = ?',
+      [JSON.stringify(soChangeLog), changedBy, targetSO.id]
+    );
+
+    await conn.commit();
+    res.json({
+      success: true,
+      workOrderId: targetWO.id,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      salesOrderNo: targetOrderNo,
+      previousSalesOrderNo
+    });
+  } catch (error: any) {
+    await conn.rollback();
+    console.error('Error assigning work order to sales order:', error);
+    res.status(500).json({ error: error.message || 'Internal Server Error' });
+  } finally {
+    conn.release();
+  }
+});
+
 app.post('/api/finance/journals', async (req, res) => {
   const conn = await db.getConnection();
   try {
@@ -16144,6 +17164,108 @@ app.post('/api/finance/journals', async (req, res) => {
     await conn.rollback();
     console.error('Error posting journal:', error);
     res.status(500).json({ error: error.message || 'Failed to post journal entry' }); 
+  } finally {
+    conn.release();
+  }
+});
+
+// ASSIGN / REASSIGN WORK ORDER TO A SALES ORDER (DETACHING FROM PREVIOUS SO)
+app.post('/api/finished-goods-orders/:id/assign-work-order', async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    const rawSoId = decodeURIComponent(req.params.id || '').trim();
+    const rawWoNo = String(req.body.workOrderNo || req.body.woNo || '').trim().replace(/\s+/g, '');
+    const changedBy = String(req.body.changedBy || 'Admin').trim();
+
+    if (!rawWoNo) {
+      return res.status(400).json({ error: 'Work Order number is required.' });
+    }
+
+    // 1. Find target Sales Order
+    const [soRows]: any = await conn.query(
+      'SELECT * FROM finished_goods_orders WHERE id = ? OR orderNo = ? LIMIT 1',
+      [rawSoId, rawSoId]
+    );
+    if (!soRows || soRows.length === 0) {
+      return res.status(404).json({ error: 'Target Sales Order not found.' });
+    }
+    const targetSO = soRows[0];
+    const targetOrderNo = targetSO.orderNo || targetSO.id;
+
+    // 2. Find target Work Order (exact or case-insensitive match on id or orderNo)
+    const [woRows]: any = await conn.query(
+      'SELECT * FROM work_orders WHERE UPPER(id) = UPPER(?) OR UPPER(orderNo) = UPPER(?) LIMIT 1',
+      [rawWoNo, rawWoNo]
+    );
+    if (!woRows || woRows.length === 0) {
+      return res.status(404).json({ error: `Work Order "${rawWoNo}" not found.` });
+    }
+    const targetWO = woRows[0];
+    const previousSalesOrderNo = targetWO.salesOrderNo || null;
+
+    await conn.beginTransaction();
+
+    // 3. Detach any other Work Order currently assigned to this target Sales Order
+    await conn.query(
+      'UPDATE work_orders SET salesOrderNo = NULL, quoteId = NULL, updatedAt = NOW() WHERE salesOrderNo = ? AND id != ?',
+      [targetOrderNo, targetWO.id]
+    );
+
+    // 4. Reassign the target Work Order to the target Sales Order (detaching it from its previous SO)
+    const newCustomer = targetSO.customerCompany || targetSO.customerName || targetWO.customer;
+    const newCompany = targetSO.customerCompany || targetSO.customerName || targetWO.customerCompany;
+    const newPo = targetSO.customerPoNo || targetWO.customerPoNo || null;
+
+    await conn.query(
+      `UPDATE work_orders
+       SET salesOrderNo = ?, quoteId = ?, customerId = ?, customer = ?, customerCompany = ?, customerPoNo = ?, updatedAt = NOW()
+       WHERE id = ?`,
+      [
+        targetOrderNo,
+        targetSO.quoteId || null,
+        targetSO.customerId || targetWO.customerId || null,
+        newCustomer,
+        newCompany,
+        newPo,
+        targetWO.id
+      ]
+    );
+
+    // 5. Record audit log in soChangeInfo on target SO
+    let soChangeLog: any[] = [];
+    if (targetSO.soChangeInfo) {
+      try {
+        soChangeLog = typeof targetSO.soChangeInfo === 'string' ? JSON.parse(targetSO.soChangeInfo) : targetSO.soChangeInfo;
+        if (!Array.isArray(soChangeLog)) soChangeLog = [];
+      } catch {
+        soChangeLog = [];
+      }
+    }
+    soChangeLog.push({
+      action: 'ASSIGN_WORK_ORDER',
+      timestamp: new Date().toISOString(),
+      user: changedBy,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      previousSalesOrderNo,
+      newSalesOrderNo: targetOrderNo
+    });
+    await conn.query(
+      'UPDATE finished_goods_orders SET soChangeInfo = ?, lastEditedBy = ?, lastEditedAt = NOW() WHERE id = ?',
+      [JSON.stringify(soChangeLog), changedBy, targetSO.id]
+    );
+
+    await conn.commit();
+    res.json({
+      success: true,
+      workOrderId: targetWO.id,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      salesOrderNo: targetOrderNo,
+      previousSalesOrderNo
+    });
+  } catch (error: any) {
+    await conn.rollback();
+    console.error('Error assigning work order to sales order:', error);
+    res.status(500).json({ error: error.message || 'Internal Server Error' });
   } finally {
     conn.release();
   }
@@ -16638,6 +17760,108 @@ app.post('/api/finance/cashbook', async (req, res) => {
   }
 });
 
+// ASSIGN / REASSIGN WORK ORDER TO A SALES ORDER (DETACHING FROM PREVIOUS SO)
+app.post('/api/finished-goods-orders/:id/assign-work-order', async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    const rawSoId = decodeURIComponent(req.params.id || '').trim();
+    const rawWoNo = String(req.body.workOrderNo || req.body.woNo || '').trim().replace(/\s+/g, '');
+    const changedBy = String(req.body.changedBy || 'Admin').trim();
+
+    if (!rawWoNo) {
+      return res.status(400).json({ error: 'Work Order number is required.' });
+    }
+
+    // 1. Find target Sales Order
+    const [soRows]: any = await conn.query(
+      'SELECT * FROM finished_goods_orders WHERE id = ? OR orderNo = ? LIMIT 1',
+      [rawSoId, rawSoId]
+    );
+    if (!soRows || soRows.length === 0) {
+      return res.status(404).json({ error: 'Target Sales Order not found.' });
+    }
+    const targetSO = soRows[0];
+    const targetOrderNo = targetSO.orderNo || targetSO.id;
+
+    // 2. Find target Work Order (exact or case-insensitive match on id or orderNo)
+    const [woRows]: any = await conn.query(
+      'SELECT * FROM work_orders WHERE UPPER(id) = UPPER(?) OR UPPER(orderNo) = UPPER(?) LIMIT 1',
+      [rawWoNo, rawWoNo]
+    );
+    if (!woRows || woRows.length === 0) {
+      return res.status(404).json({ error: `Work Order "${rawWoNo}" not found.` });
+    }
+    const targetWO = woRows[0];
+    const previousSalesOrderNo = targetWO.salesOrderNo || null;
+
+    await conn.beginTransaction();
+
+    // 3. Detach any other Work Order currently assigned to this target Sales Order
+    await conn.query(
+      'UPDATE work_orders SET salesOrderNo = NULL, quoteId = NULL, updatedAt = NOW() WHERE salesOrderNo = ? AND id != ?',
+      [targetOrderNo, targetWO.id]
+    );
+
+    // 4. Reassign the target Work Order to the target Sales Order (detaching it from its previous SO)
+    const newCustomer = targetSO.customerCompany || targetSO.customerName || targetWO.customer;
+    const newCompany = targetSO.customerCompany || targetSO.customerName || targetWO.customerCompany;
+    const newPo = targetSO.customerPoNo || targetWO.customerPoNo || null;
+
+    await conn.query(
+      `UPDATE work_orders
+       SET salesOrderNo = ?, quoteId = ?, customerId = ?, customer = ?, customerCompany = ?, customerPoNo = ?, updatedAt = NOW()
+       WHERE id = ?`,
+      [
+        targetOrderNo,
+        targetSO.quoteId || null,
+        targetSO.customerId || targetWO.customerId || null,
+        newCustomer,
+        newCompany,
+        newPo,
+        targetWO.id
+      ]
+    );
+
+    // 5. Record audit log in soChangeInfo on target SO
+    let soChangeLog: any[] = [];
+    if (targetSO.soChangeInfo) {
+      try {
+        soChangeLog = typeof targetSO.soChangeInfo === 'string' ? JSON.parse(targetSO.soChangeInfo) : targetSO.soChangeInfo;
+        if (!Array.isArray(soChangeLog)) soChangeLog = [];
+      } catch {
+        soChangeLog = [];
+      }
+    }
+    soChangeLog.push({
+      action: 'ASSIGN_WORK_ORDER',
+      timestamp: new Date().toISOString(),
+      user: changedBy,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      previousSalesOrderNo,
+      newSalesOrderNo: targetOrderNo
+    });
+    await conn.query(
+      'UPDATE finished_goods_orders SET soChangeInfo = ?, lastEditedBy = ?, lastEditedAt = NOW() WHERE id = ?',
+      [JSON.stringify(soChangeLog), changedBy, targetSO.id]
+    );
+
+    await conn.commit();
+    res.json({
+      success: true,
+      workOrderId: targetWO.id,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      salesOrderNo: targetOrderNo,
+      previousSalesOrderNo
+    });
+  } catch (error: any) {
+    await conn.rollback();
+    console.error('Error assigning work order to sales order:', error);
+    res.status(500).json({ error: error.message || 'Internal Server Error' });
+  } finally {
+    conn.release();
+  }
+});
+
 app.get('/api/finance/cashbook/pending', async (req, res) => {
   try {
     const [rows]: any = await db.query(
@@ -16793,6 +18017,108 @@ app.post('/api/finance/cashbook/:id/approve', async (req, res) => {
   }
 });
 
+// ASSIGN / REASSIGN WORK ORDER TO A SALES ORDER (DETACHING FROM PREVIOUS SO)
+app.post('/api/finished-goods-orders/:id/assign-work-order', async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    const rawSoId = decodeURIComponent(req.params.id || '').trim();
+    const rawWoNo = String(req.body.workOrderNo || req.body.woNo || '').trim().replace(/\s+/g, '');
+    const changedBy = String(req.body.changedBy || 'Admin').trim();
+
+    if (!rawWoNo) {
+      return res.status(400).json({ error: 'Work Order number is required.' });
+    }
+
+    // 1. Find target Sales Order
+    const [soRows]: any = await conn.query(
+      'SELECT * FROM finished_goods_orders WHERE id = ? OR orderNo = ? LIMIT 1',
+      [rawSoId, rawSoId]
+    );
+    if (!soRows || soRows.length === 0) {
+      return res.status(404).json({ error: 'Target Sales Order not found.' });
+    }
+    const targetSO = soRows[0];
+    const targetOrderNo = targetSO.orderNo || targetSO.id;
+
+    // 2. Find target Work Order (exact or case-insensitive match on id or orderNo)
+    const [woRows]: any = await conn.query(
+      'SELECT * FROM work_orders WHERE UPPER(id) = UPPER(?) OR UPPER(orderNo) = UPPER(?) LIMIT 1',
+      [rawWoNo, rawWoNo]
+    );
+    if (!woRows || woRows.length === 0) {
+      return res.status(404).json({ error: `Work Order "${rawWoNo}" not found.` });
+    }
+    const targetWO = woRows[0];
+    const previousSalesOrderNo = targetWO.salesOrderNo || null;
+
+    await conn.beginTransaction();
+
+    // 3. Detach any other Work Order currently assigned to this target Sales Order
+    await conn.query(
+      'UPDATE work_orders SET salesOrderNo = NULL, quoteId = NULL, updatedAt = NOW() WHERE salesOrderNo = ? AND id != ?',
+      [targetOrderNo, targetWO.id]
+    );
+
+    // 4. Reassign the target Work Order to the target Sales Order (detaching it from its previous SO)
+    const newCustomer = targetSO.customerCompany || targetSO.customerName || targetWO.customer;
+    const newCompany = targetSO.customerCompany || targetSO.customerName || targetWO.customerCompany;
+    const newPo = targetSO.customerPoNo || targetWO.customerPoNo || null;
+
+    await conn.query(
+      `UPDATE work_orders
+       SET salesOrderNo = ?, quoteId = ?, customerId = ?, customer = ?, customerCompany = ?, customerPoNo = ?, updatedAt = NOW()
+       WHERE id = ?`,
+      [
+        targetOrderNo,
+        targetSO.quoteId || null,
+        targetSO.customerId || targetWO.customerId || null,
+        newCustomer,
+        newCompany,
+        newPo,
+        targetWO.id
+      ]
+    );
+
+    // 5. Record audit log in soChangeInfo on target SO
+    let soChangeLog: any[] = [];
+    if (targetSO.soChangeInfo) {
+      try {
+        soChangeLog = typeof targetSO.soChangeInfo === 'string' ? JSON.parse(targetSO.soChangeInfo) : targetSO.soChangeInfo;
+        if (!Array.isArray(soChangeLog)) soChangeLog = [];
+      } catch {
+        soChangeLog = [];
+      }
+    }
+    soChangeLog.push({
+      action: 'ASSIGN_WORK_ORDER',
+      timestamp: new Date().toISOString(),
+      user: changedBy,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      previousSalesOrderNo,
+      newSalesOrderNo: targetOrderNo
+    });
+    await conn.query(
+      'UPDATE finished_goods_orders SET soChangeInfo = ?, lastEditedBy = ?, lastEditedAt = NOW() WHERE id = ?',
+      [JSON.stringify(soChangeLog), changedBy, targetSO.id]
+    );
+
+    await conn.commit();
+    res.json({
+      success: true,
+      workOrderId: targetWO.id,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      salesOrderNo: targetOrderNo,
+      previousSalesOrderNo
+    });
+  } catch (error: any) {
+    await conn.rollback();
+    console.error('Error assigning work order to sales order:', error);
+    res.status(500).json({ error: error.message || 'Internal Server Error' });
+  } finally {
+    conn.release();
+  }
+});
+
 app.post('/api/finance/cashbook/:id/reject', async (req, res) => {
   const conn = await db.getConnection();
   try {
@@ -16821,6 +18147,108 @@ app.post('/api/finance/cashbook/:id/reject', async (req, res) => {
   } catch (error: any) {
     console.error('Error rejecting cashbook entry:', error);
     res.status(500).json({ error: error.message || 'Failed to reject cashbook entry' });
+  } finally {
+    conn.release();
+  }
+});
+
+// ASSIGN / REASSIGN WORK ORDER TO A SALES ORDER (DETACHING FROM PREVIOUS SO)
+app.post('/api/finished-goods-orders/:id/assign-work-order', async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    const rawSoId = decodeURIComponent(req.params.id || '').trim();
+    const rawWoNo = String(req.body.workOrderNo || req.body.woNo || '').trim().replace(/\s+/g, '');
+    const changedBy = String(req.body.changedBy || 'Admin').trim();
+
+    if (!rawWoNo) {
+      return res.status(400).json({ error: 'Work Order number is required.' });
+    }
+
+    // 1. Find target Sales Order
+    const [soRows]: any = await conn.query(
+      'SELECT * FROM finished_goods_orders WHERE id = ? OR orderNo = ? LIMIT 1',
+      [rawSoId, rawSoId]
+    );
+    if (!soRows || soRows.length === 0) {
+      return res.status(404).json({ error: 'Target Sales Order not found.' });
+    }
+    const targetSO = soRows[0];
+    const targetOrderNo = targetSO.orderNo || targetSO.id;
+
+    // 2. Find target Work Order (exact or case-insensitive match on id or orderNo)
+    const [woRows]: any = await conn.query(
+      'SELECT * FROM work_orders WHERE UPPER(id) = UPPER(?) OR UPPER(orderNo) = UPPER(?) LIMIT 1',
+      [rawWoNo, rawWoNo]
+    );
+    if (!woRows || woRows.length === 0) {
+      return res.status(404).json({ error: `Work Order "${rawWoNo}" not found.` });
+    }
+    const targetWO = woRows[0];
+    const previousSalesOrderNo = targetWO.salesOrderNo || null;
+
+    await conn.beginTransaction();
+
+    // 3. Detach any other Work Order currently assigned to this target Sales Order
+    await conn.query(
+      'UPDATE work_orders SET salesOrderNo = NULL, quoteId = NULL, updatedAt = NOW() WHERE salesOrderNo = ? AND id != ?',
+      [targetOrderNo, targetWO.id]
+    );
+
+    // 4. Reassign the target Work Order to the target Sales Order (detaching it from its previous SO)
+    const newCustomer = targetSO.customerCompany || targetSO.customerName || targetWO.customer;
+    const newCompany = targetSO.customerCompany || targetSO.customerName || targetWO.customerCompany;
+    const newPo = targetSO.customerPoNo || targetWO.customerPoNo || null;
+
+    await conn.query(
+      `UPDATE work_orders
+       SET salesOrderNo = ?, quoteId = ?, customerId = ?, customer = ?, customerCompany = ?, customerPoNo = ?, updatedAt = NOW()
+       WHERE id = ?`,
+      [
+        targetOrderNo,
+        targetSO.quoteId || null,
+        targetSO.customerId || targetWO.customerId || null,
+        newCustomer,
+        newCompany,
+        newPo,
+        targetWO.id
+      ]
+    );
+
+    // 5. Record audit log in soChangeInfo on target SO
+    let soChangeLog: any[] = [];
+    if (targetSO.soChangeInfo) {
+      try {
+        soChangeLog = typeof targetSO.soChangeInfo === 'string' ? JSON.parse(targetSO.soChangeInfo) : targetSO.soChangeInfo;
+        if (!Array.isArray(soChangeLog)) soChangeLog = [];
+      } catch {
+        soChangeLog = [];
+      }
+    }
+    soChangeLog.push({
+      action: 'ASSIGN_WORK_ORDER',
+      timestamp: new Date().toISOString(),
+      user: changedBy,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      previousSalesOrderNo,
+      newSalesOrderNo: targetOrderNo
+    });
+    await conn.query(
+      'UPDATE finished_goods_orders SET soChangeInfo = ?, lastEditedBy = ?, lastEditedAt = NOW() WHERE id = ?',
+      [JSON.stringify(soChangeLog), changedBy, targetSO.id]
+    );
+
+    await conn.commit();
+    res.json({
+      success: true,
+      workOrderId: targetWO.id,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      salesOrderNo: targetOrderNo,
+      previousSalesOrderNo
+    });
+  } catch (error: any) {
+    await conn.rollback();
+    console.error('Error assigning work order to sales order:', error);
+    res.status(500).json({ error: error.message || 'Internal Server Error' });
   } finally {
     conn.release();
   }
@@ -16999,6 +18427,108 @@ app.put('/api/finance/cashbook/:id', async (req, res) => {
   }
 });
 
+// ASSIGN / REASSIGN WORK ORDER TO A SALES ORDER (DETACHING FROM PREVIOUS SO)
+app.post('/api/finished-goods-orders/:id/assign-work-order', async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    const rawSoId = decodeURIComponent(req.params.id || '').trim();
+    const rawWoNo = String(req.body.workOrderNo || req.body.woNo || '').trim().replace(/\s+/g, '');
+    const changedBy = String(req.body.changedBy || 'Admin').trim();
+
+    if (!rawWoNo) {
+      return res.status(400).json({ error: 'Work Order number is required.' });
+    }
+
+    // 1. Find target Sales Order
+    const [soRows]: any = await conn.query(
+      'SELECT * FROM finished_goods_orders WHERE id = ? OR orderNo = ? LIMIT 1',
+      [rawSoId, rawSoId]
+    );
+    if (!soRows || soRows.length === 0) {
+      return res.status(404).json({ error: 'Target Sales Order not found.' });
+    }
+    const targetSO = soRows[0];
+    const targetOrderNo = targetSO.orderNo || targetSO.id;
+
+    // 2. Find target Work Order (exact or case-insensitive match on id or orderNo)
+    const [woRows]: any = await conn.query(
+      'SELECT * FROM work_orders WHERE UPPER(id) = UPPER(?) OR UPPER(orderNo) = UPPER(?) LIMIT 1',
+      [rawWoNo, rawWoNo]
+    );
+    if (!woRows || woRows.length === 0) {
+      return res.status(404).json({ error: `Work Order "${rawWoNo}" not found.` });
+    }
+    const targetWO = woRows[0];
+    const previousSalesOrderNo = targetWO.salesOrderNo || null;
+
+    await conn.beginTransaction();
+
+    // 3. Detach any other Work Order currently assigned to this target Sales Order
+    await conn.query(
+      'UPDATE work_orders SET salesOrderNo = NULL, quoteId = NULL, updatedAt = NOW() WHERE salesOrderNo = ? AND id != ?',
+      [targetOrderNo, targetWO.id]
+    );
+
+    // 4. Reassign the target Work Order to the target Sales Order (detaching it from its previous SO)
+    const newCustomer = targetSO.customerCompany || targetSO.customerName || targetWO.customer;
+    const newCompany = targetSO.customerCompany || targetSO.customerName || targetWO.customerCompany;
+    const newPo = targetSO.customerPoNo || targetWO.customerPoNo || null;
+
+    await conn.query(
+      `UPDATE work_orders
+       SET salesOrderNo = ?, quoteId = ?, customerId = ?, customer = ?, customerCompany = ?, customerPoNo = ?, updatedAt = NOW()
+       WHERE id = ?`,
+      [
+        targetOrderNo,
+        targetSO.quoteId || null,
+        targetSO.customerId || targetWO.customerId || null,
+        newCustomer,
+        newCompany,
+        newPo,
+        targetWO.id
+      ]
+    );
+
+    // 5. Record audit log in soChangeInfo on target SO
+    let soChangeLog: any[] = [];
+    if (targetSO.soChangeInfo) {
+      try {
+        soChangeLog = typeof targetSO.soChangeInfo === 'string' ? JSON.parse(targetSO.soChangeInfo) : targetSO.soChangeInfo;
+        if (!Array.isArray(soChangeLog)) soChangeLog = [];
+      } catch {
+        soChangeLog = [];
+      }
+    }
+    soChangeLog.push({
+      action: 'ASSIGN_WORK_ORDER',
+      timestamp: new Date().toISOString(),
+      user: changedBy,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      previousSalesOrderNo,
+      newSalesOrderNo: targetOrderNo
+    });
+    await conn.query(
+      'UPDATE finished_goods_orders SET soChangeInfo = ?, lastEditedBy = ?, lastEditedAt = NOW() WHERE id = ?',
+      [JSON.stringify(soChangeLog), changedBy, targetSO.id]
+    );
+
+    await conn.commit();
+    res.json({
+      success: true,
+      workOrderId: targetWO.id,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      salesOrderNo: targetOrderNo,
+      previousSalesOrderNo
+    });
+  } catch (error: any) {
+    await conn.rollback();
+    console.error('Error assigning work order to sales order:', error);
+    res.status(500).json({ error: error.message || 'Internal Server Error' });
+  } finally {
+    conn.release();
+  }
+});
+
 app.delete('/api/finance/cashbook/:id', async (req, res) => {
   const conn = await db.getConnection();
   try {
@@ -17043,6 +18573,108 @@ app.delete('/api/finance/cashbook/:id', async (req, res) => {
     await conn.rollback();
     console.error('Error deleting cashbook entry:', error);
     res.status(500).json({ error: error.message || 'Failed to delete cashbook entry' });
+  } finally {
+    conn.release();
+  }
+});
+
+// ASSIGN / REASSIGN WORK ORDER TO A SALES ORDER (DETACHING FROM PREVIOUS SO)
+app.post('/api/finished-goods-orders/:id/assign-work-order', async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    const rawSoId = decodeURIComponent(req.params.id || '').trim();
+    const rawWoNo = String(req.body.workOrderNo || req.body.woNo || '').trim().replace(/\s+/g, '');
+    const changedBy = String(req.body.changedBy || 'Admin').trim();
+
+    if (!rawWoNo) {
+      return res.status(400).json({ error: 'Work Order number is required.' });
+    }
+
+    // 1. Find target Sales Order
+    const [soRows]: any = await conn.query(
+      'SELECT * FROM finished_goods_orders WHERE id = ? OR orderNo = ? LIMIT 1',
+      [rawSoId, rawSoId]
+    );
+    if (!soRows || soRows.length === 0) {
+      return res.status(404).json({ error: 'Target Sales Order not found.' });
+    }
+    const targetSO = soRows[0];
+    const targetOrderNo = targetSO.orderNo || targetSO.id;
+
+    // 2. Find target Work Order (exact or case-insensitive match on id or orderNo)
+    const [woRows]: any = await conn.query(
+      'SELECT * FROM work_orders WHERE UPPER(id) = UPPER(?) OR UPPER(orderNo) = UPPER(?) LIMIT 1',
+      [rawWoNo, rawWoNo]
+    );
+    if (!woRows || woRows.length === 0) {
+      return res.status(404).json({ error: `Work Order "${rawWoNo}" not found.` });
+    }
+    const targetWO = woRows[0];
+    const previousSalesOrderNo = targetWO.salesOrderNo || null;
+
+    await conn.beginTransaction();
+
+    // 3. Detach any other Work Order currently assigned to this target Sales Order
+    await conn.query(
+      'UPDATE work_orders SET salesOrderNo = NULL, quoteId = NULL, updatedAt = NOW() WHERE salesOrderNo = ? AND id != ?',
+      [targetOrderNo, targetWO.id]
+    );
+
+    // 4. Reassign the target Work Order to the target Sales Order (detaching it from its previous SO)
+    const newCustomer = targetSO.customerCompany || targetSO.customerName || targetWO.customer;
+    const newCompany = targetSO.customerCompany || targetSO.customerName || targetWO.customerCompany;
+    const newPo = targetSO.customerPoNo || targetWO.customerPoNo || null;
+
+    await conn.query(
+      `UPDATE work_orders
+       SET salesOrderNo = ?, quoteId = ?, customerId = ?, customer = ?, customerCompany = ?, customerPoNo = ?, updatedAt = NOW()
+       WHERE id = ?`,
+      [
+        targetOrderNo,
+        targetSO.quoteId || null,
+        targetSO.customerId || targetWO.customerId || null,
+        newCustomer,
+        newCompany,
+        newPo,
+        targetWO.id
+      ]
+    );
+
+    // 5. Record audit log in soChangeInfo on target SO
+    let soChangeLog: any[] = [];
+    if (targetSO.soChangeInfo) {
+      try {
+        soChangeLog = typeof targetSO.soChangeInfo === 'string' ? JSON.parse(targetSO.soChangeInfo) : targetSO.soChangeInfo;
+        if (!Array.isArray(soChangeLog)) soChangeLog = [];
+      } catch {
+        soChangeLog = [];
+      }
+    }
+    soChangeLog.push({
+      action: 'ASSIGN_WORK_ORDER',
+      timestamp: new Date().toISOString(),
+      user: changedBy,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      previousSalesOrderNo,
+      newSalesOrderNo: targetOrderNo
+    });
+    await conn.query(
+      'UPDATE finished_goods_orders SET soChangeInfo = ?, lastEditedBy = ?, lastEditedAt = NOW() WHERE id = ?',
+      [JSON.stringify(soChangeLog), changedBy, targetSO.id]
+    );
+
+    await conn.commit();
+    res.json({
+      success: true,
+      workOrderId: targetWO.id,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      salesOrderNo: targetOrderNo,
+      previousSalesOrderNo
+    });
+  } catch (error: any) {
+    await conn.rollback();
+    console.error('Error assigning work order to sales order:', error);
+    res.status(500).json({ error: error.message || 'Internal Server Error' });
   } finally {
     conn.release();
   }
@@ -17142,6 +18774,108 @@ app.post('/api/finance/cashbook/set-float', async (req, res) => {
   } catch (err: any) {
     await conn.rollback();
     res.status(500).json({ error: err.message || 'Failed to set float' });
+  } finally {
+    conn.release();
+  }
+});
+
+// ASSIGN / REASSIGN WORK ORDER TO A SALES ORDER (DETACHING FROM PREVIOUS SO)
+app.post('/api/finished-goods-orders/:id/assign-work-order', async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    const rawSoId = decodeURIComponent(req.params.id || '').trim();
+    const rawWoNo = String(req.body.workOrderNo || req.body.woNo || '').trim().replace(/\s+/g, '');
+    const changedBy = String(req.body.changedBy || 'Admin').trim();
+
+    if (!rawWoNo) {
+      return res.status(400).json({ error: 'Work Order number is required.' });
+    }
+
+    // 1. Find target Sales Order
+    const [soRows]: any = await conn.query(
+      'SELECT * FROM finished_goods_orders WHERE id = ? OR orderNo = ? LIMIT 1',
+      [rawSoId, rawSoId]
+    );
+    if (!soRows || soRows.length === 0) {
+      return res.status(404).json({ error: 'Target Sales Order not found.' });
+    }
+    const targetSO = soRows[0];
+    const targetOrderNo = targetSO.orderNo || targetSO.id;
+
+    // 2. Find target Work Order (exact or case-insensitive match on id or orderNo)
+    const [woRows]: any = await conn.query(
+      'SELECT * FROM work_orders WHERE UPPER(id) = UPPER(?) OR UPPER(orderNo) = UPPER(?) LIMIT 1',
+      [rawWoNo, rawWoNo]
+    );
+    if (!woRows || woRows.length === 0) {
+      return res.status(404).json({ error: `Work Order "${rawWoNo}" not found.` });
+    }
+    const targetWO = woRows[0];
+    const previousSalesOrderNo = targetWO.salesOrderNo || null;
+
+    await conn.beginTransaction();
+
+    // 3. Detach any other Work Order currently assigned to this target Sales Order
+    await conn.query(
+      'UPDATE work_orders SET salesOrderNo = NULL, quoteId = NULL, updatedAt = NOW() WHERE salesOrderNo = ? AND id != ?',
+      [targetOrderNo, targetWO.id]
+    );
+
+    // 4. Reassign the target Work Order to the target Sales Order (detaching it from its previous SO)
+    const newCustomer = targetSO.customerCompany || targetSO.customerName || targetWO.customer;
+    const newCompany = targetSO.customerCompany || targetSO.customerName || targetWO.customerCompany;
+    const newPo = targetSO.customerPoNo || targetWO.customerPoNo || null;
+
+    await conn.query(
+      `UPDATE work_orders
+       SET salesOrderNo = ?, quoteId = ?, customerId = ?, customer = ?, customerCompany = ?, customerPoNo = ?, updatedAt = NOW()
+       WHERE id = ?`,
+      [
+        targetOrderNo,
+        targetSO.quoteId || null,
+        targetSO.customerId || targetWO.customerId || null,
+        newCustomer,
+        newCompany,
+        newPo,
+        targetWO.id
+      ]
+    );
+
+    // 5. Record audit log in soChangeInfo on target SO
+    let soChangeLog: any[] = [];
+    if (targetSO.soChangeInfo) {
+      try {
+        soChangeLog = typeof targetSO.soChangeInfo === 'string' ? JSON.parse(targetSO.soChangeInfo) : targetSO.soChangeInfo;
+        if (!Array.isArray(soChangeLog)) soChangeLog = [];
+      } catch {
+        soChangeLog = [];
+      }
+    }
+    soChangeLog.push({
+      action: 'ASSIGN_WORK_ORDER',
+      timestamp: new Date().toISOString(),
+      user: changedBy,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      previousSalesOrderNo,
+      newSalesOrderNo: targetOrderNo
+    });
+    await conn.query(
+      'UPDATE finished_goods_orders SET soChangeInfo = ?, lastEditedBy = ?, lastEditedAt = NOW() WHERE id = ?',
+      [JSON.stringify(soChangeLog), changedBy, targetSO.id]
+    );
+
+    await conn.commit();
+    res.json({
+      success: true,
+      workOrderId: targetWO.id,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      salesOrderNo: targetOrderNo,
+      previousSalesOrderNo
+    });
+  } catch (error: any) {
+    await conn.rollback();
+    console.error('Error assigning work order to sales order:', error);
+    res.status(500).json({ error: error.message || 'Internal Server Error' });
   } finally {
     conn.release();
   }
@@ -17874,6 +19608,108 @@ app.post('/api/finance/payment-vouchers', async (req, res) => {
   }
 });
 
+// ASSIGN / REASSIGN WORK ORDER TO A SALES ORDER (DETACHING FROM PREVIOUS SO)
+app.post('/api/finished-goods-orders/:id/assign-work-order', async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    const rawSoId = decodeURIComponent(req.params.id || '').trim();
+    const rawWoNo = String(req.body.workOrderNo || req.body.woNo || '').trim().replace(/\s+/g, '');
+    const changedBy = String(req.body.changedBy || 'Admin').trim();
+
+    if (!rawWoNo) {
+      return res.status(400).json({ error: 'Work Order number is required.' });
+    }
+
+    // 1. Find target Sales Order
+    const [soRows]: any = await conn.query(
+      'SELECT * FROM finished_goods_orders WHERE id = ? OR orderNo = ? LIMIT 1',
+      [rawSoId, rawSoId]
+    );
+    if (!soRows || soRows.length === 0) {
+      return res.status(404).json({ error: 'Target Sales Order not found.' });
+    }
+    const targetSO = soRows[0];
+    const targetOrderNo = targetSO.orderNo || targetSO.id;
+
+    // 2. Find target Work Order (exact or case-insensitive match on id or orderNo)
+    const [woRows]: any = await conn.query(
+      'SELECT * FROM work_orders WHERE UPPER(id) = UPPER(?) OR UPPER(orderNo) = UPPER(?) LIMIT 1',
+      [rawWoNo, rawWoNo]
+    );
+    if (!woRows || woRows.length === 0) {
+      return res.status(404).json({ error: `Work Order "${rawWoNo}" not found.` });
+    }
+    const targetWO = woRows[0];
+    const previousSalesOrderNo = targetWO.salesOrderNo || null;
+
+    await conn.beginTransaction();
+
+    // 3. Detach any other Work Order currently assigned to this target Sales Order
+    await conn.query(
+      'UPDATE work_orders SET salesOrderNo = NULL, quoteId = NULL, updatedAt = NOW() WHERE salesOrderNo = ? AND id != ?',
+      [targetOrderNo, targetWO.id]
+    );
+
+    // 4. Reassign the target Work Order to the target Sales Order (detaching it from its previous SO)
+    const newCustomer = targetSO.customerCompany || targetSO.customerName || targetWO.customer;
+    const newCompany = targetSO.customerCompany || targetSO.customerName || targetWO.customerCompany;
+    const newPo = targetSO.customerPoNo || targetWO.customerPoNo || null;
+
+    await conn.query(
+      `UPDATE work_orders
+       SET salesOrderNo = ?, quoteId = ?, customerId = ?, customer = ?, customerCompany = ?, customerPoNo = ?, updatedAt = NOW()
+       WHERE id = ?`,
+      [
+        targetOrderNo,
+        targetSO.quoteId || null,
+        targetSO.customerId || targetWO.customerId || null,
+        newCustomer,
+        newCompany,
+        newPo,
+        targetWO.id
+      ]
+    );
+
+    // 5. Record audit log in soChangeInfo on target SO
+    let soChangeLog: any[] = [];
+    if (targetSO.soChangeInfo) {
+      try {
+        soChangeLog = typeof targetSO.soChangeInfo === 'string' ? JSON.parse(targetSO.soChangeInfo) : targetSO.soChangeInfo;
+        if (!Array.isArray(soChangeLog)) soChangeLog = [];
+      } catch {
+        soChangeLog = [];
+      }
+    }
+    soChangeLog.push({
+      action: 'ASSIGN_WORK_ORDER',
+      timestamp: new Date().toISOString(),
+      user: changedBy,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      previousSalesOrderNo,
+      newSalesOrderNo: targetOrderNo
+    });
+    await conn.query(
+      'UPDATE finished_goods_orders SET soChangeInfo = ?, lastEditedBy = ?, lastEditedAt = NOW() WHERE id = ?',
+      [JSON.stringify(soChangeLog), changedBy, targetSO.id]
+    );
+
+    await conn.commit();
+    res.json({
+      success: true,
+      workOrderId: targetWO.id,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      salesOrderNo: targetOrderNo,
+      previousSalesOrderNo
+    });
+  } catch (error: any) {
+    await conn.rollback();
+    console.error('Error assigning work order to sales order:', error);
+    res.status(500).json({ error: error.message || 'Internal Server Error' });
+  } finally {
+    conn.release();
+  }
+});
+
 // --- BUSY LEGACY INVOICES (For Credit / Debit Note Reference) ---
 app.get('/api/finance/busy-invoices', async (req, res) => {
   try {
@@ -18210,6 +20046,108 @@ app.post('/api/finance/credit-debit-notes', async (req, res) => {
   }
 });
 
+// ASSIGN / REASSIGN WORK ORDER TO A SALES ORDER (DETACHING FROM PREVIOUS SO)
+app.post('/api/finished-goods-orders/:id/assign-work-order', async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    const rawSoId = decodeURIComponent(req.params.id || '').trim();
+    const rawWoNo = String(req.body.workOrderNo || req.body.woNo || '').trim().replace(/\s+/g, '');
+    const changedBy = String(req.body.changedBy || 'Admin').trim();
+
+    if (!rawWoNo) {
+      return res.status(400).json({ error: 'Work Order number is required.' });
+    }
+
+    // 1. Find target Sales Order
+    const [soRows]: any = await conn.query(
+      'SELECT * FROM finished_goods_orders WHERE id = ? OR orderNo = ? LIMIT 1',
+      [rawSoId, rawSoId]
+    );
+    if (!soRows || soRows.length === 0) {
+      return res.status(404).json({ error: 'Target Sales Order not found.' });
+    }
+    const targetSO = soRows[0];
+    const targetOrderNo = targetSO.orderNo || targetSO.id;
+
+    // 2. Find target Work Order (exact or case-insensitive match on id or orderNo)
+    const [woRows]: any = await conn.query(
+      'SELECT * FROM work_orders WHERE UPPER(id) = UPPER(?) OR UPPER(orderNo) = UPPER(?) LIMIT 1',
+      [rawWoNo, rawWoNo]
+    );
+    if (!woRows || woRows.length === 0) {
+      return res.status(404).json({ error: `Work Order "${rawWoNo}" not found.` });
+    }
+    const targetWO = woRows[0];
+    const previousSalesOrderNo = targetWO.salesOrderNo || null;
+
+    await conn.beginTransaction();
+
+    // 3. Detach any other Work Order currently assigned to this target Sales Order
+    await conn.query(
+      'UPDATE work_orders SET salesOrderNo = NULL, quoteId = NULL, updatedAt = NOW() WHERE salesOrderNo = ? AND id != ?',
+      [targetOrderNo, targetWO.id]
+    );
+
+    // 4. Reassign the target Work Order to the target Sales Order (detaching it from its previous SO)
+    const newCustomer = targetSO.customerCompany || targetSO.customerName || targetWO.customer;
+    const newCompany = targetSO.customerCompany || targetSO.customerName || targetWO.customerCompany;
+    const newPo = targetSO.customerPoNo || targetWO.customerPoNo || null;
+
+    await conn.query(
+      `UPDATE work_orders
+       SET salesOrderNo = ?, quoteId = ?, customerId = ?, customer = ?, customerCompany = ?, customerPoNo = ?, updatedAt = NOW()
+       WHERE id = ?`,
+      [
+        targetOrderNo,
+        targetSO.quoteId || null,
+        targetSO.customerId || targetWO.customerId || null,
+        newCustomer,
+        newCompany,
+        newPo,
+        targetWO.id
+      ]
+    );
+
+    // 5. Record audit log in soChangeInfo on target SO
+    let soChangeLog: any[] = [];
+    if (targetSO.soChangeInfo) {
+      try {
+        soChangeLog = typeof targetSO.soChangeInfo === 'string' ? JSON.parse(targetSO.soChangeInfo) : targetSO.soChangeInfo;
+        if (!Array.isArray(soChangeLog)) soChangeLog = [];
+      } catch {
+        soChangeLog = [];
+      }
+    }
+    soChangeLog.push({
+      action: 'ASSIGN_WORK_ORDER',
+      timestamp: new Date().toISOString(),
+      user: changedBy,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      previousSalesOrderNo,
+      newSalesOrderNo: targetOrderNo
+    });
+    await conn.query(
+      'UPDATE finished_goods_orders SET soChangeInfo = ?, lastEditedBy = ?, lastEditedAt = NOW() WHERE id = ?',
+      [JSON.stringify(soChangeLog), changedBy, targetSO.id]
+    );
+
+    await conn.commit();
+    res.json({
+      success: true,
+      workOrderId: targetWO.id,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      salesOrderNo: targetOrderNo,
+      previousSalesOrderNo
+    });
+  } catch (error: any) {
+    await conn.rollback();
+    console.error('Error assigning work order to sales order:', error);
+    res.status(500).json({ error: error.message || 'Internal Server Error' });
+  } finally {
+    conn.release();
+  }
+});
+
 // 4. CHEQUE MANAGEMENT & REALIZATION ENGINE
 // ==========================================
 
@@ -18413,6 +20351,108 @@ app.post('/api/finance/cheques-register', async (req, res) => {
     await conn.rollback();
     console.error('Error creating manual cheque:', err);
     res.status(500).json({ error: err.message || 'Failed to save cheque' });
+  } finally {
+    conn.release();
+  }
+});
+
+// ASSIGN / REASSIGN WORK ORDER TO A SALES ORDER (DETACHING FROM PREVIOUS SO)
+app.post('/api/finished-goods-orders/:id/assign-work-order', async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    const rawSoId = decodeURIComponent(req.params.id || '').trim();
+    const rawWoNo = String(req.body.workOrderNo || req.body.woNo || '').trim().replace(/\s+/g, '');
+    const changedBy = String(req.body.changedBy || 'Admin').trim();
+
+    if (!rawWoNo) {
+      return res.status(400).json({ error: 'Work Order number is required.' });
+    }
+
+    // 1. Find target Sales Order
+    const [soRows]: any = await conn.query(
+      'SELECT * FROM finished_goods_orders WHERE id = ? OR orderNo = ? LIMIT 1',
+      [rawSoId, rawSoId]
+    );
+    if (!soRows || soRows.length === 0) {
+      return res.status(404).json({ error: 'Target Sales Order not found.' });
+    }
+    const targetSO = soRows[0];
+    const targetOrderNo = targetSO.orderNo || targetSO.id;
+
+    // 2. Find target Work Order (exact or case-insensitive match on id or orderNo)
+    const [woRows]: any = await conn.query(
+      'SELECT * FROM work_orders WHERE UPPER(id) = UPPER(?) OR UPPER(orderNo) = UPPER(?) LIMIT 1',
+      [rawWoNo, rawWoNo]
+    );
+    if (!woRows || woRows.length === 0) {
+      return res.status(404).json({ error: `Work Order "${rawWoNo}" not found.` });
+    }
+    const targetWO = woRows[0];
+    const previousSalesOrderNo = targetWO.salesOrderNo || null;
+
+    await conn.beginTransaction();
+
+    // 3. Detach any other Work Order currently assigned to this target Sales Order
+    await conn.query(
+      'UPDATE work_orders SET salesOrderNo = NULL, quoteId = NULL, updatedAt = NOW() WHERE salesOrderNo = ? AND id != ?',
+      [targetOrderNo, targetWO.id]
+    );
+
+    // 4. Reassign the target Work Order to the target Sales Order (detaching it from its previous SO)
+    const newCustomer = targetSO.customerCompany || targetSO.customerName || targetWO.customer;
+    const newCompany = targetSO.customerCompany || targetSO.customerName || targetWO.customerCompany;
+    const newPo = targetSO.customerPoNo || targetWO.customerPoNo || null;
+
+    await conn.query(
+      `UPDATE work_orders
+       SET salesOrderNo = ?, quoteId = ?, customerId = ?, customer = ?, customerCompany = ?, customerPoNo = ?, updatedAt = NOW()
+       WHERE id = ?`,
+      [
+        targetOrderNo,
+        targetSO.quoteId || null,
+        targetSO.customerId || targetWO.customerId || null,
+        newCustomer,
+        newCompany,
+        newPo,
+        targetWO.id
+      ]
+    );
+
+    // 5. Record audit log in soChangeInfo on target SO
+    let soChangeLog: any[] = [];
+    if (targetSO.soChangeInfo) {
+      try {
+        soChangeLog = typeof targetSO.soChangeInfo === 'string' ? JSON.parse(targetSO.soChangeInfo) : targetSO.soChangeInfo;
+        if (!Array.isArray(soChangeLog)) soChangeLog = [];
+      } catch {
+        soChangeLog = [];
+      }
+    }
+    soChangeLog.push({
+      action: 'ASSIGN_WORK_ORDER',
+      timestamp: new Date().toISOString(),
+      user: changedBy,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      previousSalesOrderNo,
+      newSalesOrderNo: targetOrderNo
+    });
+    await conn.query(
+      'UPDATE finished_goods_orders SET soChangeInfo = ?, lastEditedBy = ?, lastEditedAt = NOW() WHERE id = ?',
+      [JSON.stringify(soChangeLog), changedBy, targetSO.id]
+    );
+
+    await conn.commit();
+    res.json({
+      success: true,
+      workOrderId: targetWO.id,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      salesOrderNo: targetOrderNo,
+      previousSalesOrderNo
+    });
+  } catch (error: any) {
+    await conn.rollback();
+    console.error('Error assigning work order to sales order:', error);
+    res.status(500).json({ error: error.message || 'Internal Server Error' });
   } finally {
     conn.release();
   }
@@ -18688,6 +20728,108 @@ app.put('/api/finance/cheques/:id/realize', async (req, res) => {
   }
 });
 
+// ASSIGN / REASSIGN WORK ORDER TO A SALES ORDER (DETACHING FROM PREVIOUS SO)
+app.post('/api/finished-goods-orders/:id/assign-work-order', async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    const rawSoId = decodeURIComponent(req.params.id || '').trim();
+    const rawWoNo = String(req.body.workOrderNo || req.body.woNo || '').trim().replace(/\s+/g, '');
+    const changedBy = String(req.body.changedBy || 'Admin').trim();
+
+    if (!rawWoNo) {
+      return res.status(400).json({ error: 'Work Order number is required.' });
+    }
+
+    // 1. Find target Sales Order
+    const [soRows]: any = await conn.query(
+      'SELECT * FROM finished_goods_orders WHERE id = ? OR orderNo = ? LIMIT 1',
+      [rawSoId, rawSoId]
+    );
+    if (!soRows || soRows.length === 0) {
+      return res.status(404).json({ error: 'Target Sales Order not found.' });
+    }
+    const targetSO = soRows[0];
+    const targetOrderNo = targetSO.orderNo || targetSO.id;
+
+    // 2. Find target Work Order (exact or case-insensitive match on id or orderNo)
+    const [woRows]: any = await conn.query(
+      'SELECT * FROM work_orders WHERE UPPER(id) = UPPER(?) OR UPPER(orderNo) = UPPER(?) LIMIT 1',
+      [rawWoNo, rawWoNo]
+    );
+    if (!woRows || woRows.length === 0) {
+      return res.status(404).json({ error: `Work Order "${rawWoNo}" not found.` });
+    }
+    const targetWO = woRows[0];
+    const previousSalesOrderNo = targetWO.salesOrderNo || null;
+
+    await conn.beginTransaction();
+
+    // 3. Detach any other Work Order currently assigned to this target Sales Order
+    await conn.query(
+      'UPDATE work_orders SET salesOrderNo = NULL, quoteId = NULL, updatedAt = NOW() WHERE salesOrderNo = ? AND id != ?',
+      [targetOrderNo, targetWO.id]
+    );
+
+    // 4. Reassign the target Work Order to the target Sales Order (detaching it from its previous SO)
+    const newCustomer = targetSO.customerCompany || targetSO.customerName || targetWO.customer;
+    const newCompany = targetSO.customerCompany || targetSO.customerName || targetWO.customerCompany;
+    const newPo = targetSO.customerPoNo || targetWO.customerPoNo || null;
+
+    await conn.query(
+      `UPDATE work_orders
+       SET salesOrderNo = ?, quoteId = ?, customerId = ?, customer = ?, customerCompany = ?, customerPoNo = ?, updatedAt = NOW()
+       WHERE id = ?`,
+      [
+        targetOrderNo,
+        targetSO.quoteId || null,
+        targetSO.customerId || targetWO.customerId || null,
+        newCustomer,
+        newCompany,
+        newPo,
+        targetWO.id
+      ]
+    );
+
+    // 5. Record audit log in soChangeInfo on target SO
+    let soChangeLog: any[] = [];
+    if (targetSO.soChangeInfo) {
+      try {
+        soChangeLog = typeof targetSO.soChangeInfo === 'string' ? JSON.parse(targetSO.soChangeInfo) : targetSO.soChangeInfo;
+        if (!Array.isArray(soChangeLog)) soChangeLog = [];
+      } catch {
+        soChangeLog = [];
+      }
+    }
+    soChangeLog.push({
+      action: 'ASSIGN_WORK_ORDER',
+      timestamp: new Date().toISOString(),
+      user: changedBy,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      previousSalesOrderNo,
+      newSalesOrderNo: targetOrderNo
+    });
+    await conn.query(
+      'UPDATE finished_goods_orders SET soChangeInfo = ?, lastEditedBy = ?, lastEditedAt = NOW() WHERE id = ?',
+      [JSON.stringify(soChangeLog), changedBy, targetSO.id]
+    );
+
+    await conn.commit();
+    res.json({
+      success: true,
+      workOrderId: targetWO.id,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      salesOrderNo: targetOrderNo,
+      previousSalesOrderNo
+    });
+  } catch (error: any) {
+    await conn.rollback();
+    console.error('Error assigning work order to sales order:', error);
+    res.status(500).json({ error: error.message || 'Internal Server Error' });
+  } finally {
+    conn.release();
+  }
+});
+
 // 4. PUT /api/finance/cheques/:id/status
 app.put('/api/finance/cheques/:id/status', async (req, res) => {
   try {
@@ -18758,6 +20900,108 @@ app.delete('/api/finance/cheques/:id', async (req, res) => {
     await conn.rollback();
     console.error('Error deleting cheque:', err);
     res.status(500).json({ error: err.message || 'Failed to delete cheque' });
+  } finally {
+    conn.release();
+  }
+});
+
+// ASSIGN / REASSIGN WORK ORDER TO A SALES ORDER (DETACHING FROM PREVIOUS SO)
+app.post('/api/finished-goods-orders/:id/assign-work-order', async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    const rawSoId = decodeURIComponent(req.params.id || '').trim();
+    const rawWoNo = String(req.body.workOrderNo || req.body.woNo || '').trim().replace(/\s+/g, '');
+    const changedBy = String(req.body.changedBy || 'Admin').trim();
+
+    if (!rawWoNo) {
+      return res.status(400).json({ error: 'Work Order number is required.' });
+    }
+
+    // 1. Find target Sales Order
+    const [soRows]: any = await conn.query(
+      'SELECT * FROM finished_goods_orders WHERE id = ? OR orderNo = ? LIMIT 1',
+      [rawSoId, rawSoId]
+    );
+    if (!soRows || soRows.length === 0) {
+      return res.status(404).json({ error: 'Target Sales Order not found.' });
+    }
+    const targetSO = soRows[0];
+    const targetOrderNo = targetSO.orderNo || targetSO.id;
+
+    // 2. Find target Work Order (exact or case-insensitive match on id or orderNo)
+    const [woRows]: any = await conn.query(
+      'SELECT * FROM work_orders WHERE UPPER(id) = UPPER(?) OR UPPER(orderNo) = UPPER(?) LIMIT 1',
+      [rawWoNo, rawWoNo]
+    );
+    if (!woRows || woRows.length === 0) {
+      return res.status(404).json({ error: `Work Order "${rawWoNo}" not found.` });
+    }
+    const targetWO = woRows[0];
+    const previousSalesOrderNo = targetWO.salesOrderNo || null;
+
+    await conn.beginTransaction();
+
+    // 3. Detach any other Work Order currently assigned to this target Sales Order
+    await conn.query(
+      'UPDATE work_orders SET salesOrderNo = NULL, quoteId = NULL, updatedAt = NOW() WHERE salesOrderNo = ? AND id != ?',
+      [targetOrderNo, targetWO.id]
+    );
+
+    // 4. Reassign the target Work Order to the target Sales Order (detaching it from its previous SO)
+    const newCustomer = targetSO.customerCompany || targetSO.customerName || targetWO.customer;
+    const newCompany = targetSO.customerCompany || targetSO.customerName || targetWO.customerCompany;
+    const newPo = targetSO.customerPoNo || targetWO.customerPoNo || null;
+
+    await conn.query(
+      `UPDATE work_orders
+       SET salesOrderNo = ?, quoteId = ?, customerId = ?, customer = ?, customerCompany = ?, customerPoNo = ?, updatedAt = NOW()
+       WHERE id = ?`,
+      [
+        targetOrderNo,
+        targetSO.quoteId || null,
+        targetSO.customerId || targetWO.customerId || null,
+        newCustomer,
+        newCompany,
+        newPo,
+        targetWO.id
+      ]
+    );
+
+    // 5. Record audit log in soChangeInfo on target SO
+    let soChangeLog: any[] = [];
+    if (targetSO.soChangeInfo) {
+      try {
+        soChangeLog = typeof targetSO.soChangeInfo === 'string' ? JSON.parse(targetSO.soChangeInfo) : targetSO.soChangeInfo;
+        if (!Array.isArray(soChangeLog)) soChangeLog = [];
+      } catch {
+        soChangeLog = [];
+      }
+    }
+    soChangeLog.push({
+      action: 'ASSIGN_WORK_ORDER',
+      timestamp: new Date().toISOString(),
+      user: changedBy,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      previousSalesOrderNo,
+      newSalesOrderNo: targetOrderNo
+    });
+    await conn.query(
+      'UPDATE finished_goods_orders SET soChangeInfo = ?, lastEditedBy = ?, lastEditedAt = NOW() WHERE id = ?',
+      [JSON.stringify(soChangeLog), changedBy, targetSO.id]
+    );
+
+    await conn.commit();
+    res.json({
+      success: true,
+      workOrderId: targetWO.id,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      salesOrderNo: targetOrderNo,
+      previousSalesOrderNo
+    });
+  } catch (error: any) {
+    await conn.rollback();
+    console.error('Error assigning work order to sales order:', error);
+    res.status(500).json({ error: error.message || 'Internal Server Error' });
   } finally {
     conn.release();
   }
@@ -19232,6 +21476,108 @@ app.post('/api/finance/payment-receipts', async (req, res) => {
   }
 });
 
+// ASSIGN / REASSIGN WORK ORDER TO A SALES ORDER (DETACHING FROM PREVIOUS SO)
+app.post('/api/finished-goods-orders/:id/assign-work-order', async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    const rawSoId = decodeURIComponent(req.params.id || '').trim();
+    const rawWoNo = String(req.body.workOrderNo || req.body.woNo || '').trim().replace(/\s+/g, '');
+    const changedBy = String(req.body.changedBy || 'Admin').trim();
+
+    if (!rawWoNo) {
+      return res.status(400).json({ error: 'Work Order number is required.' });
+    }
+
+    // 1. Find target Sales Order
+    const [soRows]: any = await conn.query(
+      'SELECT * FROM finished_goods_orders WHERE id = ? OR orderNo = ? LIMIT 1',
+      [rawSoId, rawSoId]
+    );
+    if (!soRows || soRows.length === 0) {
+      return res.status(404).json({ error: 'Target Sales Order not found.' });
+    }
+    const targetSO = soRows[0];
+    const targetOrderNo = targetSO.orderNo || targetSO.id;
+
+    // 2. Find target Work Order (exact or case-insensitive match on id or orderNo)
+    const [woRows]: any = await conn.query(
+      'SELECT * FROM work_orders WHERE UPPER(id) = UPPER(?) OR UPPER(orderNo) = UPPER(?) LIMIT 1',
+      [rawWoNo, rawWoNo]
+    );
+    if (!woRows || woRows.length === 0) {
+      return res.status(404).json({ error: `Work Order "${rawWoNo}" not found.` });
+    }
+    const targetWO = woRows[0];
+    const previousSalesOrderNo = targetWO.salesOrderNo || null;
+
+    await conn.beginTransaction();
+
+    // 3. Detach any other Work Order currently assigned to this target Sales Order
+    await conn.query(
+      'UPDATE work_orders SET salesOrderNo = NULL, quoteId = NULL, updatedAt = NOW() WHERE salesOrderNo = ? AND id != ?',
+      [targetOrderNo, targetWO.id]
+    );
+
+    // 4. Reassign the target Work Order to the target Sales Order (detaching it from its previous SO)
+    const newCustomer = targetSO.customerCompany || targetSO.customerName || targetWO.customer;
+    const newCompany = targetSO.customerCompany || targetSO.customerName || targetWO.customerCompany;
+    const newPo = targetSO.customerPoNo || targetWO.customerPoNo || null;
+
+    await conn.query(
+      `UPDATE work_orders
+       SET salesOrderNo = ?, quoteId = ?, customerId = ?, customer = ?, customerCompany = ?, customerPoNo = ?, updatedAt = NOW()
+       WHERE id = ?`,
+      [
+        targetOrderNo,
+        targetSO.quoteId || null,
+        targetSO.customerId || targetWO.customerId || null,
+        newCustomer,
+        newCompany,
+        newPo,
+        targetWO.id
+      ]
+    );
+
+    // 5. Record audit log in soChangeInfo on target SO
+    let soChangeLog: any[] = [];
+    if (targetSO.soChangeInfo) {
+      try {
+        soChangeLog = typeof targetSO.soChangeInfo === 'string' ? JSON.parse(targetSO.soChangeInfo) : targetSO.soChangeInfo;
+        if (!Array.isArray(soChangeLog)) soChangeLog = [];
+      } catch {
+        soChangeLog = [];
+      }
+    }
+    soChangeLog.push({
+      action: 'ASSIGN_WORK_ORDER',
+      timestamp: new Date().toISOString(),
+      user: changedBy,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      previousSalesOrderNo,
+      newSalesOrderNo: targetOrderNo
+    });
+    await conn.query(
+      'UPDATE finished_goods_orders SET soChangeInfo = ?, lastEditedBy = ?, lastEditedAt = NOW() WHERE id = ?',
+      [JSON.stringify(soChangeLog), changedBy, targetSO.id]
+    );
+
+    await conn.commit();
+    res.json({
+      success: true,
+      workOrderId: targetWO.id,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      salesOrderNo: targetOrderNo,
+      previousSalesOrderNo
+    });
+  } catch (error: any) {
+    await conn.rollback();
+    console.error('Error assigning work order to sales order:', error);
+    res.status(500).json({ error: error.message || 'Internal Server Error' });
+  } finally {
+    conn.release();
+  }
+});
+
 app.delete('/api/finance/payment-receipts/:id', async (req, res) => {
   const conn = await db.getConnection();
   try {
@@ -19270,6 +21616,108 @@ app.delete('/api/finance/payment-receipts/:id', async (req, res) => {
     await conn.rollback();
     console.error('Failed to delete payment receipt:', err);
     res.status(500).json({ error: err.message || 'Failed to delete payment receipt' });
+  } finally {
+    conn.release();
+  }
+});
+
+// ASSIGN / REASSIGN WORK ORDER TO A SALES ORDER (DETACHING FROM PREVIOUS SO)
+app.post('/api/finished-goods-orders/:id/assign-work-order', async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    const rawSoId = decodeURIComponent(req.params.id || '').trim();
+    const rawWoNo = String(req.body.workOrderNo || req.body.woNo || '').trim().replace(/\s+/g, '');
+    const changedBy = String(req.body.changedBy || 'Admin').trim();
+
+    if (!rawWoNo) {
+      return res.status(400).json({ error: 'Work Order number is required.' });
+    }
+
+    // 1. Find target Sales Order
+    const [soRows]: any = await conn.query(
+      'SELECT * FROM finished_goods_orders WHERE id = ? OR orderNo = ? LIMIT 1',
+      [rawSoId, rawSoId]
+    );
+    if (!soRows || soRows.length === 0) {
+      return res.status(404).json({ error: 'Target Sales Order not found.' });
+    }
+    const targetSO = soRows[0];
+    const targetOrderNo = targetSO.orderNo || targetSO.id;
+
+    // 2. Find target Work Order (exact or case-insensitive match on id or orderNo)
+    const [woRows]: any = await conn.query(
+      'SELECT * FROM work_orders WHERE UPPER(id) = UPPER(?) OR UPPER(orderNo) = UPPER(?) LIMIT 1',
+      [rawWoNo, rawWoNo]
+    );
+    if (!woRows || woRows.length === 0) {
+      return res.status(404).json({ error: `Work Order "${rawWoNo}" not found.` });
+    }
+    const targetWO = woRows[0];
+    const previousSalesOrderNo = targetWO.salesOrderNo || null;
+
+    await conn.beginTransaction();
+
+    // 3. Detach any other Work Order currently assigned to this target Sales Order
+    await conn.query(
+      'UPDATE work_orders SET salesOrderNo = NULL, quoteId = NULL, updatedAt = NOW() WHERE salesOrderNo = ? AND id != ?',
+      [targetOrderNo, targetWO.id]
+    );
+
+    // 4. Reassign the target Work Order to the target Sales Order (detaching it from its previous SO)
+    const newCustomer = targetSO.customerCompany || targetSO.customerName || targetWO.customer;
+    const newCompany = targetSO.customerCompany || targetSO.customerName || targetWO.customerCompany;
+    const newPo = targetSO.customerPoNo || targetWO.customerPoNo || null;
+
+    await conn.query(
+      `UPDATE work_orders
+       SET salesOrderNo = ?, quoteId = ?, customerId = ?, customer = ?, customerCompany = ?, customerPoNo = ?, updatedAt = NOW()
+       WHERE id = ?`,
+      [
+        targetOrderNo,
+        targetSO.quoteId || null,
+        targetSO.customerId || targetWO.customerId || null,
+        newCustomer,
+        newCompany,
+        newPo,
+        targetWO.id
+      ]
+    );
+
+    // 5. Record audit log in soChangeInfo on target SO
+    let soChangeLog: any[] = [];
+    if (targetSO.soChangeInfo) {
+      try {
+        soChangeLog = typeof targetSO.soChangeInfo === 'string' ? JSON.parse(targetSO.soChangeInfo) : targetSO.soChangeInfo;
+        if (!Array.isArray(soChangeLog)) soChangeLog = [];
+      } catch {
+        soChangeLog = [];
+      }
+    }
+    soChangeLog.push({
+      action: 'ASSIGN_WORK_ORDER',
+      timestamp: new Date().toISOString(),
+      user: changedBy,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      previousSalesOrderNo,
+      newSalesOrderNo: targetOrderNo
+    });
+    await conn.query(
+      'UPDATE finished_goods_orders SET soChangeInfo = ?, lastEditedBy = ?, lastEditedAt = NOW() WHERE id = ?',
+      [JSON.stringify(soChangeLog), changedBy, targetSO.id]
+    );
+
+    await conn.commit();
+    res.json({
+      success: true,
+      workOrderId: targetWO.id,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      salesOrderNo: targetOrderNo,
+      previousSalesOrderNo
+    });
+  } catch (error: any) {
+    await conn.rollback();
+    console.error('Error assigning work order to sales order:', error);
+    res.status(500).json({ error: error.message || 'Internal Server Error' });
   } finally {
     conn.release();
   }
@@ -20639,6 +23087,108 @@ app.post('/api/finance/bank-reconciliation/post-adjustment', async (req, res) =>
     await conn.rollback();
     console.error('Post bank rec adjustment error:', error);
     res.status(500).json({ error: error.message || 'Failed to post adjustment' });
+  } finally {
+    conn.release();
+  }
+});
+
+// ASSIGN / REASSIGN WORK ORDER TO A SALES ORDER (DETACHING FROM PREVIOUS SO)
+app.post('/api/finished-goods-orders/:id/assign-work-order', async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    const rawSoId = decodeURIComponent(req.params.id || '').trim();
+    const rawWoNo = String(req.body.workOrderNo || req.body.woNo || '').trim().replace(/\s+/g, '');
+    const changedBy = String(req.body.changedBy || 'Admin').trim();
+
+    if (!rawWoNo) {
+      return res.status(400).json({ error: 'Work Order number is required.' });
+    }
+
+    // 1. Find target Sales Order
+    const [soRows]: any = await conn.query(
+      'SELECT * FROM finished_goods_orders WHERE id = ? OR orderNo = ? LIMIT 1',
+      [rawSoId, rawSoId]
+    );
+    if (!soRows || soRows.length === 0) {
+      return res.status(404).json({ error: 'Target Sales Order not found.' });
+    }
+    const targetSO = soRows[0];
+    const targetOrderNo = targetSO.orderNo || targetSO.id;
+
+    // 2. Find target Work Order (exact or case-insensitive match on id or orderNo)
+    const [woRows]: any = await conn.query(
+      'SELECT * FROM work_orders WHERE UPPER(id) = UPPER(?) OR UPPER(orderNo) = UPPER(?) LIMIT 1',
+      [rawWoNo, rawWoNo]
+    );
+    if (!woRows || woRows.length === 0) {
+      return res.status(404).json({ error: `Work Order "${rawWoNo}" not found.` });
+    }
+    const targetWO = woRows[0];
+    const previousSalesOrderNo = targetWO.salesOrderNo || null;
+
+    await conn.beginTransaction();
+
+    // 3. Detach any other Work Order currently assigned to this target Sales Order
+    await conn.query(
+      'UPDATE work_orders SET salesOrderNo = NULL, quoteId = NULL, updatedAt = NOW() WHERE salesOrderNo = ? AND id != ?',
+      [targetOrderNo, targetWO.id]
+    );
+
+    // 4. Reassign the target Work Order to the target Sales Order (detaching it from its previous SO)
+    const newCustomer = targetSO.customerCompany || targetSO.customerName || targetWO.customer;
+    const newCompany = targetSO.customerCompany || targetSO.customerName || targetWO.customerCompany;
+    const newPo = targetSO.customerPoNo || targetWO.customerPoNo || null;
+
+    await conn.query(
+      `UPDATE work_orders
+       SET salesOrderNo = ?, quoteId = ?, customerId = ?, customer = ?, customerCompany = ?, customerPoNo = ?, updatedAt = NOW()
+       WHERE id = ?`,
+      [
+        targetOrderNo,
+        targetSO.quoteId || null,
+        targetSO.customerId || targetWO.customerId || null,
+        newCustomer,
+        newCompany,
+        newPo,
+        targetWO.id
+      ]
+    );
+
+    // 5. Record audit log in soChangeInfo on target SO
+    let soChangeLog: any[] = [];
+    if (targetSO.soChangeInfo) {
+      try {
+        soChangeLog = typeof targetSO.soChangeInfo === 'string' ? JSON.parse(targetSO.soChangeInfo) : targetSO.soChangeInfo;
+        if (!Array.isArray(soChangeLog)) soChangeLog = [];
+      } catch {
+        soChangeLog = [];
+      }
+    }
+    soChangeLog.push({
+      action: 'ASSIGN_WORK_ORDER',
+      timestamp: new Date().toISOString(),
+      user: changedBy,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      previousSalesOrderNo,
+      newSalesOrderNo: targetOrderNo
+    });
+    await conn.query(
+      'UPDATE finished_goods_orders SET soChangeInfo = ?, lastEditedBy = ?, lastEditedAt = NOW() WHERE id = ?',
+      [JSON.stringify(soChangeLog), changedBy, targetSO.id]
+    );
+
+    await conn.commit();
+    res.json({
+      success: true,
+      workOrderId: targetWO.id,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      salesOrderNo: targetOrderNo,
+      previousSalesOrderNo
+    });
+  } catch (error: any) {
+    await conn.rollback();
+    console.error('Error assigning work order to sales order:', error);
+    res.status(500).json({ error: error.message || 'Internal Server Error' });
   } finally {
     conn.release();
   }
@@ -23059,6 +25609,19 @@ app.post('/api/production/work-orders', async (req, res) => {
       finalWoNo = `WO-SO-${new Date().getFullYear()}-${Date.now().toString().slice(-4)}`;
     }
 
+    // Ensure finalWoNo does not collide with an existing work order (e.g. if original WO was reassigned to another SO)
+    let uniqueWoNo = finalWoNo;
+    let suffix = 2;
+    while (true) {
+      const [dupCheck]: any = await db.query(
+        'SELECT id FROM work_orders WHERE id = ? OR orderNo = ? LIMIT 1',
+        [uniqueWoNo, uniqueWoNo]
+      );
+      if (!dupCheck || dupCheck.length === 0) break;
+      uniqueWoNo = `${finalWoNo}-${suffix}`;
+      suffix += 1;
+    }
+    finalWoNo = uniqueWoNo;
     const woId = finalWoNo;
 
     let finalCustomerPo = (customerPoNo || req.body.customerPo || '').trim();
@@ -26190,6 +28753,108 @@ app.post('/api/production/service-jobs', async (req, res) => {
   }
 });
 
+// ASSIGN / REASSIGN WORK ORDER TO A SALES ORDER (DETACHING FROM PREVIOUS SO)
+app.post('/api/finished-goods-orders/:id/assign-work-order', async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    const rawSoId = decodeURIComponent(req.params.id || '').trim();
+    const rawWoNo = String(req.body.workOrderNo || req.body.woNo || '').trim().replace(/\s+/g, '');
+    const changedBy = String(req.body.changedBy || 'Admin').trim();
+
+    if (!rawWoNo) {
+      return res.status(400).json({ error: 'Work Order number is required.' });
+    }
+
+    // 1. Find target Sales Order
+    const [soRows]: any = await conn.query(
+      'SELECT * FROM finished_goods_orders WHERE id = ? OR orderNo = ? LIMIT 1',
+      [rawSoId, rawSoId]
+    );
+    if (!soRows || soRows.length === 0) {
+      return res.status(404).json({ error: 'Target Sales Order not found.' });
+    }
+    const targetSO = soRows[0];
+    const targetOrderNo = targetSO.orderNo || targetSO.id;
+
+    // 2. Find target Work Order (exact or case-insensitive match on id or orderNo)
+    const [woRows]: any = await conn.query(
+      'SELECT * FROM work_orders WHERE UPPER(id) = UPPER(?) OR UPPER(orderNo) = UPPER(?) LIMIT 1',
+      [rawWoNo, rawWoNo]
+    );
+    if (!woRows || woRows.length === 0) {
+      return res.status(404).json({ error: `Work Order "${rawWoNo}" not found.` });
+    }
+    const targetWO = woRows[0];
+    const previousSalesOrderNo = targetWO.salesOrderNo || null;
+
+    await conn.beginTransaction();
+
+    // 3. Detach any other Work Order currently assigned to this target Sales Order
+    await conn.query(
+      'UPDATE work_orders SET salesOrderNo = NULL, quoteId = NULL, updatedAt = NOW() WHERE salesOrderNo = ? AND id != ?',
+      [targetOrderNo, targetWO.id]
+    );
+
+    // 4. Reassign the target Work Order to the target Sales Order (detaching it from its previous SO)
+    const newCustomer = targetSO.customerCompany || targetSO.customerName || targetWO.customer;
+    const newCompany = targetSO.customerCompany || targetSO.customerName || targetWO.customerCompany;
+    const newPo = targetSO.customerPoNo || targetWO.customerPoNo || null;
+
+    await conn.query(
+      `UPDATE work_orders
+       SET salesOrderNo = ?, quoteId = ?, customerId = ?, customer = ?, customerCompany = ?, customerPoNo = ?, updatedAt = NOW()
+       WHERE id = ?`,
+      [
+        targetOrderNo,
+        targetSO.quoteId || null,
+        targetSO.customerId || targetWO.customerId || null,
+        newCustomer,
+        newCompany,
+        newPo,
+        targetWO.id
+      ]
+    );
+
+    // 5. Record audit log in soChangeInfo on target SO
+    let soChangeLog: any[] = [];
+    if (targetSO.soChangeInfo) {
+      try {
+        soChangeLog = typeof targetSO.soChangeInfo === 'string' ? JSON.parse(targetSO.soChangeInfo) : targetSO.soChangeInfo;
+        if (!Array.isArray(soChangeLog)) soChangeLog = [];
+      } catch {
+        soChangeLog = [];
+      }
+    }
+    soChangeLog.push({
+      action: 'ASSIGN_WORK_ORDER',
+      timestamp: new Date().toISOString(),
+      user: changedBy,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      previousSalesOrderNo,
+      newSalesOrderNo: targetOrderNo
+    });
+    await conn.query(
+      'UPDATE finished_goods_orders SET soChangeInfo = ?, lastEditedBy = ?, lastEditedAt = NOW() WHERE id = ?',
+      [JSON.stringify(soChangeLog), changedBy, targetSO.id]
+    );
+
+    await conn.commit();
+    res.json({
+      success: true,
+      workOrderId: targetWO.id,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      salesOrderNo: targetOrderNo,
+      previousSalesOrderNo
+    });
+  } catch (error: any) {
+    await conn.rollback();
+    console.error('Error assigning work order to sales order:', error);
+    res.status(500).json({ error: error.message || 'Internal Server Error' });
+  } finally {
+    conn.release();
+  }
+});
+
 // 3b. Create Dismantle & Inspection Work Order (WO-SRN-1000)
 app.post('/api/production/service-jobs/:id/create-dismantle-wo', async (req, res) => {
   const conn = await db.getConnection();
@@ -26315,6 +28980,108 @@ app.post('/api/production/service-jobs/:id/create-dismantle-wo', async (req, res
     await conn.rollback();
     console.error('Error creating dismantle work order:', error);
     res.status(500).json({ error: error.message });
+  } finally {
+    conn.release();
+  }
+});
+
+// ASSIGN / REASSIGN WORK ORDER TO A SALES ORDER (DETACHING FROM PREVIOUS SO)
+app.post('/api/finished-goods-orders/:id/assign-work-order', async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    const rawSoId = decodeURIComponent(req.params.id || '').trim();
+    const rawWoNo = String(req.body.workOrderNo || req.body.woNo || '').trim().replace(/\s+/g, '');
+    const changedBy = String(req.body.changedBy || 'Admin').trim();
+
+    if (!rawWoNo) {
+      return res.status(400).json({ error: 'Work Order number is required.' });
+    }
+
+    // 1. Find target Sales Order
+    const [soRows]: any = await conn.query(
+      'SELECT * FROM finished_goods_orders WHERE id = ? OR orderNo = ? LIMIT 1',
+      [rawSoId, rawSoId]
+    );
+    if (!soRows || soRows.length === 0) {
+      return res.status(404).json({ error: 'Target Sales Order not found.' });
+    }
+    const targetSO = soRows[0];
+    const targetOrderNo = targetSO.orderNo || targetSO.id;
+
+    // 2. Find target Work Order (exact or case-insensitive match on id or orderNo)
+    const [woRows]: any = await conn.query(
+      'SELECT * FROM work_orders WHERE UPPER(id) = UPPER(?) OR UPPER(orderNo) = UPPER(?) LIMIT 1',
+      [rawWoNo, rawWoNo]
+    );
+    if (!woRows || woRows.length === 0) {
+      return res.status(404).json({ error: `Work Order "${rawWoNo}" not found.` });
+    }
+    const targetWO = woRows[0];
+    const previousSalesOrderNo = targetWO.salesOrderNo || null;
+
+    await conn.beginTransaction();
+
+    // 3. Detach any other Work Order currently assigned to this target Sales Order
+    await conn.query(
+      'UPDATE work_orders SET salesOrderNo = NULL, quoteId = NULL, updatedAt = NOW() WHERE salesOrderNo = ? AND id != ?',
+      [targetOrderNo, targetWO.id]
+    );
+
+    // 4. Reassign the target Work Order to the target Sales Order (detaching it from its previous SO)
+    const newCustomer = targetSO.customerCompany || targetSO.customerName || targetWO.customer;
+    const newCompany = targetSO.customerCompany || targetSO.customerName || targetWO.customerCompany;
+    const newPo = targetSO.customerPoNo || targetWO.customerPoNo || null;
+
+    await conn.query(
+      `UPDATE work_orders
+       SET salesOrderNo = ?, quoteId = ?, customerId = ?, customer = ?, customerCompany = ?, customerPoNo = ?, updatedAt = NOW()
+       WHERE id = ?`,
+      [
+        targetOrderNo,
+        targetSO.quoteId || null,
+        targetSO.customerId || targetWO.customerId || null,
+        newCustomer,
+        newCompany,
+        newPo,
+        targetWO.id
+      ]
+    );
+
+    // 5. Record audit log in soChangeInfo on target SO
+    let soChangeLog: any[] = [];
+    if (targetSO.soChangeInfo) {
+      try {
+        soChangeLog = typeof targetSO.soChangeInfo === 'string' ? JSON.parse(targetSO.soChangeInfo) : targetSO.soChangeInfo;
+        if (!Array.isArray(soChangeLog)) soChangeLog = [];
+      } catch {
+        soChangeLog = [];
+      }
+    }
+    soChangeLog.push({
+      action: 'ASSIGN_WORK_ORDER',
+      timestamp: new Date().toISOString(),
+      user: changedBy,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      previousSalesOrderNo,
+      newSalesOrderNo: targetOrderNo
+    });
+    await conn.query(
+      'UPDATE finished_goods_orders SET soChangeInfo = ?, lastEditedBy = ?, lastEditedAt = NOW() WHERE id = ?',
+      [JSON.stringify(soChangeLog), changedBy, targetSO.id]
+    );
+
+    await conn.commit();
+    res.json({
+      success: true,
+      workOrderId: targetWO.id,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      salesOrderNo: targetOrderNo,
+      previousSalesOrderNo
+    });
+  } catch (error: any) {
+    await conn.rollback();
+    console.error('Error assigning work order to sales order:', error);
+    res.status(500).json({ error: error.message || 'Internal Server Error' });
   } finally {
     conn.release();
   }
@@ -26562,6 +29329,108 @@ app.post('/api/production/service-jobs/:id/create-quotation', async (req, res) =
     await conn.rollback();
     console.error('Error creating quotation from service job:', error);
     res.status(500).json({ error: error.message });
+  } finally {
+    conn.release();
+  }
+});
+
+// ASSIGN / REASSIGN WORK ORDER TO A SALES ORDER (DETACHING FROM PREVIOUS SO)
+app.post('/api/finished-goods-orders/:id/assign-work-order', async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    const rawSoId = decodeURIComponent(req.params.id || '').trim();
+    const rawWoNo = String(req.body.workOrderNo || req.body.woNo || '').trim().replace(/\s+/g, '');
+    const changedBy = String(req.body.changedBy || 'Admin').trim();
+
+    if (!rawWoNo) {
+      return res.status(400).json({ error: 'Work Order number is required.' });
+    }
+
+    // 1. Find target Sales Order
+    const [soRows]: any = await conn.query(
+      'SELECT * FROM finished_goods_orders WHERE id = ? OR orderNo = ? LIMIT 1',
+      [rawSoId, rawSoId]
+    );
+    if (!soRows || soRows.length === 0) {
+      return res.status(404).json({ error: 'Target Sales Order not found.' });
+    }
+    const targetSO = soRows[0];
+    const targetOrderNo = targetSO.orderNo || targetSO.id;
+
+    // 2. Find target Work Order (exact or case-insensitive match on id or orderNo)
+    const [woRows]: any = await conn.query(
+      'SELECT * FROM work_orders WHERE UPPER(id) = UPPER(?) OR UPPER(orderNo) = UPPER(?) LIMIT 1',
+      [rawWoNo, rawWoNo]
+    );
+    if (!woRows || woRows.length === 0) {
+      return res.status(404).json({ error: `Work Order "${rawWoNo}" not found.` });
+    }
+    const targetWO = woRows[0];
+    const previousSalesOrderNo = targetWO.salesOrderNo || null;
+
+    await conn.beginTransaction();
+
+    // 3. Detach any other Work Order currently assigned to this target Sales Order
+    await conn.query(
+      'UPDATE work_orders SET salesOrderNo = NULL, quoteId = NULL, updatedAt = NOW() WHERE salesOrderNo = ? AND id != ?',
+      [targetOrderNo, targetWO.id]
+    );
+
+    // 4. Reassign the target Work Order to the target Sales Order (detaching it from its previous SO)
+    const newCustomer = targetSO.customerCompany || targetSO.customerName || targetWO.customer;
+    const newCompany = targetSO.customerCompany || targetSO.customerName || targetWO.customerCompany;
+    const newPo = targetSO.customerPoNo || targetWO.customerPoNo || null;
+
+    await conn.query(
+      `UPDATE work_orders
+       SET salesOrderNo = ?, quoteId = ?, customerId = ?, customer = ?, customerCompany = ?, customerPoNo = ?, updatedAt = NOW()
+       WHERE id = ?`,
+      [
+        targetOrderNo,
+        targetSO.quoteId || null,
+        targetSO.customerId || targetWO.customerId || null,
+        newCustomer,
+        newCompany,
+        newPo,
+        targetWO.id
+      ]
+    );
+
+    // 5. Record audit log in soChangeInfo on target SO
+    let soChangeLog: any[] = [];
+    if (targetSO.soChangeInfo) {
+      try {
+        soChangeLog = typeof targetSO.soChangeInfo === 'string' ? JSON.parse(targetSO.soChangeInfo) : targetSO.soChangeInfo;
+        if (!Array.isArray(soChangeLog)) soChangeLog = [];
+      } catch {
+        soChangeLog = [];
+      }
+    }
+    soChangeLog.push({
+      action: 'ASSIGN_WORK_ORDER',
+      timestamp: new Date().toISOString(),
+      user: changedBy,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      previousSalesOrderNo,
+      newSalesOrderNo: targetOrderNo
+    });
+    await conn.query(
+      'UPDATE finished_goods_orders SET soChangeInfo = ?, lastEditedBy = ?, lastEditedAt = NOW() WHERE id = ?',
+      [JSON.stringify(soChangeLog), changedBy, targetSO.id]
+    );
+
+    await conn.commit();
+    res.json({
+      success: true,
+      workOrderId: targetWO.id,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      salesOrderNo: targetOrderNo,
+      previousSalesOrderNo
+    });
+  } catch (error: any) {
+    await conn.rollback();
+    console.error('Error assigning work order to sales order:', error);
+    res.status(500).json({ error: error.message || 'Internal Server Error' });
   } finally {
     conn.release();
   }
@@ -26839,6 +29708,108 @@ app.put('/api/production/service-jobs/:id/decision', async (req, res) => {
   }
 });
 
+// ASSIGN / REASSIGN WORK ORDER TO A SALES ORDER (DETACHING FROM PREVIOUS SO)
+app.post('/api/finished-goods-orders/:id/assign-work-order', async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    const rawSoId = decodeURIComponent(req.params.id || '').trim();
+    const rawWoNo = String(req.body.workOrderNo || req.body.woNo || '').trim().replace(/\s+/g, '');
+    const changedBy = String(req.body.changedBy || 'Admin').trim();
+
+    if (!rawWoNo) {
+      return res.status(400).json({ error: 'Work Order number is required.' });
+    }
+
+    // 1. Find target Sales Order
+    const [soRows]: any = await conn.query(
+      'SELECT * FROM finished_goods_orders WHERE id = ? OR orderNo = ? LIMIT 1',
+      [rawSoId, rawSoId]
+    );
+    if (!soRows || soRows.length === 0) {
+      return res.status(404).json({ error: 'Target Sales Order not found.' });
+    }
+    const targetSO = soRows[0];
+    const targetOrderNo = targetSO.orderNo || targetSO.id;
+
+    // 2. Find target Work Order (exact or case-insensitive match on id or orderNo)
+    const [woRows]: any = await conn.query(
+      'SELECT * FROM work_orders WHERE UPPER(id) = UPPER(?) OR UPPER(orderNo) = UPPER(?) LIMIT 1',
+      [rawWoNo, rawWoNo]
+    );
+    if (!woRows || woRows.length === 0) {
+      return res.status(404).json({ error: `Work Order "${rawWoNo}" not found.` });
+    }
+    const targetWO = woRows[0];
+    const previousSalesOrderNo = targetWO.salesOrderNo || null;
+
+    await conn.beginTransaction();
+
+    // 3. Detach any other Work Order currently assigned to this target Sales Order
+    await conn.query(
+      'UPDATE work_orders SET salesOrderNo = NULL, quoteId = NULL, updatedAt = NOW() WHERE salesOrderNo = ? AND id != ?',
+      [targetOrderNo, targetWO.id]
+    );
+
+    // 4. Reassign the target Work Order to the target Sales Order (detaching it from its previous SO)
+    const newCustomer = targetSO.customerCompany || targetSO.customerName || targetWO.customer;
+    const newCompany = targetSO.customerCompany || targetSO.customerName || targetWO.customerCompany;
+    const newPo = targetSO.customerPoNo || targetWO.customerPoNo || null;
+
+    await conn.query(
+      `UPDATE work_orders
+       SET salesOrderNo = ?, quoteId = ?, customerId = ?, customer = ?, customerCompany = ?, customerPoNo = ?, updatedAt = NOW()
+       WHERE id = ?`,
+      [
+        targetOrderNo,
+        targetSO.quoteId || null,
+        targetSO.customerId || targetWO.customerId || null,
+        newCustomer,
+        newCompany,
+        newPo,
+        targetWO.id
+      ]
+    );
+
+    // 5. Record audit log in soChangeInfo on target SO
+    let soChangeLog: any[] = [];
+    if (targetSO.soChangeInfo) {
+      try {
+        soChangeLog = typeof targetSO.soChangeInfo === 'string' ? JSON.parse(targetSO.soChangeInfo) : targetSO.soChangeInfo;
+        if (!Array.isArray(soChangeLog)) soChangeLog = [];
+      } catch {
+        soChangeLog = [];
+      }
+    }
+    soChangeLog.push({
+      action: 'ASSIGN_WORK_ORDER',
+      timestamp: new Date().toISOString(),
+      user: changedBy,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      previousSalesOrderNo,
+      newSalesOrderNo: targetOrderNo
+    });
+    await conn.query(
+      'UPDATE finished_goods_orders SET soChangeInfo = ?, lastEditedBy = ?, lastEditedAt = NOW() WHERE id = ?',
+      [JSON.stringify(soChangeLog), changedBy, targetSO.id]
+    );
+
+    await conn.commit();
+    res.json({
+      success: true,
+      workOrderId: targetWO.id,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      salesOrderNo: targetOrderNo,
+      previousSalesOrderNo
+    });
+  } catch (error: any) {
+    await conn.rollback();
+    console.error('Error assigning work order to sales order:', error);
+    res.status(500).json({ error: error.message || 'Internal Server Error' });
+  } finally {
+    conn.release();
+  }
+});
+
 // 7. Equipment Release & Outward Gate Pass Generation
 app.post('/api/production/service-jobs/:id/release', async (req, res) => {
   const conn = await db.getConnection();
@@ -26960,6 +29931,108 @@ app.post('/api/production/service-jobs/:id/release', async (req, res) => {
     await conn.rollback();
     console.error('Error releasing service job:', error);
     res.status(500).json({ error: error.message });
+  } finally {
+    conn.release();
+  }
+});
+
+// ASSIGN / REASSIGN WORK ORDER TO A SALES ORDER (DETACHING FROM PREVIOUS SO)
+app.post('/api/finished-goods-orders/:id/assign-work-order', async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    const rawSoId = decodeURIComponent(req.params.id || '').trim();
+    const rawWoNo = String(req.body.workOrderNo || req.body.woNo || '').trim().replace(/\s+/g, '');
+    const changedBy = String(req.body.changedBy || 'Admin').trim();
+
+    if (!rawWoNo) {
+      return res.status(400).json({ error: 'Work Order number is required.' });
+    }
+
+    // 1. Find target Sales Order
+    const [soRows]: any = await conn.query(
+      'SELECT * FROM finished_goods_orders WHERE id = ? OR orderNo = ? LIMIT 1',
+      [rawSoId, rawSoId]
+    );
+    if (!soRows || soRows.length === 0) {
+      return res.status(404).json({ error: 'Target Sales Order not found.' });
+    }
+    const targetSO = soRows[0];
+    const targetOrderNo = targetSO.orderNo || targetSO.id;
+
+    // 2. Find target Work Order (exact or case-insensitive match on id or orderNo)
+    const [woRows]: any = await conn.query(
+      'SELECT * FROM work_orders WHERE UPPER(id) = UPPER(?) OR UPPER(orderNo) = UPPER(?) LIMIT 1',
+      [rawWoNo, rawWoNo]
+    );
+    if (!woRows || woRows.length === 0) {
+      return res.status(404).json({ error: `Work Order "${rawWoNo}" not found.` });
+    }
+    const targetWO = woRows[0];
+    const previousSalesOrderNo = targetWO.salesOrderNo || null;
+
+    await conn.beginTransaction();
+
+    // 3. Detach any other Work Order currently assigned to this target Sales Order
+    await conn.query(
+      'UPDATE work_orders SET salesOrderNo = NULL, quoteId = NULL, updatedAt = NOW() WHERE salesOrderNo = ? AND id != ?',
+      [targetOrderNo, targetWO.id]
+    );
+
+    // 4. Reassign the target Work Order to the target Sales Order (detaching it from its previous SO)
+    const newCustomer = targetSO.customerCompany || targetSO.customerName || targetWO.customer;
+    const newCompany = targetSO.customerCompany || targetSO.customerName || targetWO.customerCompany;
+    const newPo = targetSO.customerPoNo || targetWO.customerPoNo || null;
+
+    await conn.query(
+      `UPDATE work_orders
+       SET salesOrderNo = ?, quoteId = ?, customerId = ?, customer = ?, customerCompany = ?, customerPoNo = ?, updatedAt = NOW()
+       WHERE id = ?`,
+      [
+        targetOrderNo,
+        targetSO.quoteId || null,
+        targetSO.customerId || targetWO.customerId || null,
+        newCustomer,
+        newCompany,
+        newPo,
+        targetWO.id
+      ]
+    );
+
+    // 5. Record audit log in soChangeInfo on target SO
+    let soChangeLog: any[] = [];
+    if (targetSO.soChangeInfo) {
+      try {
+        soChangeLog = typeof targetSO.soChangeInfo === 'string' ? JSON.parse(targetSO.soChangeInfo) : targetSO.soChangeInfo;
+        if (!Array.isArray(soChangeLog)) soChangeLog = [];
+      } catch {
+        soChangeLog = [];
+      }
+    }
+    soChangeLog.push({
+      action: 'ASSIGN_WORK_ORDER',
+      timestamp: new Date().toISOString(),
+      user: changedBy,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      previousSalesOrderNo,
+      newSalesOrderNo: targetOrderNo
+    });
+    await conn.query(
+      'UPDATE finished_goods_orders SET soChangeInfo = ?, lastEditedBy = ?, lastEditedAt = NOW() WHERE id = ?',
+      [JSON.stringify(soChangeLog), changedBy, targetSO.id]
+    );
+
+    await conn.commit();
+    res.json({
+      success: true,
+      workOrderId: targetWO.id,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      salesOrderNo: targetOrderNo,
+      previousSalesOrderNo
+    });
+  } catch (error: any) {
+    await conn.rollback();
+    console.error('Error assigning work order to sales order:', error);
+    res.status(500).json({ error: error.message || 'Internal Server Error' });
   } finally {
     conn.release();
   }
@@ -27187,6 +30260,108 @@ app.post('/api/production/service-jobs/:id/dispatch-bill', async (req, res) => {
     await conn.rollback();
     console.error('Error in dispatch-bill:', error);
     res.status(500).json({ error: error.message });
+  } finally {
+    conn.release();
+  }
+});
+
+// ASSIGN / REASSIGN WORK ORDER TO A SALES ORDER (DETACHING FROM PREVIOUS SO)
+app.post('/api/finished-goods-orders/:id/assign-work-order', async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    const rawSoId = decodeURIComponent(req.params.id || '').trim();
+    const rawWoNo = String(req.body.workOrderNo || req.body.woNo || '').trim().replace(/\s+/g, '');
+    const changedBy = String(req.body.changedBy || 'Admin').trim();
+
+    if (!rawWoNo) {
+      return res.status(400).json({ error: 'Work Order number is required.' });
+    }
+
+    // 1. Find target Sales Order
+    const [soRows]: any = await conn.query(
+      'SELECT * FROM finished_goods_orders WHERE id = ? OR orderNo = ? LIMIT 1',
+      [rawSoId, rawSoId]
+    );
+    if (!soRows || soRows.length === 0) {
+      return res.status(404).json({ error: 'Target Sales Order not found.' });
+    }
+    const targetSO = soRows[0];
+    const targetOrderNo = targetSO.orderNo || targetSO.id;
+
+    // 2. Find target Work Order (exact or case-insensitive match on id or orderNo)
+    const [woRows]: any = await conn.query(
+      'SELECT * FROM work_orders WHERE UPPER(id) = UPPER(?) OR UPPER(orderNo) = UPPER(?) LIMIT 1',
+      [rawWoNo, rawWoNo]
+    );
+    if (!woRows || woRows.length === 0) {
+      return res.status(404).json({ error: `Work Order "${rawWoNo}" not found.` });
+    }
+    const targetWO = woRows[0];
+    const previousSalesOrderNo = targetWO.salesOrderNo || null;
+
+    await conn.beginTransaction();
+
+    // 3. Detach any other Work Order currently assigned to this target Sales Order
+    await conn.query(
+      'UPDATE work_orders SET salesOrderNo = NULL, quoteId = NULL, updatedAt = NOW() WHERE salesOrderNo = ? AND id != ?',
+      [targetOrderNo, targetWO.id]
+    );
+
+    // 4. Reassign the target Work Order to the target Sales Order (detaching it from its previous SO)
+    const newCustomer = targetSO.customerCompany || targetSO.customerName || targetWO.customer;
+    const newCompany = targetSO.customerCompany || targetSO.customerName || targetWO.customerCompany;
+    const newPo = targetSO.customerPoNo || targetWO.customerPoNo || null;
+
+    await conn.query(
+      `UPDATE work_orders
+       SET salesOrderNo = ?, quoteId = ?, customerId = ?, customer = ?, customerCompany = ?, customerPoNo = ?, updatedAt = NOW()
+       WHERE id = ?`,
+      [
+        targetOrderNo,
+        targetSO.quoteId || null,
+        targetSO.customerId || targetWO.customerId || null,
+        newCustomer,
+        newCompany,
+        newPo,
+        targetWO.id
+      ]
+    );
+
+    // 5. Record audit log in soChangeInfo on target SO
+    let soChangeLog: any[] = [];
+    if (targetSO.soChangeInfo) {
+      try {
+        soChangeLog = typeof targetSO.soChangeInfo === 'string' ? JSON.parse(targetSO.soChangeInfo) : targetSO.soChangeInfo;
+        if (!Array.isArray(soChangeLog)) soChangeLog = [];
+      } catch {
+        soChangeLog = [];
+      }
+    }
+    soChangeLog.push({
+      action: 'ASSIGN_WORK_ORDER',
+      timestamp: new Date().toISOString(),
+      user: changedBy,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      previousSalesOrderNo,
+      newSalesOrderNo: targetOrderNo
+    });
+    await conn.query(
+      'UPDATE finished_goods_orders SET soChangeInfo = ?, lastEditedBy = ?, lastEditedAt = NOW() WHERE id = ?',
+      [JSON.stringify(soChangeLog), changedBy, targetSO.id]
+    );
+
+    await conn.commit();
+    res.json({
+      success: true,
+      workOrderId: targetWO.id,
+      workOrderNo: targetWO.orderNo || targetWO.id,
+      salesOrderNo: targetOrderNo,
+      previousSalesOrderNo
+    });
+  } catch (error: any) {
+    await conn.rollback();
+    console.error('Error assigning work order to sales order:', error);
+    res.status(500).json({ error: error.message || 'Internal Server Error' });
   } finally {
     conn.release();
   }

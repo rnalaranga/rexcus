@@ -7,7 +7,7 @@ import {
   Calendar, DollarSign, ArrowUpRight, CheckCircle2, ChevronRight, ChevronDown, X,
   Printer, Eye, FileText, Shield, Download, ExternalLink, Hash, Factory,
   ShoppingBag, Receipt, UploadCloud, Paperclip, Camera, Maximize2, Minimize2,
-  Star, XCircle, Ban, Edit3, RotateCcw, Tag, FileCheck
+  Star, XCircle, Ban, Edit3, RotateCcw, Tag, FileCheck, ArrowLeftRight
 } from 'lucide-react'
 import { GlassCard } from '@/components/ui/GlassCard'
 import { Button } from '@/components/ui/Button'
@@ -58,6 +58,7 @@ import {
   fetchAllCustomerGRNs,
   fetchNextDocumentNumber,
   changeSalesOrderNumber,
+  assignWorkOrderToSalesOrder,
   uploadFileToStorage,
   approveOrderAdvanceWaiver
 } from '@/lib/api'
@@ -340,6 +341,11 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
   const [newOrderNoInput, setNewOrderNoInput] = useState<string>('')
   const [submittingChangeNumber, setSubmittingChangeNumber] = useState(false)
 
+  // Assign / Change Work Order State
+  const [assignWoTarget, setAssignWoTarget] = useState<{ order: any; currentWO: any } | null>(null)
+  const [assignWoInput, setAssignWoInput] = useState<string>('')
+  const [submittingAssignWo, setSubmittingAssignWo] = useState(false)
+
   // Rework Sales Order Modal State
   const [reworkModalState, setReworkModalState] = useState<{ order: any; mode: 'create' | 'update_billing' } | null>(null)
 
@@ -432,6 +438,46 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
       toast(err.message || 'Failed to change Sales Order number', 'error');
     } finally {
       setSubmittingChangeNumber(false);
+    }
+  };
+
+  const handleOpenAssignWoModal = (order: any, currentWO: any) => {
+    setAssignWoTarget({ order, currentWO: currentWO || null });
+    setAssignWoInput(currentWO ? (currentWO.orderNo || currentWO.id || '') : '');
+  };
+
+  const handleConfirmAssignWo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!assignWoTarget) return;
+    const cleanWoNo = assignWoInput.trim().replace(/\s+/g, '');
+    if (!cleanWoNo) {
+      toast('Please enter a valid Work Order number (e.g. WO-SO-6285).', 'error');
+      return;
+    }
+    try {
+      setSubmittingAssignWo(true);
+      const changedBy = user?.name || user?.username || 'Admin';
+      const res = await assignWorkOrderToSalesOrder(
+        assignWoTarget.order.id || assignWoTarget.order.orderNo,
+        cleanWoNo,
+        changedBy
+      );
+      const prevMsg = res?.previousSalesOrderNo
+        ? ` (detached from ${res.previousSalesOrderNo})`
+        : '';
+      toast(
+        `Work Order ${res?.workOrderNo || cleanWoNo} assigned to ${res?.salesOrderNo || assignWoTarget.order.orderNo}${prevMsg}!`,
+        'success'
+      );
+      setAssignWoTarget(null);
+      invalidateDataCache('fgo');
+      invalidateDataCache('workOrders');
+      await Promise.all([refetch(), loadWorkOrders()]);
+    } catch (err: any) {
+      console.error('Failed to assign Work Order:', err);
+      toast(err.message || 'Failed to assign Work Order', 'error');
+    } finally {
+      setSubmittingAssignWo(false);
     }
   };
 
@@ -2589,10 +2635,18 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
 
   const workOrdersByOrderNo = useMemo(() => {
     const map = new Map<string, any>();
+    // First pass: fallback keys only for WOs without an explicit salesOrderNo
     workOrdersList.forEach((w: any) => {
-      if (w.orderNo) map.set(w.orderNo, w);
-      if (w.salesOrderNo) map.set(w.salesOrderNo, w);
-      if (w.sourceQuoteId) map.set(String(w.sourceQuoteId), w);
+      if (!w.salesOrderNo) {
+        if (w.orderNo) map.set(w.orderNo, w);
+        if (w.sourceQuoteId) map.set(String(w.sourceQuoteId), w);
+      }
+    });
+    // Second pass: explicit salesOrderNo always takes precedence
+    workOrdersList.forEach((w: any) => {
+      if (w.salesOrderNo) {
+        map.set(w.salesOrderNo, w);
+      }
     });
     return map;
   }, [workOrdersList]);
@@ -3103,11 +3157,27 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
                 className="w-full px-3 py-2 text-xs flex items-center justify-between hover:bg-surface2 transition-colors text-primary font-medium"
               >
                 <span className="flex items-center gap-2">
-                  <Factory size={13} className="text-amber-500" /> Send to Production (Work Order)
+                  <Factory size={13} className="text-amber-500" /> Create Work Order
                 </span>
-                <span className="text-[10px] text-muted font-mono">+WO</span>
+                <span className="text-[10px] text-amber-600 dark:text-amber-400 font-mono px-1 py-0.2 bg-amber-500/10 border border-amber-500/20">+ Create WO</span>
               </button>
             )}
+
+            {/* Assign / Change Work Order */}
+            <button
+              type="button"
+              onClick={() => {
+                setOpenActionOrderId(null)
+                handleOpenAssignWoModal(order, existingWO)
+              }}
+              className="w-full px-3 py-2 text-xs flex items-center justify-between hover:bg-indigo-50 dark:hover:bg-indigo-950/30 transition-colors text-indigo-600 dark:text-indigo-400 font-medium"
+              title="Assign or swap an existing Work Order (e.g. WO-SO-6285) to this Sales Order"
+            >
+              <span className="flex items-center gap-2">
+                <ArrowLeftRight size={13} className="text-indigo-500" /> Assign / Change Work Order
+              </span>
+              <span className="text-[10px] font-mono px-1 py-0.2 bg-indigo-500/10 border border-indigo-500/20">Swap WO</span>
+            </button>
 
             {/* 3. Dispatch & Gate Pass (Direct Dispatch without Work Order) */}
             {remainingToDispatch > 0 && !order.isDispatched ? (
@@ -7529,6 +7599,135 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
           </form>
         </Modal>
       )}
+
+      {/* Assign / Change Work Order Modal */}
+      {assignWoTarget && (() => {
+        const cleanTyped = assignWoInput.trim().toUpperCase();
+        const matchedWo = cleanTyped
+          ? workOrdersList.find((w: any) =>
+              String(w.orderNo || '').toUpperCase() === cleanTyped ||
+              String(w.id || '').toUpperCase() === cleanTyped
+            )
+          : null;
+        const targetSoNo = assignWoTarget.order.orderNo || assignWoTarget.order.id;
+
+        return (
+          <Modal
+            isOpen={true}
+            onClose={() => {
+              if (!submittingAssignWo) setAssignWoTarget(null);
+            }}
+            title={`Assign / Change Work Order — #${targetSoNo}`}
+          >
+            <form onSubmit={handleConfirmAssignWo} className="space-y-4">
+              <div className="p-3 bg-indigo-500/10 border border-indigo-500/20 rounded-none text-xs text-indigo-700 dark:text-indigo-300 space-y-1">
+                <div className="font-bold flex items-center gap-1.5">
+                  <ArrowLeftRight size={14} className="shrink-0" /> Work Order Reassignment &amp; Traceability
+                </div>
+                <p>
+                  Enter an existing Work Order number (e.g. <span className="font-mono font-bold">WO-SO-6285</span>) to assign it to <span className="font-mono font-bold">{targetSoNo}</span>. It will automatically be detached from its current Sales Order and updated in Traceability.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-secondary uppercase tracking-wider mb-1">
+                    Target Sales Order
+                  </label>
+                  <input
+                    type="text"
+                    disabled
+                    value={targetSoNo}
+                    className="w-full bg-surface2 border border-theme-subtle rounded-none p-2 font-mono text-xs text-muted cursor-not-allowed"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-secondary uppercase tracking-wider mb-1">
+                    Current Linked Work Order
+                  </label>
+                  <input
+                    type="text"
+                    disabled
+                    value={assignWoTarget.currentWO ? (assignWoTarget.currentWO.orderNo || assignWoTarget.currentWO.id) : 'None (No WO Linked)'}
+                    className="w-full bg-surface2 border border-theme-subtle rounded-none p-2 font-mono text-xs text-muted cursor-not-allowed"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-secondary uppercase tracking-wider mb-1">
+                  Work Order Number to Assign <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  list="assign-wo-options"
+                  autoFocus
+                  required
+                  value={assignWoInput}
+                  onChange={(e) => setAssignWoInput(e.target.value)}
+                  placeholder="e.g. WO-SO-6285"
+                  className="w-full bg-surface border border-theme-subtle rounded-none p-2 font-mono text-xs text-primary outline-none focus:border-indigo-500"
+                />
+                <datalist id="assign-wo-options">
+                  {workOrdersList.map((w: any) => {
+                    const wNo = w.orderNo || w.id;
+                    return (
+                      <option key={w.id} value={wNo}>
+                        {wNo} {w.salesOrderNo ? `(Currently: ${w.salesOrderNo})` : '(Unassigned)'} — {w.customerCompany || w.customer || ''}
+                      </option>
+                    );
+                  })}
+                </datalist>
+                <span className="text-[11px] text-muted mt-1 block">
+                  Type the Work Order number directly or pick from existing Work Orders.
+                </span>
+              </div>
+
+              {matchedWo && (
+                <div className={`p-2.5 border text-xs rounded-none ${
+                  matchedWo.salesOrderNo === targetSoNo
+                    ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-amber-500/10 border-amber-500/25 text-amber-700 dark:text-amber-300'
+                }`}>
+                  {matchedWo.salesOrderNo === targetSoNo ? (
+                    <span><strong className="font-mono">{matchedWo.orderNo || matchedWo.id}</strong> is already assigned to <strong className="font-mono">{targetSoNo}</strong>.</span>
+                  ) : matchedWo.salesOrderNo ? (
+                    <span>
+                      <strong className="font-mono">{matchedWo.orderNo || matchedWo.id}</strong> is currently assigned to <strong className="font-mono">{matchedWo.salesOrderNo}</strong>. Saving will detach it from <strong className="font-mono">{matchedWo.salesOrderNo}</strong> and assign it to <strong className="font-mono">{targetSoNo}</strong>.
+                    </span>
+                  ) : (
+                    <span>
+                      <strong className="font-mono">{matchedWo.orderNo || matchedWo.id}</strong> is currently unassigned and will be linked to <strong className="font-mono">{targetSoNo}</strong>.
+                    </span>
+                  )}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-theme-subtle">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setAssignWoTarget(null)}
+                  disabled={submittingAssignWo}
+                  className="text-xs"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  loading={submittingAssignWo}
+                  className="text-xs bg-indigo-600 hover:bg-indigo-700 text-white font-bold"
+                >
+                  Assign Work Order
+                </Button>
+              </div>
+            </form>
+          </Modal>
+        );
+      })()}
 
       {/* Unpaid Proforma Warning & Resolution Modal */}
       {unpaidProformaPrompt && (

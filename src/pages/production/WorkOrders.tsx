@@ -438,11 +438,11 @@ export const WorkOrders: React.FC = () => {
     // 2. Linked Customer / Sales Order
     const linkedOrder = orders.find((o: any) => 
       (row.salesOrderNo && (o.orderNo === row.salesOrderNo || o.id === row.salesOrderNo)) ||
-      (row.orderNo && (o.orderNo === row.orderNo || (row.title && row.title.includes(o.orderNo))))
-    ) || orders.find((o: any) => 
+      (!row.salesOrderNo && row.orderNo && (o.orderNo === row.orderNo || (row.title && row.title.includes(o.orderNo))))
+    ) || (!row.salesOrderNo ? orders.find((o: any) => 
       (row.sourceQuoteId && o.quoteId && String(o.quoteId) === String(row.sourceQuoteId)) ||
       (row.quotationNo && o.quotationNo && String(o.quotationNo) === String(row.quotationNo))
-    )
+    ) : undefined)
     if (linkedOrder) {
       traces.push({
         type: 'order',
