@@ -1731,6 +1731,51 @@ export const Quotations: React.FC = () => {
               </>
             )}
 
+            {/* Proforma Invoice (PI) Actions */}
+            {(() => {
+              const linkedProforma = (allInvoices || []).find((inv: any) =>
+                (inv.isProforma || inv.invoiceType === 'proforma' || String(inv.id || inv.invoiceNo || '').startsWith('PI-')) &&
+                (
+                  (latestMain?.id && String(inv.quotationId) === String(latestMain.id)) ||
+                  (group?.quoNo && (String(inv.quotationNo) === String(group.quoNo) || String(inv.orderNo) === String(group.quoNo)))
+                )
+              );
+              return (
+                <>
+                  {linkedProforma && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActivePrintProforma(linkedProforma);
+                        setOpenActionId(null);
+                      }}
+                      className="w-full px-3.5 py-2 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 flex items-center justify-between transition-colors text-left"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <FileText size={14} className="shrink-0 text-blue-500" />
+                        <span>View Advance Proforma ({linkedProforma.invoiceNo || linkedProforma.id})</span>
+                      </span>
+                      <span className="text-[10px] font-mono px-1.5 py-0.2 bg-blue-500/10 border border-blue-500/20">PI</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleGenerateAdvanceProforma(group, latestMain);
+                      setOpenActionId(null);
+                    }}
+                    className="w-full px-3.5 py-2 text-xs font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 flex items-center justify-between transition-colors text-left"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <FileText size={14} className="shrink-0 text-indigo-500" />
+                      <span>{linkedProforma ? 'Generate New Proforma (PI)' : 'Generate Advance Proforma (PI)'}</span>
+                    </span>
+                    <span className="text-[10px] font-mono px-1.5 py-0.2 bg-indigo-500/10 border border-indigo-500/20">+PI</span>
+                  </button>
+                </>
+              );
+            })()}
+
                         {/* Print Documents: Sales Order, Work Order, Dispatch Gate Pass */}
             <div className="my-1 border-t border-zinc-200 dark:border-zinc-800" />
             <div className="px-3.5 py-1 text-[10px] font-bold text-zinc-400 dark:text-zinc-500 uppercase tracking-wider font-mono">
