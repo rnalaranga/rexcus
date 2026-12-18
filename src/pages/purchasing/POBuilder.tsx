@@ -562,6 +562,8 @@ export const POBuilder: React.FC = () => {
   let totalTax = 0;
   let taxBreakdown: any = null;
 
+  const effectiveTaxInclusive = Boolean(taxEnabled && selectedTaxProfile && isTaxInclusive);
+
   if (taxEnabled && selectedTaxProfile) {
     const t1Rate = Number(selectedTaxProfile.tax1_rate) || 0;
     const t2Rate = Number(selectedTaxProfile.tax2_rate) || 0;
@@ -569,7 +571,7 @@ export const POBuilder: React.FC = () => {
     const t2 = t2Rate / 100;
 
     const isSsclHidden = Boolean(t1Rate > 0 && selectedTaxProfile.tax1_show_separately === 0);
-    const isVatSeparate = Boolean(t2Rate > 0 ? selectedTaxProfile.tax2_show_separately === 1 : true);
+    const isVatSeparate = Boolean(t2Rate > 0 && selectedTaxProfile.tax2_show_separately === 1);
     const isSsclSeparate = Boolean(t1Rate > 0 && selectedTaxProfile.tax1_show_separately === 1);
 
     if (isTaxInclusive) {
@@ -577,18 +579,23 @@ export const POBuilder: React.FC = () => {
       let t1Amount = 0;
       let t2Amount = 0;
 
-      if (isSsclHidden && isVatSeparate) {
-        // Option 2: VAT separate, SSCL absorbed into supply value
-        baseSubtotal = netTaxableAmount / (1 + t2);
-        t2Amount = netTaxableAmount - baseSubtotal;
-        t1Amount = 0;
-      } else if (isSsclSeparate && isVatSeparate) {
+      if (isSsclSeparate && isVatSeparate) {
         // Option 3: Both separate
         const divisor = selectedTaxProfile.tax2_compound ? ((1 + t1) * (1 + t2)) : (1 + t1 + t2);
         baseSubtotal = netTaxableAmount / divisor;
         t1Amount = baseSubtotal * t1;
         const baseForT2 = selectedTaxProfile.tax2_compound ? (baseSubtotal + t1Amount) : baseSubtotal;
         t2Amount = baseForT2 * t2;
+      } else if (isVatSeparate) {
+        // VAT separate (covers both VAT-only like tp_vat18 and SSCL-absorbed + VAT-separate like Option 2)
+        baseSubtotal = netTaxableAmount / (1 + t2);
+        t2Amount = netTaxableAmount - baseSubtotal;
+        t1Amount = 0;
+      } else if (isSsclSeparate) {
+        // SSCL separate only
+        baseSubtotal = netTaxableAmount / (1 + t1);
+        t1Amount = netTaxableAmount - baseSubtotal;
+        t2Amount = 0;
       } else {
         // Option 1: Both absorbed
         baseSubtotal = netTaxableAmount;
@@ -597,7 +604,9 @@ export const POBuilder: React.FC = () => {
       }
 
       t1Amount = Math.round(t1Amount * 100) / 100;
-      t2Amount = Math.round((netTaxableAmount - (Math.round(baseSubtotal * 100) / 100) - t1Amount) * 100) / 100;
+      t2Amount = isVatSeparate
+        ? Math.round((netTaxableAmount - (Math.round(baseSubtotal * 100) / 100) - t1Amount) * 100) / 100
+        : 0;
       totalTax = t1Amount + t2Amount;
       taxBreakdown = {
         profileName: selectedTaxProfile.name,
@@ -648,7 +657,7 @@ export const POBuilder: React.FC = () => {
     totalTax = items.reduce((sum, item) => sum + ((((Number(item.qty) || 0) * (Number(item.unitPrice) || 0) - (Number(item.discount) || 0))) * ((Number(item.taxRate) || 0) / 100)), 0);
   }
 
-  const grandTotal = isTaxInclusive ? (netTaxableAmount + shippingCost) : (netTaxableAmount + totalTax + shippingCost);
+  const grandTotal = effectiveTaxInclusive ? (netTaxableAmount + shippingCost) : (netTaxableAmount + totalTax + shippingCost);
 
   // Filter all bills linked to this PO (Multiple Invoices per PO)
   const poBills = useMemo(() => {
@@ -683,7 +692,7 @@ export const POBuilder: React.FC = () => {
         date: date || new Date().toISOString().slice(0, 10), 
         expectedDate: expectedDate || null, 
         items, 
-        subtotal: isTaxInclusive ? Math.max(0, Number((netTaxableAmount - totalTax).toFixed(2))) : (Number(subtotal) || 0), 
+        subtotal: effectiveTaxInclusive ? Math.max(0, Number((netTaxableAmount - totalTax).toFixed(2))) : (Number(subtotal) || 0), 
         tax: Number(totalTax) || 0, 
         totalAmount: Number(grandTotal) || 0, 
         notes, 
@@ -1269,7 +1278,7 @@ export const POBuilder: React.FC = () => {
               
               <div className="space-y-4 text-xs font-medium text-secondary">
                 <div className="flex justify-between items-center">
-                  <span>{isTaxInclusive ? 'Gross Item Total (Inc. Tax)' : 'Subtotal'}</span>
+                  <span>{effectiveTaxInclusive ? 'Gross Item Total (Inc. Tax)' : 'Subtotal'}</span>
                   <span className="text-foreground font-mono">{fmtMoney(subtotal)}</span>
                 </div>
                 {totalDiscount > 0 && (
@@ -1554,11 +1563,11 @@ export const POBuilder: React.FC = () => {
             date,
             expectedDate,
             items,
-            subtotal: isTaxInclusive ? Math.max(0, Number((netTaxableAmount - totalTax).toFixed(2))) : subtotal,
+            subtotal: effectiveTaxInclusive ? Math.max(0, Number((netTaxableAmount - totalTax).toFixed(2))) : subtotal,
             tax: totalTax,
             shippingCost,
             totalAmount: grandTotal,
-            isTaxInclusive,
+            isTaxInclusive: effectiveTaxInclusive,
             notes,
             terms,
             shippingMethod,
