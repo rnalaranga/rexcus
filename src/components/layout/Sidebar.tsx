@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils'
 import { useAuth } from '@/contexts/AuthContext'
 import { useSettings } from '@/contexts/SettingsContext'
 import { useNavLoading } from '@/contexts/NavLoadingContext'
+import { isChristmasSeason } from '@/components/common/ChristmasSnowOverlay'
 import { prefetchRoute } from '@/lib/prefetchRoute'
 
 interface NavItem {
@@ -151,14 +152,85 @@ export const Sidebar: React.FC = () => {
       (item.path !== '/crm' && location.pathname.startsWith(item.path))
     )
 
+  const showChristmasIce = isChristmasSeason()
+
   return (
     <aside
       className={cn(
-        'flex flex-col h-full flex-shrink-0 overflow-hidden transition-all duration-300 ease-in-out',
-        'bg-[#0f0f10] border-r border-white/[0.06]',
+        'relative flex flex-col h-full flex-shrink-0 overflow-hidden transition-all duration-300 ease-in-out',
+        showChristmasIce
+          ? 'bg-[#0f0f10] border-r border-sky-200/15 shadow-[inset_0_0_28px_rgba(186,230,253,0.05)]'
+          : 'bg-[#0f0f10] border-r border-white/[0.06]',
         collapsed ? 'w-[56px]' : 'w-[220px]'
       )}
     >
+      {/* Frosted Ice Corner Accents (Christmas: Dec 1-27) */}
+      {showChristmasIce && (
+      <div aria-hidden="true" className="pointer-events-none select-none print:hidden">
+        {/* Top-left & Top-right icy frost glow */}
+        <div
+          className="absolute top-0 left-0 w-24 h-20"
+          style={{
+            background: 'radial-gradient(circle at 0% 0%, rgba(224,242,254,0.22) 0%, rgba(186,230,253,0.08) 42%, transparent 75%)'
+          }}
+        />
+        <div
+          className="absolute top-0 right-0 w-24 h-20"
+          style={{
+            background: 'radial-gradient(circle at 100% 0%, rgba(224,242,254,0.22) 0%, rgba(186,230,253,0.08) 42%, transparent 75%)'
+          }}
+        />
+        {/* Delicate top-edge frost & icicles */}
+        <svg
+          viewBox="0 0 220 26"
+          preserveAspectRatio="none"
+          className="absolute top-0 left-0 w-full h-5 opacity-85 drop-shadow-[0_2px_4px_rgba(186,230,253,0.35)]"
+        >
+          <defs>
+            <linearGradient id="sidebarIceTop" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#f0f9ff" stopOpacity="0.9" />
+              <stop offset="65%" stopColor="#bae6fd" stopOpacity="0.55" />
+              <stop offset="100%" stopColor="#7dd3fc" stopOpacity="0.15" />
+            </linearGradient>
+          </defs>
+          <path
+            d="M0,0 L220,0 L220,14 C214,19 211,9 207,17 C203,24 199,7 194,13 C189,18 186,5 180,8 C172,11 168,4 158,4 C142,4 134,3 110,3 C86,3 76,4 62,4 C50,4 44,10 38,8 C32,6 28,18 24,13 C19,7 16,24 12,17 C8,9 5,19 0,14 Z"
+            fill="url(#sidebarIceTop)"
+          />
+        </svg>
+
+        {/* Bottom-left & Bottom-right icy frost glow */}
+        <div
+          className="absolute bottom-0 left-0 w-24 h-20"
+          style={{
+            background: 'radial-gradient(circle at 0% 100%, rgba(224,242,254,0.22) 0%, rgba(186,230,253,0.08) 45%, transparent 75%)'
+          }}
+        />
+        <div
+          className="absolute bottom-0 right-0 w-24 h-20"
+          style={{
+            background: 'radial-gradient(circle at 100% 100%, rgba(224,242,254,0.22) 0%, rgba(186,230,253,0.08) 45%, transparent 75%)'
+          }}
+        />
+        {/* Bottom-corner snow/ice drift */}
+        <svg
+          viewBox="0 0 220 20"
+          preserveAspectRatio="none"
+          className="absolute bottom-0 left-0 w-full h-4 opacity-80"
+        >
+          <defs>
+            <linearGradient id="sidebarIceBottom" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#bae6fd" stopOpacity="0.35" />
+              <stop offset="100%" stopColor="#f0f9ff" stopOpacity="0.85" />
+            </linearGradient>
+          </defs>
+          <path
+            d="M0,20 L0,6 C12,10 24,14 42,15 C64,17 85,18 110,18 C135,18 156,17 178,15 C196,14 208,10 220,6 L220,20 Z"
+            fill="url(#sidebarIceBottom)"
+          />
+        </svg>
+      </div>
+      )}
       {/* Brand */}
       <div className={cn(
         'flex items-center border-b border-white/[0.06] flex-shrink-0',

@@ -7609,9 +7609,13 @@ app.delete('/api/crm/grns/:id', async (req, res) => {
 // Helper: Reconcile finished goods orders and work orders dispatches against existing gate passes
 async function reconcileOrderDispatches(targetOrderId?: string) {
   try {
-    // 1. Fetch all current gate pass IDs
-    const [allGps]: any = await db.query('SELECT id FROM gate_passes');
-    const validGpIds = new Set(allGps.map((g: any) => String(g.id).trim()));
+    // 1. Fetch all current gate passes (including items so qty edits also sync)
+    const [allGps]: any = await db.query('SELECT id, items, orderId, orderNo FROM gate_passes');
+    const gpMap = new Map<string, any>();
+    for (const g of (allGps || [])) {
+      gpMap.set(String(g.id).trim(), g);
+    }
+    const validGpIds = new Set(gpMap.keys());
 
     // 2. Fetch orders to check
     let query = 'SELECT * FROM finished_goods_orders WHERE 1=1';
@@ -7637,6 +7641,7 @@ async function reconcileOrderDispatches(targetOrderId?: string) {
 
         const orphanedDispatches: any[] = [];
         const validDispatches: any[] = [];
+        let gpQtyChanged = false;
 
         for (const d of dispatches) {
           const gpRef = String(d.gatePassId || '').trim();
@@ -7644,13 +7649,33 @@ async function reconcileOrderDispatches(targetOrderId?: string) {
           if (gpRef && !validGpIds.has(gpRef)) {
             orphanedDispatches.push(d);
           } else {
-            validDispatches.push(d);
+            let syncedDispatch = { ...d };
+            if (gpRef && gpMap.has(gpRef)) {
+              const gp = gpMap.get(gpRef);
+              let gpItems: any[] = [];
+              try {
+                gpItems = typeof gp.items === 'string' ? JSON.parse(gp.items || '[]') : (gp.items || []);
+              } catch (e) { gpItems = []; }
+              if (Array.isArray(gpItems) && gpItems.length > 0) {
+                const actualGpQty = gpItems.reduce((sum: number, it: any) => sum + Number(it.qty || it.dispatchQty || 0), 0);
+                if (actualGpQty !== Number(d.dispatchedQty || 0)) {
+                  syncedDispatch.dispatchedQty = actualGpQty;
+                  syncedDispatch.items = gpItems;
+                  gpQtyChanged = true;
+                }
+              }
+            }
+            validDispatches.push(syncedDispatch);
           }
         }
 
+        const totalOrderQtyCheck = Math.max(1, Number(order.qty || 1));
+        const recomputedSum = validDispatches.reduce((acc: number, d: any) => acc + Number(d.dispatchedQty || 0), 0);
+        const qtyOutOfSync = validDispatches.length > 0 && recomputedSum !== Number(order.dispatchedQty || 0);
+
         const singleGpOrphaned = order.gatePassId && !validGpIds.has(String(order.gatePassId).trim());
 
-        if (orphanedDispatches.length > 0 || (singleGpOrphaned && validDispatches.length === 0)) {
+        if (orphanedDispatches.length > 0 || gpQtyChanged || qtyOutOfSync || (singleGpOrphaned && validDispatches.length === 0)) {
           // Restore inventory for orphaned items
           for (const orphan of orphanedDispatches) {
             let orphanItems = orphan.items;
@@ -7690,7 +7715,15 @@ async function reconcileOrderDispatches(targetOrderId?: string) {
           }
 
           const totalOrderQty = Math.max(1, Number(order.qty || 1));
-          const newDispatchedQty = validDispatches.reduce((acc: number, d: any) => acc + Number(d.dispatchedQty || 0), 0);
+          let runningCum = 0;
+          for (const vd of validDispatches) {
+            runningCum += Number(vd.dispatchedQty || 0);
+            vd.cumulativeQty = runningCum;
+            vd.remainingQty = Math.max(0, totalOrderQty - runningCum);
+            vd.totalJobQty = totalOrderQty;
+            vd.isFinalDispatch = runningCum >= totalOrderQty;
+          }
+          const newDispatchedQty = runningCum;
           const newIsDispatched = (newDispatchedQty >= totalOrderQty && totalOrderQty > 0) ? 1 : 0;
           const newStatus = (newDispatchedQty >= totalOrderQty && totalOrderQty > 0)
             ? 'Dispatched'
@@ -7722,7 +7755,7 @@ async function reconcileOrderDispatches(targetOrderId?: string) {
           // Linked work order
           if (order.orderNo) {
             try {
-              const [woRows]: any = await db.query('SELECT id, jobQty FROM work_orders WHERE orderNo = ?', [order.orderNo]);
+              const [woRows]: any = await db.query('SELECT id, jobQty FROM work_orders WHERE salesOrderNo = ? OR orderNo = ?', [order.orderNo, order.orderNo]);
               if (woRows.length > 0) {
                 const wo = woRows[0];
                 const woStatus = newIsDispatched ? 'Completed' : (newDispatchedQty > 0 ? 'Partially Dispatched' : 'In Progress');
