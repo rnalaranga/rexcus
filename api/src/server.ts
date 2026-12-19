@@ -19947,67 +19947,99 @@ app.post('/api/finance/credit-debit-notes', async (req, res) => {
       // Supplier Debit Note (Purchase Return): Debit Accounts Payable, Credit Inventory / Purchase Returns
       // Supplier Credit Note: Debit Inventory / Expense, Credit Accounts Payable
       let debitAccId = data.debitAccountId || '';
-      let creditAccId = data.creditAccountId || data.accountId || '';
+      let creditAccId = data.creditAccountId || '';
 
-      if (!debitAccId || !creditAccId) {
-        if (data.partyType === 'customer') {
-          if (noteType === 'credit_note') {
-            // Debit Sales Return (or Revenue acc_4000), Credit AR (acc_1500)
-            debitAccId = 'acc_4000';
-            creditAccId = 'acc_1500';
-          } else {
-            // Debit AR (acc_1500), Credit Revenue (acc_4000)
-            debitAccId = 'acc_1500';
-            creditAccId = 'acc_4000';
-          }
+      if (data.partyType === 'customer') {
+        if (noteType === 'credit_note') {
+          // Debit Sales Return / selected account, Credit AR (acc_1500)
+          if (!debitAccId) debitAccId = data.accountId || 'acc_4000';
+          if (!creditAccId) creditAccId = 'acc_1500';
         } else {
-          // Supplier
-          if (noteType === 'debit_note') {
-            // Debit AP (acc_2000), Credit Inventory/Expense (acc_5000 or acc_1400)
-            debitAccId = 'acc_2000';
-            creditAccId = 'acc_5000';
-          } else {
-            // Debit Expense (acc_5000), Credit AP (acc_2000)
-            debitAccId = 'acc_5000';
-            creditAccId = 'acc_2000';
-          }
+          // Debit AR (acc_1500), Credit Revenue / selected account
+          if (!debitAccId) debitAccId = 'acc_1500';
+          if (!creditAccId) creditAccId = data.accountId || 'acc_4000';
+        }
+      } else {
+        // Supplier
+        if (noteType === 'debit_note') {
+          // Debit AP (acc_2000), Credit Inventory/Income/selected account
+          if (!debitAccId) debitAccId = 'acc_2000';
+          if (!creditAccId) creditAccId = data.accountId || 'acc_5000';
+        } else {
+          // Debit Expense/selected account, Credit AP (acc_2000)
+          if (!debitAccId) debitAccId = data.accountId || 'acc_5000';
+          if (!creditAccId) creditAccId = 'acc_2000';
         }
       }
 
-      const line1 = `JL-${jeId}-1`;
-      const line2 = `JL-${jeId}-2`;
-      await conn.query('INSERT INTO journal_lines SET ?', {
-        id: line1,
-        entryId: jeId,
-        accountId: debitAccId,
-        debit: numAmount,
-        credit: 0,
-        description: `${noteType === 'credit_note' ? 'Credit Note' : 'Debit Note'} ${noteNo}`,
-        partyType: data.partyType === 'supplier' ? 'Supplier' : 'Customer',
-        partyId: data.partyId || null
-      });
+      const noteTax = Math.max(0, Number(data.taxAmount || 0));
+      const noteSubtotal = noteTax > 0 && Number(data.subtotal || 0) > 0
+        ? Math.min(numAmount, Number(data.subtotal))
+        : numAmount;
 
-      await conn.query('INSERT INTO journal_lines SET ?', {
-        id: line2,
-        entryId: jeId,
-        accountId: creditAccId,
-        debit: 0,
-        credit: numAmount,
-        description: `${noteType === 'credit_note' ? 'Credit Note' : 'Debit Note'} ${noteNo}`,
-        partyType: data.partyType === 'supplier' ? 'Supplier' : 'Customer',
-        partyId: data.partyId || null
-      });
+      // Resolve VAT account if taxAmount > 0
+      let vatAccId: string | null = null;
+      if (noteTax > 0 && Math.abs((noteSubtotal + noteTax) - numAmount) < 0.05) {
+        const preferredVatId = data.partyType === 'supplier'
+          ? 'e832ac1f-1faf-42db-b571-47641f7ff080' // 1501 VAT Receivable
+          : 'ACC-3707068'; // 2200 VAT Payable
+        const [vatAccRows]: any = await conn.query(
+          'SELECT id FROM chart_of_accounts WHERE id = ? OR UPPER(name) LIKE ? LIMIT 1',
+          [preferredVatId, data.partyType === 'supplier' ? '%VAT RECEIVABLE%' : '%VAT PAYABLE%']
+        );
+        if (vatAccRows && vatAccRows.length > 0) {
+          vatAccId = vatAccRows[0].id;
+        }
+      }
+
+      const journalEntriesToPost: Array<{ accountId: string; debit: number; credit: number; desc: string }> = [];
+      const baseDesc = `${noteType === 'credit_note' ? 'Credit Note' : 'Debit Note'} ${noteNo}`;
+
+      if (vatAccId && noteTax > 0) {
+        // AR/AP gets full numAmount; Revenue/Expense gets noteSubtotal; VAT gets noteTax
+        const isApOrArDebit = (data.partyType === 'supplier' && noteType === 'debit_note') || (data.partyType === 'customer' && noteType === 'debit_note');
+        if (isApOrArDebit) {
+          journalEntriesToPost.push({ accountId: debitAccId, debit: numAmount, credit: 0, desc: baseDesc });
+          journalEntriesToPost.push({ accountId: creditAccId, debit: 0, credit: noteSubtotal, desc: baseDesc });
+          journalEntriesToPost.push({ accountId: vatAccId, debit: 0, credit: noteTax, desc: `${baseDesc} (VAT)` });
+        } else {
+          journalEntriesToPost.push({ accountId: debitAccId, debit: noteSubtotal, credit: 0, desc: baseDesc });
+          journalEntriesToPost.push({ accountId: vatAccId, debit: noteTax, credit: 0, desc: `${baseDesc} (VAT)` });
+          journalEntriesToPost.push({ accountId: creditAccId, debit: 0, credit: numAmount, desc: baseDesc });
+        }
+      } else {
+        journalEntriesToPost.push({ accountId: debitAccId, debit: numAmount, credit: 0, desc: baseDesc });
+        journalEntriesToPost.push({ accountId: creditAccId, debit: 0, credit: numAmount, desc: baseDesc });
+      }
+
+      for (let idx = 0; idx < journalEntriesToPost.length; idx++) {
+        const jl = journalEntriesToPost[idx];
+        await conn.query('INSERT INTO journal_lines SET ?', {
+          id: `JL-${jeId}-${idx + 1}`,
+          entryId: jeId,
+          accountId: jl.accountId,
+          debit: jl.debit,
+          credit: jl.credit,
+          description: jl.desc,
+          partyType: data.partyType === 'supplier' ? 'Supplier' : 'Customer',
+          partyId: data.partyId || null
+        });
+      }
 
       // Update Chart of Account balances
-      const [accs]: any = await conn.query('SELECT id, type, balance FROM chart_of_accounts WHERE id IN (?, ?)', [debitAccId, creditAccId]);
-      for (const a of (accs || [])) {
-        if (a.id === debitAccId) {
-          const delta = (a.type === 'Asset' || a.type === 'Expense') ? numAmount : -numAmount;
-          await conn.query('UPDATE chart_of_accounts SET balance = balance + ? WHERE id = ?', [delta, a.id]);
-        } else if (a.id === creditAccId) {
-          const delta = (a.type === 'Asset' || a.type === 'Expense') ? -numAmount : numAmount;
-          await conn.query('UPDATE chart_of_accounts SET balance = balance + ? WHERE id = ?', [delta, a.id]);
-        }
+      const uniqueAccIds = Array.from(new Set(journalEntriesToPost.map(j => j.accountId)));
+      const [accs]: any = await conn.query(
+        `SELECT id, type, balance FROM chart_of_accounts WHERE id IN (${uniqueAccIds.map(() => '?').join(',')})`,
+        uniqueAccIds
+      );
+      const accTypeMap = new Map<string, string>((accs || []).map((a: any) => [a.id, String(a.type || '')]));
+      for (const jl of journalEntriesToPost) {
+        const accType = accTypeMap.get(jl.accountId);
+        if (!accType) continue;
+        const isDebitNormal = accType === 'Asset' || accType === 'Expense';
+        const netChange = jl.debit - jl.credit;
+        const delta = isDebitNormal ? netChange : -netChange;
+        await conn.query('UPDATE chart_of_accounts SET balance = balance + ? WHERE id = ?', [delta, jl.accountId]);
       }
     } catch (jeErr) {
       console.warn('Auto journal for note partially skipped:', jeErr);

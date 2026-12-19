@@ -15,6 +15,7 @@ import { useAccounts, useTaxProfiles } from '@/hooks/useFinance';
 import { useCustomers, useSuppliers, useInvoices, useFinishedGoodsOrders } from '@/hooks/useData';
 import { fetchCreditDebitNotes, createCreditDebitNote, fetchBills, fetchPOs, fetchGRNs, uploadFileToStorage, fetchBusyInvoices, createBusyInvoice, deleteBusyInvoice } from '@/lib/api';
 import { formatCurrency, resolveFileUrl, openDataUriOrUrl } from '@/lib/utils';
+import { printElement } from '@/lib/printElement';
 import { useDialog } from '@/components/ui/DialogProvider';
 import { useSettings } from '@/contexts/SettingsContext';
 import { toWords, formatGazetteDate } from '@/components/finance/InvoicePreview';
@@ -2062,11 +2063,16 @@ export const CreditDebitNotesTab: React.FC = () => {
                   visibility: visible !important;
                 }
                 #credit-debit-note-print-area {
-                  position: static !important;
+                  position: fixed !important;
+                  top: 0 !important;
+                  left: 0 !important;
+                  right: 0 !important;
                   width: 100% !important;
-                  max-width: 100% !important;
+                  max-width: 194mm !important;
                   margin: 0 auto !important;
                   box-shadow: none !important;
+                  page-break-inside: avoid !important;
+                  break-inside: avoid !important;
                 }
               }
             `}</style>
@@ -2076,6 +2082,9 @@ export const CreditDebitNotesTab: React.FC = () => {
                 Official Print Layout for <strong className="font-mono text-primary">{activePrintNote.noteNo}</strong>
                 {activePrintNote.relatedDocNo && (
                   <span> · Traceability: <strong>{activePrintNote.relatedDocType || 'Ref'} #{activePrintNote.relatedDocNo}</strong></span>
+                )}
+                {activePrintNote.externalRef && (
+                  <span> · Ref No: <strong className="font-mono text-primary">{activePrintNote.externalRef}</strong></span>
                 )}
               </div>
               <div className="flex items-center gap-2">
@@ -2092,7 +2101,12 @@ export const CreditDebitNotesTab: React.FC = () => {
                 <Button variant="ghost" size="sm" onClick={() => setActivePrintNote(null)}>
                   Close
                 </Button>
-                <Button variant="primary" size="sm" icon={Printer} onClick={() => window.print()}>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  icon={Printer}
+                  onClick={() => printElement('credit-debit-note-print-area', activePrintNote.noteNo || 'Credit_Debit_Note')}
+                >
                   Print / Save PDF
                 </Button>
               </div>
@@ -2229,6 +2243,16 @@ export const CreditDebitNotesTab: React.FC = () => {
                           {activePrintNote.relatedDocNo ? `#${activePrintNote.relatedDocNo}` : 'Direct Ledger Adjustment'}
                         </td>
                       </tr>
+                      {activePrintNote.externalRef && (
+                        <tr style={{ borderBottom: '1.2px solid #000000' }}>
+                          <td style={{ padding: '6px 8px', fontWeight: 700, borderRight: '1.2px solid #000000', backgroundColor: '#f8fafc' }}>
+                            Ref. Document No.
+                          </td>
+                          <td style={{ padding: '6px 8px', fontWeight: 800, fontFamily: 'monospace' }}>
+                            {activePrintNote.externalRef}
+                          </td>
+                        </tr>
+                      )}
                       {printContext.linkedDate && (
                         <tr style={{ borderBottom: '1.2px solid #000000' }}>
                           <td style={{ padding: '5px 8px', fontWeight: 700, borderRight: '1.2px solid #000000', backgroundColor: '#f8fafc' }}>
