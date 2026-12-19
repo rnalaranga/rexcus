@@ -409,7 +409,7 @@ export const MobileDashboard: React.FC = () => {
                       <span className="font-mono text-xs font-bold text-primary">{order.orderNo || order.id}</span>
                       <span className="text-[9px] px-1 py-0.2 rounded bg-surface2 text-muted font-semibold">{order.status || 'Active'}</span>
                     </div>
-                    <p className="text-[11px] text-muted truncate">{order.customerName || 'Customer'}</p>
+                    <p className="text-[11px] text-muted truncate">{order.customerCompany || order.customerName || 'Customer'}</p>
                   </div>
                   <div className="text-right shrink-0 ml-2 font-mono text-xs font-bold text-primary">
                     {formatCurrency(Number(order.totalPrice || 0), false, order.currency || 'LKR')}

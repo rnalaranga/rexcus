@@ -572,7 +572,7 @@ export const ReceivablesHub: React.FC = () => {
     const q = search.toLowerCase();
     return openInvoices.filter((inv: any) => {
       const invNo = (inv.invoiceNo || inv.id || '').toLowerCase();
-      const party = (inv.customerName || inv.customerId || '').toLowerCase();
+      const party = (inv.customerCompany || inv.customerName || inv.customerId || '').toLowerCase();
       return !q || invNo.includes(q) || party.includes(q);
     });
   }, [openInvoices, search]);
@@ -633,8 +633,8 @@ export const ReceivablesHub: React.FC = () => {
           return invSortDir === 'asc' ? rankA - rankB : rankB - rankA;
         }
       } else if (invSortField === 'customer') {
-        aVal = a.customerName || a.customerId || '';
-        bVal = b.customerName || b.customerId || '';
+        aVal = a.customerCompany || a.customerName || a.customerId || '';
+        bVal = b.customerCompany || b.customerName || b.customerId || '';
       } else if (invSortField === 'total') {
         return invSortDir === 'asc' 
           ? (Number(a.total || a.amount || 0) - Number(b.total || b.amount || 0))
@@ -1337,7 +1337,7 @@ export const ReceivablesHub: React.FC = () => {
                           </div>
                         </td>
                         <td className="px-4 py-3 font-semibold text-primary">
-                          {inv.customerName || inv.customerId || 'Customer'}
+                          {inv.customerCompany || inv.customerName || inv.customerId || 'Customer'}
                         </td>
                         <td className="px-4 py-3 text-muted font-mono">
                           {formatDate(inv.date)}
@@ -1564,7 +1564,7 @@ export const ReceivablesHub: React.FC = () => {
                         </td>
                         <td className="px-4 py-3 font-semibold text-primary">
                           <div>
-                            {pi.customerName || pi.customerId || 'Customer'}
+                            {pi.customerCompany || pi.customerName || pi.customerId || 'Customer'}
                             {pi.customerCompany && pi.customerCompany !== pi.customerName && (
                               <p className="text-[10px] text-muted font-normal">{pi.customerCompany}</p>
                             )}

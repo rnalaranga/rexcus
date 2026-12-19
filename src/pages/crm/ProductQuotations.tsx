@@ -305,7 +305,7 @@ export const ProductQuotations: React.FC = () => {
       );
 
       const clientCompany = q.leadCompany || cust?.company || lead?.company || parsed.customerCompany || '';
-      const clientName = q.leadName || cust?.name || lead?.name || parsed.customerName || 'Walk-in Customer';
+      const clientName = clientCompany || q.leadName || cust?.name || lead?.name || parsed.customerName || 'Walk-in Customer';
       const clientEmail = parsed.customerEmail || (cust as any)?.email || (lead as any)?.email || '';
       const clientAddress = parsed.customerAddress || q.leadAddress || cust?.address || (lead as any)?.address || '';
       const clientVat = parsed.vatNo || q.leadVat || cust?.vat || lead?.vat || '';
@@ -2157,7 +2157,7 @@ export const ProductQuotations: React.FC = () => {
                                   type: 'order',
                                   title: quoteOrders.length > 1 ? `Sales Order (${so.orderNo})` : 'Sales Order',
                                   reference: so.orderNo,
-                                  subtitle: `Customer Order • ${so.customerName || ''}`,
+                                  subtitle: `Customer Order • ${so.customerCompany || so.customerName || ''}`,
                                   statusBadge: { label: so.status || 'Active Order', variant: 'info' },
                                   navigateUrl: `/crm/sales-orders?search=${encodeURIComponent(so.orderNo)}`
                                 });

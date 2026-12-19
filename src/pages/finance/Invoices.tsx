@@ -1020,7 +1020,7 @@ export const Invoices: React.FC = () => {
             type: 'order',
             title: 'Sales Order',
             reference: ordNo,
-            subtitle: `Customer: ${linkedOrder?.customerName || item.customer || ''}`,
+            subtitle: `Customer: ${linkedOrder?.customerCompany || linkedOrder?.customerName || item.customerCompany || item.customer || ''}`,
             statusBadge: { label: linkedOrder?.status || 'Order', variant: 'info' },
             navigateUrl: `/crm/sales-orders?search=${encodeURIComponent(ordNo)}`
           });

@@ -115,7 +115,7 @@ export const SalesReportsHub: React.FC = () => {
         (o.quoteId && String(q.id) === String(o.quoteId)) ||
         (o.quotationNo && (String(q.quotationNo) === String(o.quotationNo) || String(q.docNo) === String(o.quotationNo)))
       );
-      const customerName = o.customerName || customer?.company || customer?.name || 'Unknown Client';
+      const customerName = o.customerCompany || customer?.company || o.customerName || customer?.name || 'Unknown Client';
       const orderTotal = Number(o.totalPrice || o.total || 0);
       const orderTax = Number(o.vatAmount ?? o.taxAmount ?? 0);
       const orderExclVat = Math.max(0, orderTotal - orderTax);

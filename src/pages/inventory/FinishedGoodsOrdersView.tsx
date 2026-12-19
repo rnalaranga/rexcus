@@ -2466,7 +2466,7 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
   const customerFilterOptions = useMemo(() => {
     const map = new Map<string, { key: string; name: string; count: number }>();
     orders.forEach((o: any) => {
-      const name = (o.customerName || '').trim();
+      const name = (o.customerCompany || o.customerName || '').trim();
       if (!name) return;
       const key = name.toLowerCase();
       if (!map.has(key)) {
@@ -2578,9 +2578,10 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
       let matchesCustomer = true;
       if (customerFilter !== 'all') {
         const cTarget = customerFilter.trim().toLowerCase();
+        const ordCustComp = String(ord.customerCompany || '').trim().toLowerCase();
         const ordCustName = String(ord.customerName || '').trim().toLowerCase();
         const ordCustId = String(ord.customerId || '').trim().toLowerCase();
-        matchesCustomer = ordCustName === cTarget || ordCustId === cTarget;
+        matchesCustomer = ordCustComp === cTarget || ordCustName === cTarget || ordCustId === cTarget;
       }
 
       // PO filter
@@ -2691,8 +2692,8 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
         aVal = a.orderNo || a.id || '';
         bVal = b.orderNo || b.id || '';
       } else if (orderSortField === 'customer') {
-        aVal = a.customerName || '';
-        bVal = b.customerName || '';
+        aVal = a.customerCompany || a.customerName || '';
+        bVal = b.customerCompany || b.customerName || '';
       } else if (orderSortField === 'product') {
         aVal = a.productName || '';
         bVal = b.productName || '';
@@ -4638,10 +4639,10 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
                     {/* Customer & Company */}
                     <td className="px-2 py-1 max-w-[155px]">
                       <div className="flex flex-col min-w-0">
-                        <span className="font-semibold text-xs text-primary truncate leading-tight" title={order.customerCompany || order.customerName}>
-                          {order.customerCompany || order.customerName}
+                        <span className="font-semibold text-xs text-primary truncate leading-tight" title={order.customerCompany || linkedCust?.company || order.customerName}>
+                          {order.customerCompany || linkedCust?.company || order.customerName}
                         </span>
-                        {order.customerCompany && order.customerName && order.customerCompany !== order.customerName && (
+                        {(order.customerCompany || linkedCust?.company) && order.customerName && (order.customerCompany || linkedCust?.company) !== order.customerName && (
                           <span className="text-[11px] text-secondary truncate leading-tight font-medium" title={order.customerName}>
                             {order.customerName}
                           </span>
@@ -6528,7 +6529,7 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
             <div className="p-3.5 rounded-none bg-surface2/60 border border-theme-subtle text-xs space-y-1.5">
               <div className="flex justify-between">
                 <span className="text-muted">Customer:</span>
-                <span className="font-bold text-primary">{dispatchModalOrder.customerName}</span>
+                <span className="font-bold text-primary">{dispatchModalOrder.customerCompany || dispatchModalOrder.customerName}</span>
               </div>
               {dispatchModalOrder.attention && (
                 <div className="flex justify-between">
@@ -6859,7 +6860,7 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
           <div className="space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-theme-subtle">
               <div className="text-xs text-muted">
-                Official commercial order confirmation for <strong className="text-primary">{printOrder.customerName}</strong>
+                Official commercial order confirmation for <strong className="text-primary">{printOrder.customerCompany || printOrder.customerName}</strong>
               </div>
               <div className="flex items-center gap-2">
                 <Button
@@ -6989,7 +6990,7 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
             <div className="bg-surface2/60 p-3 rounded-lg border border-theme-subtle text-xs space-y-1.5">
               <div className="flex justify-between">
                 <span className="text-secondary">Customer:</span>
-                <span className="font-bold text-primary">{cancelOrderTarget.customerName || cancelOrderTarget.customer}</span>
+                <span className="font-bold text-primary">{cancelOrderTarget.customerCompany || cancelOrderTarget.customerName || cancelOrderTarget.customer}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-secondary">Order Total:</span>

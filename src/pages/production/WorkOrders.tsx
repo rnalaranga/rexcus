@@ -448,7 +448,7 @@ export const WorkOrders: React.FC = () => {
         type: 'order',
         title: 'Sales Order',
         reference: linkedOrder.orderNo,
-        subtitle: `Customer: ${linkedOrder.customerName || ''}`,
+        subtitle: `Customer: ${linkedOrder.customerCompany || linkedOrder.customerName || ''}`,
         statusBadge: { label: linkedOrder.status || 'Active Order', variant: 'info' },
         navigateUrl: `/crm/sales-orders?search=${encodeURIComponent(linkedOrder.orderNo)}`
       })
@@ -806,7 +806,7 @@ export const WorkOrders: React.FC = () => {
           quoteId: row.sourceQuoteId || row.quotationId,
           quotationNo: row.quotationNo || row.sourceQuoteNo,
           leadId: row.leadId,
-          customerName: row.customerName
+          customerName: row.customerCompany || row.customerName
         }, allCustomerGrns)
 
         // Extract Quotation images/attachments if linked
@@ -1349,9 +1349,9 @@ export const WorkOrders: React.FC = () => {
                           <div>
                             <h4 className="text-xs font-bold text-primary line-clamp-2">{wo.title}</h4>
                             <div className="flex items-center justify-between gap-2 mt-1.5">
-                              {wo.customerName ? (
+                              {(wo.customerCompany || wo.customerName) ? (
                                 <p className="text-xs text-muted truncate flex items-center gap-1.5">
-                                  <Building size={10}/> {wo.customerName}
+                                  <Building size={10}/> {wo.customerCompany || wo.customerName}
                                 </p>
                               ) : <span />}
                               <span className="font-mono text-xs font-semibold text-primary flex items-center gap-1.5 shrink-0 bg-surface2 px-2 py-0.5 rounded-none border border-theme-subtle">
@@ -1392,7 +1392,7 @@ export const WorkOrders: React.FC = () => {
                                 quoteId: wo.sourceQuoteId || wo.quotationId,
                                 quotationNo: wo.quotationNo || wo.sourceQuoteNo,
                                 leadId: wo.leadId,
-                                customerName: wo.customerName
+                                customerName: wo.customerCompany || wo.customerName
                               }, allCustomerGrns);
                               if (sPhotos.length === 0) return null;
                               return (

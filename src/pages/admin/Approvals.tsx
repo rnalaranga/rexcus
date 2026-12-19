@@ -727,7 +727,7 @@ export default function Approvals() {
                         </div>
 
                         <p className="text-xs text-secondary">
-                          Client: <span className="font-semibold text-primary">{ord.customerName}</span>
+                          Client: <span className="font-semibold text-primary">{ord.customerCompany || ord.customerName}</span>
                           {ord.attention ? ` · Attn: ${ord.attention}` : ''}
                         </p>
 
