@@ -28,6 +28,7 @@ export const ChristmasSnowOverlay: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
 
   useEffect(() => {
+    document.documentElement.classList.toggle('christmas-season', showSnow)
     if (!showSnow) return
     const canvas = canvasRef.current
     if (!canvas) return

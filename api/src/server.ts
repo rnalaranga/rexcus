@@ -20039,6 +20039,50 @@ app.post('/api/finance/credit-debit-notes', async (req, res) => {
       }
     }
 
+    // Auto-apply Credit/Debit Note deduction to linked Supplier Bill or Customer Invoice
+    if (data.relatedDocNo) {
+      const refDoc = String(data.relatedDocNo).trim();
+      try {
+        if (data.partyType === 'supplier' && noteType === 'debit_note') {
+          const [billRows]: any = await conn.query(
+            'SELECT id, amount, paidAmount, notes FROM supplier_bills WHERE id = ? OR invoiceNo = ? LIMIT 1',
+            [refDoc, refDoc]
+          );
+          if (billRows && billRows.length > 0) {
+            const bill = billRows[0];
+            const billAmt = Number(bill.amount || 0);
+            const newPaid = Math.min(billAmt, Number(bill.paidAmount || 0) + numAmount);
+            const newStatus = newPaid >= (billAmt - 0.01) && billAmt > 0 ? 'paid' : (newPaid > 0.01 ? 'partial' : 'unpaid');
+            const noteLine = `[Debit Note ${noteNo}: -${numAmount.toFixed(2)}]`;
+            const updatedNotes = bill.notes ? `${bill.notes}\n${noteLine}` : noteLine;
+            await conn.query(
+              'UPDATE supplier_bills SET paidAmount = ?, status = ?, notes = ?, updatedAt = NOW() WHERE id = ?',
+              [newPaid, newStatus, updatedNotes, bill.id]
+            );
+          }
+        } else if (data.partyType === 'customer' && noteType === 'credit_note') {
+          const [invRows]: any = await conn.query(
+            'SELECT id, total, amount, paidAmount, notes FROM invoices WHERE id = ? OR invoiceNo = ? LIMIT 1',
+            [refDoc, refDoc]
+          );
+          if (invRows && invRows.length > 0) {
+            const inv = invRows[0];
+            const invAmt = Number(inv.total || inv.amount || 0);
+            const newPaid = Math.min(invAmt, Number(inv.paidAmount || 0) + numAmount);
+            const newStatus = newPaid >= (invAmt - 0.01) && invAmt > 0 ? 'paid' : (newPaid > 0.01 ? 'partially_paid' : 'Unpaid');
+            const noteLine = `[Credit Note ${noteNo}: -${numAmount.toFixed(2)}]`;
+            const updatedNotes = inv.notes ? `${inv.notes}\n${noteLine}` : noteLine;
+            await conn.query(
+              'UPDATE invoices SET paidAmount = ?, status = ?, notes = ? WHERE id = ?',
+              [newPaid, newStatus, updatedNotes, inv.id]
+            );
+          }
+        }
+      } catch (linkErr) {
+        console.warn('Could not apply note deduction to linked document:', linkErr);
+      }
+    }
+
     const notePayload = {
       id: docId,
       noteNo,
