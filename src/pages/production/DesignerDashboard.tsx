@@ -1617,6 +1617,27 @@ export const DesignerDashboard: React.FC = () => {
                     </div>
 
                     <div className="flex items-center gap-2 flex-wrap shrink-0">
+                      {(wo.quotationId || wo.quotationNo) && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          icon={FileText}
+                          onClick={() => {
+                            const q = quotations.find(
+                              (item: any) =>
+                                (wo.quotationId && String(item.id) === String(wo.quotationId)) ||
+                                (wo.quotationNo && item.quotationNo === wo.quotationNo)
+                            );
+                            if (!q) return;
+                            const l = leads.find((ld: any) => String(ld.id) === String(q.leadId)) || null;
+                            setPreviewData({ quotation: q, type: q.type || 'normal', lead: l });
+                          }}
+                          className="text-xs font-bold border-purple-500/40 text-purple-600 dark:text-purple-400 hover:bg-purple-500/10"
+                        >
+                          View Quotation
+                        </Button>
+                      )}
+
                       <Button
                         variant="outline"
                         size="sm"
@@ -2967,6 +2988,7 @@ export const DesignerDashboard: React.FC = () => {
           <div className="bg-white text-black p-8 max-h-[80vh] overflow-y-auto w-[900px] max-w-full">
             <QuotationPrintView
               hidePrices={true}
+              hideContactDetails={true}
               data={(() => {
                 const raw =
                   typeof previewData.quotation.data === 'string'

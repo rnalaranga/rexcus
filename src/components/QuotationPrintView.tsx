@@ -52,7 +52,7 @@ const cleanDescLines = (rawDesc: string) => {
   return { titleLine, detailLines: remaining.join('\n') };
 };
 
-export const QuotationPrintView = ({ data, type, lead, settings, hidePrices = false }: { data: any, type: string, lead: any, settings: any, hidePrices?: boolean }) => {
+export const QuotationPrintView = ({ data, type, lead, settings, hidePrices = false, hideContactDetails = false }: { data: any, type: string, lead: any, settings: any, hidePrices?: boolean, hideContactDetails?: boolean }) => {
   const quotationType = type || 'main'
   const isAdvanceRequired = Boolean(
     lead?.requiresAdvance === true ||
@@ -636,19 +636,21 @@ export const QuotationPrintView = ({ data, type, lead, settings, hidePrices = fa
                     {toCompany}
                   </div>
                 )}
-                {toAddress && (
+                {!hideContactDetails && toAddress && (
                   <div className="whitespace-pre-line text-[10.5px] leading-snug text-black mt-0.5">
                     {toAddress}
                   </div>
                 )}
               </div>
-              <div className="mt-2 space-y-0.5 font-medium text-[10.5px]">
-                <div className="flex items-start">
-                  <span className="w-16 font-bold shrink-0">{vatNo ? 'VAT No.' : (tinNo ? 'TIN No.' : 'VAT No.')}</span>
-                  <span className="font-bold mr-1 shrink-0">:</span>
-                  <span className="flex-1">{vatNo || tinNo || '-'}</span>
+              {!hideContactDetails && (
+                <div className="mt-2 space-y-0.5 font-medium text-[10.5px]">
+                  <div className="flex items-start">
+                    <span className="w-16 font-bold shrink-0">{vatNo ? 'VAT No.' : (tinNo ? 'TIN No.' : 'VAT No.')}</span>
+                    <span className="font-bold mr-1 shrink-0">:</span>
+                    <span className="flex-1">{vatNo || tinNo || '-'}</span>
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
             <div className="w-[45%] p-0">
               <table className="w-full h-full text-[11px]">
@@ -678,11 +680,13 @@ export const QuotationPrintView = ({ data, type, lead, settings, hidePrices = fa
 
           {/* Attention & Subject */}
           <div className="px-3 py-1.5 border-b border-black flex flex-col gap-1 text-[11px] print-no-break">
-            <div className="flex items-start">
-              <span className="w-20 font-bold shrink-0">ATTENTION</span>
-              <span className="font-bold mr-1.5 shrink-0">:</span>
-              <span className="flex-1">{attention || '-'}</span>
-            </div>
+            {!hideContactDetails && (
+              <div className="flex items-start">
+                <span className="w-20 font-bold shrink-0">ATTENTION</span>
+                <span className="font-bold mr-1.5 shrink-0">:</span>
+                <span className="flex-1">{attention || '-'}</span>
+              </div>
+            )}
             <div className="flex items-start">
               <span className="w-20 font-bold shrink-0">SUBJECT</span>
               <span className="font-bold mr-1.5 shrink-0">:</span>
