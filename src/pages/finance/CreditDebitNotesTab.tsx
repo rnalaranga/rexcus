@@ -568,9 +568,9 @@ export const CreditDebitNotesTab: React.FC = () => {
         });
 
         const itemsSum = mappedItems.reduce((s, it) => s + Number(it.amount || 0), 0);
-        const taxAmt = Number(g.taxAmount || matchedPos[0]?.taxAmount || 0);
-        const subAmt = Number(g.subtotal || itemsSum || 0);
-        const totAmt = Number(g.totalAmount || (subAmt + (g.taxAmount ? Number(g.taxAmount) : 0)) || itemsSum || 0);
+        const taxAmt = Number(g.taxAmount || matchedPos[0]?.taxAmount || matchedBills[0]?.taxAmount || 0);
+        const subAmt = Number(g.subtotal || itemsSum || matchedBills[0]?.subtotal || 0);
+        const totAmt = Number(g.totalAmount || (taxAmt > 0 ? subAmt + taxAmt : 0) || matchedBills[0]?.amount || itemsSum || 0);
 
         list.push({
           docNo,
@@ -582,8 +582,8 @@ export const CreditDebitNotesTab: React.FC = () => {
           total: totAmt,
           subtotal: subAmt,
           taxAmount: taxAmt,
-          taxProfileId: g.taxProfileId || matchedPos[0]?.taxProfileId || (taxAmt > 0 ? 'tp_vat18' : ''),
-          isTaxInclusive: Boolean(g.isTaxInclusive ?? matchedPos[0]?.isTaxInclusive),
+          taxProfileId: g.taxProfileId || matchedPos[0]?.taxProfileId || matchedBills[0]?.taxProfileId || (taxAmt > 0 ? 'tp_vat18' : ''),
+          isTaxInclusive: Boolean(g.isTaxInclusive ?? matchedPos[0]?.isTaxInclusive ?? matchedBills[0]?.isTaxInclusive),
           items: mappedItems,
           raw: g
         });

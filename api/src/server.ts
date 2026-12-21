@@ -20077,8 +20077,8 @@ app.post('/api/finance/credit-debit-notes', async (req, res) => {
       try {
         if (data.partyType === 'supplier' && noteType === 'debit_note') {
           const [billRows]: any = await conn.query(
-            'SELECT id, amount, paidAmount, notes FROM supplier_bills WHERE id = ? OR invoiceNo = ? LIMIT 1',
-            [refDoc, refDoc]
+            'SELECT id, amount, paidAmount, notes FROM supplier_bills WHERE id = ? OR invoiceNo = ? OR grnId = ? LIMIT 1',
+            [refDoc, refDoc, refDoc]
           );
           if (billRows && billRows.length > 0) {
             const bill = billRows[0];
