@@ -62,6 +62,7 @@ const navGroups: NavGroup[] = [
     title: 'Production', icon: Factory, active: true,
     items: [
       { label: 'Planner Dashboard', path: '/production/planner', icon: SlidersHorizontal, permission: 'production.designer.view' },
+      { label: 'Designer Dashboard', path: '/production/designer', icon: SlidersHorizontal, permission: 'production.designer.view' },
       { label: 'Work Orders',       path: '/production',           icon: Factory,  permission: 'production.work_orders.view' },
       { label: 'QC & Inspection',   path: '/production/qc',        icon: CheckSquare, permission: 'production.work_orders.view' },
       { label: 'Floor Planning',    path: '/production/planning',  icon: Calendar, permission: 'production.work_orders.view' },

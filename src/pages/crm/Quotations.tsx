@@ -20,7 +20,7 @@ import { useTaxProfiles } from '@/hooks/useFinance'
 import { formatCurrency, formatDate, getBaseQuotationNo } from '@/lib/utils'
 import { UsdLkrHint } from '@/components/ui/UsdLkrHint'
 import { exportPdf } from '@/lib/exportPdf'
-import { deleteQuotation, updateQuotationStatus, submitQuotationForApproval, approveQuotation, rejectQuotation, createWorkOrder, createInvoice, fetchCustomerGRNs, createCustomerGRN, fetchWorkOrders, createFinishedGoodsOrder, fetchPaymentReceipts } from '@/lib/api'
+import { deleteQuotation, updateQuotationStatus, submitQuotationForApproval, approveQuotation, rejectQuotation, createWorkOrder, updateWorkOrder, createInvoice, fetchCustomerGRNs, createCustomerGRN, fetchWorkOrders, createFinishedGoodsOrder, fetchPaymentReceipts } from '@/lib/api'
 import { Banknote, Mail, AlertCircle, Camera, ShoppingBag, Receipt, UserCheck, Shield, Users, GitBranch, FileCheck, Info, ShieldCheck, Truck, Paperclip } from 'lucide-react'
 import { SendDocumentEmailModal } from '@/components/SendDocumentEmailModal'
 import { CreatePaymentReceiptModal } from '@/components/CreatePaymentReceiptModal'
@@ -38,6 +38,7 @@ import { RecordCustomerPoModal } from '@/components/crm/RecordCustomerPoModal'
 import { Pagination } from '@/components/ui/Pagination'
 import { SalesOrderPrintModal } from '@/components/crm/SalesOrderPrintModal'
 import { WorkOrderPrintModal } from '@/components/production/WorkOrderPrintModal'
+import { MaterialPlanRouteModal } from '@/components/production/MaterialPlanRouteModal'
 import { GatePassPrintModal } from '@/components/GatePassPrintModal'
 import { ViewCustomerPoModal } from '@/components/crm/ViewCustomerPoModal'
 import { CreateAdvanceProformaModal } from '@/components/crm/CreateAdvanceProformaModal'
@@ -178,6 +179,7 @@ export const Quotations: React.FC = () => {
   const [recordPoModalData, setRecordPoModalData] = useState<{ group: any; quotation: any; type?: 'custom' | 'product'; proceedToSalesOrder?: boolean } | null>(null)
   const [printSalesOrder, setPrintSalesOrder] = useState<any | null>(null)
   const [printWorkOrder, setPrintWorkOrder] = useState<any | null>(null)
+  const [materialPlanRouteWo, setMaterialPlanRouteWo] = useState<any | null>(null)
   const [printGatePass, setPrintGatePass] = useState<any | null>(null)
   const [viewPoModalData, setViewPoModalData] = useState<{ group: any; quotation: any; type?: 'custom' | 'product' } | null>(null)
   const [advanceProformaModalOrder, setAdvanceProformaModalOrder] = useState<any | null>(null)
@@ -1400,6 +1402,23 @@ export const Quotations: React.FC = () => {
                 <span className="text-[10px] text-muted block">View 6-stage core workflow progress</span>
               </div>
             </button>
+
+            {existingWO && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMaterialPlanRouteWo(existingWO);
+                  setOpenActionId(null);
+                }}
+                className="w-full px-3.5 py-2 text-xs font-semibold text-zinc-800 dark:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-2.5 transition-colors text-left"
+              >
+                <Layers size={14} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <div>
+                  <span className="font-bold block">Material Plan</span>
+                  <span className="text-[10px] text-muted block">Route to Designer or Direct BOM</span>
+                </div>
+              </button>
+            )}
 
             <div className="my-1 border-t border-zinc-200 dark:border-zinc-800" />
 
@@ -4850,6 +4869,20 @@ export const Quotations: React.FC = () => {
           settings={settings}
         />
       )}
+
+      <MaterialPlanRouteModal
+        isOpen={!!materialPlanRouteWo}
+        onClose={() => setMaterialPlanRouteWo(null)}
+        workOrder={materialPlanRouteWo}
+        onSelectDesigner={async (wo) => {
+          await updateWorkOrder(wo.id, { routingType: 'planning' });
+          await loadWorkOrders();
+          toast(`Work Order ${wo.orderNo || wo.id} routed to Designer Dashboard`, 'success');
+        }}
+        onSelectDirectBom={(wo) => {
+          navigate(`/production/work-orders/${wo.id}/material-plan`);
+        }}
+      />
 
       {printGatePass && (
         <GatePassPrintModal

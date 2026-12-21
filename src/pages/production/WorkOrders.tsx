@@ -20,6 +20,7 @@ import { WorkOrderManualBomEditorModal } from '@/components/production/WorkOrder
 import { WorkOrderCreateModal } from '@/components/production/WorkOrderCreateModal'
 import { WorkOrderPrintModal } from '@/components/production/WorkOrderPrintModal'
 import { ActualBomModal } from '@/components/production/ActualBomModal'
+import { MaterialPlanRouteModal } from '@/components/production/MaterialPlanRouteModal'
 import { SalesOrderPrintModal } from '@/components/crm/SalesOrderPrintModal'
 import { GatePassPrintModal } from '@/components/GatePassPrintModal'
 import { ServiceFindingsPrintView } from '@/components/production/ServiceFindingsPrintView'
@@ -55,6 +56,7 @@ export const WorkOrders: React.FC = () => {
   const [actionMenuPos, setActionMenuPos] = useState<{ top: number; right: number; openUp: boolean }>({ top: 0, right: 0, openUp: false })
   const [assignModalWo, setAssignModalWo] = useState<any | null>(null)
   const [actualBomWo, setActualBomWo] = useState<any | null>(null)
+  const [materialPlanRouteWo, setMaterialPlanRouteWo] = useState<any | null>(null)
   const [assigningRoute, setAssigningRoute] = useState(false)
 
   const getWoRoute = (woOrNotes?: any): 'Planning' | 'Direct Workshop' | null => {
@@ -950,7 +952,7 @@ export const WorkOrders: React.FC = () => {
                     )}
                     <button
                       type="button"
-                      onClick={() => { setOpenActionWoId(null); navigate(`/production/work-orders/${row.id}/material-plan`) }}
+                      onClick={() => { setOpenActionWoId(null); setMaterialPlanRouteWo(row) }}
                       className="w-full px-3 py-1.5 text-xs flex items-center gap-2 hover:bg-surface2 text-primary font-medium"
                     >
                       <Layers size={13} className="text-emerald-500" /> Material Planning Screen
@@ -1580,6 +1582,19 @@ export const WorkOrders: React.FC = () => {
       <ActualBomModal
         workOrder={actualBomWo}
         onClose={() => setActualBomWo(null)}
+      />
+
+      <MaterialPlanRouteModal
+        isOpen={!!materialPlanRouteWo}
+        onClose={() => setMaterialPlanRouteWo(null)}
+        workOrder={materialPlanRouteWo}
+        onSelectDesigner={async (wo) => {
+          await updateWorkOrder(wo.id, { routingType: 'planning' });
+          setWorkOrders(prev => prev.map(w => String(w.id) === String(wo.id) ? { ...w, routingType: 'planning' } : w));
+        }}
+        onSelectDirectBom={(wo) => {
+          navigate(`/production/work-orders/${wo.id}/material-plan`);
+        }}
       />
 
       {/* Dismantle & Inspection Item-Wise Findings Modal */}

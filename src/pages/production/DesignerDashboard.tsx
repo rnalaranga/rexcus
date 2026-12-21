@@ -1340,16 +1340,6 @@ export const DesignerDashboard: React.FC = () => {
           ['dispatched', 'fully dispatched', 'closed', 'cancelled'].includes(st);
         if (isDispatched) return false;
 
-        // Gate: must have MR raised (or Stores confirmation of all materials) before showing to Planner
-        const readyForPlanner = Boolean(
-          wo.mrRaised ||
-          wo.storesConfirmed ||
-          wo.materialStatus === 'Purchase MR Raised' ||
-          wo.storesPlanStatus === 'MR Raised' ||
-          wo.storesPlanStatus === 'Confirmed'
-        );
-        if (!readyForPlanner) return false;
-
         if (!search.trim()) return true;
         const q = search.trim().toLowerCase();
         return (
