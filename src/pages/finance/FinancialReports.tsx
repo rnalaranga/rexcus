@@ -52,7 +52,8 @@ export const FinancialReports: React.FC = () => {
   const [expandedArCustomers, setExpandedArCustomers] = useState<Record<string, boolean>>({});
   const [expandedApSuppliers, setExpandedApSuppliers] = useState<Record<string, boolean>>({});
   const [arViewMode, setArViewMode] = useState<'customer' | 'invoice'>('invoice');
-  const [apViewMode, setApViewMode] = useState<'supplier' | 'bill'>('supplier');
+  const [apViewMode, setApViewMode] = useState<'supplier' | 'bill'>('bill');
+  const [billVatFilter, setBillVatFilter] = useState<'all' | 'with_vat' | 'without_vat'>('all');
   const [outstandingModalCustomer, setOutstandingModalCustomer] = useState<{
     customerName: string;
     invoices: any[];
@@ -233,7 +234,9 @@ export const FinancialReports: React.FC = () => {
     // Cost = Subtotal / 1.025
     // SSCL = Subtotal - Cost
     // VAT = Subtotal * 0.18 (or stored VAT)
-    const normalized = rowsToProcess.map((r: any) => {
+    const normalized = activeTab === 'vendor_bills'
+      ? rowsToProcess
+      : rowsToProcess.map((r: any) => {
       let sub = Number(r.subtotal || 0);
       let gross = Number(r.total || r.totalAmount || 0);
       let sscl = Number(r.ssclAmount || 0);
@@ -312,11 +315,20 @@ export const FinancialReports: React.FC = () => {
       };
     });
 
-    if (!search.trim()) return normalized;
+    const afterVatFilter = activeTab === 'vendor_bills' && billVatFilter !== 'all'
+      ? normalized.filter((r: any) => {
+          const hasVat = Number(r.vatAmount || r.taxAmount || 0) > 0.009;
+          return billVatFilter === 'with_vat' ? hasVat : !hasVat;
+        })
+      : normalized;
+
+    if (!search.trim()) return afterVatFilter;
     const q = search.toLowerCase();
-    return normalized.filter((r: any) => {
+    return afterVatFilter.filter((r: any) => {
       return (
         (r.invoiceNo && r.invoiceNo.toLowerCase().includes(q)) ||
+        (r.displayNo && String(r.displayNo).toLowerCase().includes(q)) ||
+        (r.resolvedSupplierName && String(r.resolvedSupplierName).toLowerCase().includes(q)) ||
         (r.customerName && r.customerName.toLowerCase().includes(q)) ||
         (r.customerCompany && r.customerCompany.toLowerCase().includes(q)) ||
         (r.poNo && r.poNo.toLowerCase().includes(q)) ||
@@ -326,6 +338,39 @@ export const FinancialReports: React.FC = () => {
         (r.partyName && r.partyName.toLowerCase().includes(q))
       );
     });
+  }, [reportData?.rows, search, activeTab, billVatFilter]);
+
+  // VAT vs Non-VAT Breakdown for Vendor Bills (computed before billVatFilter so both totals are always visible)
+  const vendorBillVatBreakdown = useMemo(() => {
+    if (activeTab !== 'vendor_bills' || !reportData?.rows) return null;
+    const baseRows = (reportData.rows || []).filter((r: any) => {
+      if (!search.trim()) return true;
+      const q = search.toLowerCase();
+      return (
+        (r.invoiceNo && String(r.invoiceNo).toLowerCase().includes(q)) ||
+        (r.displayNo && String(r.displayNo).toLowerCase().includes(q)) ||
+        (r.resolvedSupplierName && String(r.resolvedSupplierName).toLowerCase().includes(q))
+      );
+    });
+    const withVat = { count: 0, subtotal: 0, vat: 0, sscl: 0, gross: 0, paid: 0, due: 0 };
+    const withoutVat = { count: 0, subtotal: 0, vat: 0, sscl: 0, gross: 0, paid: 0, due: 0 };
+    baseRows.forEach((r: any) => {
+      const vat = Number(r.vatAmount || 0);
+      const sscl = Number(r.ssclAmount || 0);
+      const sub = Number(r.subtotal || 0);
+      const gross = Number(r.totalAmount || 0);
+      const paid = Number(r.paidAmount || 0);
+      const due = Number(r.balanceDue || 0);
+      const target = (vat > 0.009 || Number(r.taxAmount || 0) > 0.009) ? withVat : withoutVat;
+      target.count += 1;
+      target.subtotal += sub;
+      target.vat += vat;
+      target.sscl += sscl;
+      target.gross += gross;
+      target.paid += paid;
+      target.due += due;
+    });
+    return { totalCount: baseRows.length, withVat, withoutVat };
   }, [reportData?.rows, search, activeTab]);
 
   // Filtered account ledger transactions (Single Account mode)
@@ -431,49 +476,65 @@ export const FinancialReports: React.FC = () => {
         XLSX.utils.book_append_sheet(wb, ws, activeTab === 'unpaid' ? 'Unpaid_Invoices' : 'Invoices_Report');
         XLSX.writeFile(wb, `Rex_Invoices_Report_${dateRangeLabel}.xlsx`);
       } else if (activeTab === 'vendor_bills') {
-        const billRows = (filteredRows || []).map((r: any, idx: number) => ({
-          '#': idx + 1,
-          'Bill No': r.displayNo,
-          'Bill Date': r.date ? r.date.slice(0, 10) : '',
-          'Due Date': r.dueDate ? r.dueDate.slice(0, 10) : '',
-          'Vendor Name': r.resolvedSupplierName,
-          'Vendor Invoice Ref': r.invoiceNo || '',
-          'Category': r.billCategory || 'General',
-          'Source': r.billSource || 'Direct',
-          'Net Subtotal (LKR)': r.subtotal || 0,
-          'SSCL (LKR)': r.ssclAmount || 0,
-          'VAT 18% (LKR)': r.vatAmount || 0,
-          'Gross Amount (LKR)': r.totalAmount,
-          'Paid Amount (LKR)': r.paidAmount,
-          'Balance Due (LKR)': r.balanceDue,
-          'Overdue Days': r.overdueDays || 0,
-          'Aging Bucket': r.agingBucket || 'Current',
-          'Status': r.balanceDue <= 0 ? 'PAID' : r.paidAmount > 0 ? 'PARTIAL' : 'UNPAID'
-        }));
+        const buildBillSheetRows = (rows: any[]) => {
+          const mapped = rows.map((r: any, idx: number) => ({
+            '#': idx + 1,
+            'Bill No': r.displayNo,
+            'Bill Date': r.date ? r.date.slice(0, 10) : '',
+            'Due Date': r.dueDate ? r.dueDate.slice(0, 10) : '',
+            'Vendor Name': r.resolvedSupplierName,
+            'Vendor Invoice Ref': r.invoiceNo || '',
+            'Category': r.billCategory || 'General',
+            'Source': r.billSource || 'Direct',
+            'VAT Type': Number(r.vatAmount || r.taxAmount || 0) > 0.009 ? 'With VAT' : 'Without VAT',
+            'Net Subtotal (LKR)': r.subtotal || 0,
+            'SSCL (LKR)': r.ssclAmount || 0,
+            'VAT 18% (LKR)': r.vatAmount || 0,
+            'Gross Amount (LKR)': r.totalAmount,
+            'Paid Amount (LKR)': r.paidAmount,
+            'Balance Due (LKR)': r.balanceDue,
+            'Overdue Days': r.overdueDays || 0,
+            'Aging Bucket': r.agingBucket || 'Current',
+            'Status': r.balanceDue <= 0 ? 'PAID' : r.paidAmount > 0 ? 'PARTIAL' : 'UNPAID'
+          }));
+          const sumSub = rows.reduce((s, r) => s + Number(r.subtotal || 0), 0);
+          const sumSscl = rows.reduce((s, r) => s + Number(r.ssclAmount || 0), 0);
+          const sumVat = rows.reduce((s, r) => s + Number(r.vatAmount || 0), 0);
+          const sumGross = rows.reduce((s, r) => s + Number(r.totalAmount || 0), 0);
+          const sumPaid = rows.reduce((s, r) => s + Number(r.paidAmount || 0), 0);
+          const sumDue = rows.reduce((s, r) => s + Number(r.balanceDue || 0), 0);
+          mapped.push({
+            '#': '',
+            'Bill No': 'TOTALS',
+            'Bill Date': '',
+            'Due Date': '',
+            'Vendor Name': '',
+            'Vendor Invoice Ref': '',
+            'Category': '',
+            'Source': `${rows.length} Bills`,
+            'VAT Type': '',
+            'Net Subtotal (LKR)': Math.round(sumSub * 100) / 100,
+            'SSCL (LKR)': Math.round(sumSscl * 100) / 100,
+            'VAT 18% (LKR)': Math.round(sumVat * 100) / 100,
+            'Gross Amount (LKR)': Math.round(sumGross * 100) / 100,
+            'Paid Amount (LKR)': Math.round(sumPaid * 100) / 100,
+            'Balance Due (LKR)': Math.round(sumDue * 100) / 100,
+            'Overdue Days': '',
+            'Aging Bucket': '',
+            'Status': ''
+          } as any);
+          return mapped;
+        };
 
-        billRows.push({
-          '#': '',
-          'Bill No': 'TOTALS',
-          'Bill Date': '',
-          'Due Date': '',
-          'Vendor Name': '',
-          'Vendor Invoice Ref': '',
-          'Category': '',
-          'Source': `${reportData?.summary?.totalBills || 0} Bills`,
-          'Net Subtotal (LKR)': reportData?.summary?.totalSubtotal || 0,
-          'SSCL (LKR)': reportData?.summary?.totalSscl || 0,
-          'VAT 18% (LKR)': reportData?.summary?.totalVat || 0,
-          'Gross Amount (LKR)': reportData?.summary?.totalGross || 0,
-          'Paid Amount (LKR)': reportData?.summary?.totalPaid || 0,
-          'Balance Due (LKR)': reportData?.summary?.totalDue || 0,
-          'Overdue Days': '',
-          'Aging Bucket': '',
-          'Status': ''
-        } as any);
-
-        const ws = XLSX.utils.json_to_sheet(billRows);
+        const ws = XLSX.utils.json_to_sheet(buildBillSheetRows(filteredRows || []));
         XLSX.utils.book_append_sheet(wb, ws, 'Vendor_Aging_AP');
-        XLSX.writeFile(wb, `Rex_Vendor_Aging_AP_${dateRangeLabel}.xlsx`);
+        if (billVatFilter === 'all') {
+          const vatOnly = (filteredRows || []).filter((r: any) => Number(r.vatAmount || r.taxAmount || 0) > 0.009);
+          const nonVatOnly = (filteredRows || []).filter((r: any) => Number(r.vatAmount || r.taxAmount || 0) <= 0.009);
+          XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(buildBillSheetRows(vatOnly)), 'VAT_Bills');
+          XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(buildBillSheetRows(nonVatOnly)), 'Non_VAT_Bills');
+        }
+        XLSX.writeFile(wb, `Rex_Vendor_Aging_AP_${billVatFilter}_${dateRangeLabel}.xlsx`);
       } else if (activeTab === 'po_payments') {
         const poRows = (filteredRows || []).map((r: any, idx: number) => ({
           '#': idx + 1,
@@ -1131,7 +1192,30 @@ export const FinancialReports: React.FC = () => {
                 <div>90d+: <strong className="text-rose-700 font-black">{formatCurrency(apData.summary.agingBuckets.days90plus || 0)}</strong></div>
               </div>
             </div>
-            <div className="flex items-center gap-2 print:hidden">
+            <div className="flex items-center gap-2 print:hidden flex-wrap">
+              <div className="inline-flex rounded border border-slate-300 bg-white overflow-hidden text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => setBillVatFilter('all')}
+                  className={`px-2.5 py-1 cursor-pointer ${billVatFilter === 'all' ? 'bg-slate-800 text-white' : 'text-slate-600 hover:bg-slate-100'}`}
+                >
+                  All Bills
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBillVatFilter('with_vat')}
+                  className={`px-2.5 py-1 cursor-pointer ${billVatFilter === 'with_vat' ? 'bg-emerald-600 text-white' : 'text-emerald-700 hover:bg-emerald-50'}`}
+                >
+                  With VAT
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBillVatFilter('without_vat')}
+                  className={`px-2.5 py-1 cursor-pointer ${billVatFilter === 'without_vat' ? 'bg-blue-600 text-white' : 'text-blue-700 hover:bg-blue-50'}`}
+                >
+                  Without VAT
+                </button>
+              </div>
               <div className="inline-flex rounded border border-slate-300 bg-white overflow-hidden text-[11px] font-bold">
                 <button
                   type="button"
@@ -1234,18 +1318,27 @@ export const FinancialReports: React.FC = () => {
                   </tr>
                 ))
               )}
-              {apRows.length > 0 && apData?.summary && (
-                <tr className="bg-slate-100 font-black border-t-2 border-slate-400 text-slate-900">
-                  <td className="py-2.5 px-2" colSpan={6}>TOTAL SUMMARY ({apData.summary.totalBills} Vendor Bills)</td>
-                  <td className="py-2.5 px-2 text-right font-mono text-slate-700">{formatCurrency(apData.summary.totalSubtotal || 0)}</td>
-                  <td className="py-2.5 px-2 text-right font-mono text-amber-700">{formatCurrency(apData.summary.totalSscl || 0)}</td>
-                  <td className="py-2.5 px-2 text-right font-mono text-emerald-700">{formatCurrency(apData.summary.totalVat || 0)}</td>
-                  <td className="py-2.5 px-2 text-right font-mono font-black">{formatCurrency(apData.summary.totalGross)}</td>
-                  <td className="py-2.5 px-2 text-right font-mono font-bold text-emerald-700">{formatCurrency(apData.summary.totalPaid)}</td>
-                  <td className="py-2.5 px-3 text-right font-mono font-black text-amber-700 text-sm">{formatCurrency(apData.summary.totalDue)}</td>
-                  <td className="py-2.5 px-2 text-center" colSpan={2}>—</td>
-                </tr>
-              )}
+              {apRows.length > 0 && (() => {
+                const fSub = apRows.reduce((s, r) => s + Number(r.subtotal || 0), 0);
+                const fSscl = apRows.reduce((s, r) => s + Number(r.ssclAmount || 0), 0);
+                const fVat = apRows.reduce((s, r) => s + Number(r.vatAmount || 0), 0);
+                const fGross = apRows.reduce((s, r) => s + Number(r.totalAmount || 0), 0);
+                const fPaid = apRows.reduce((s, r) => s + Number(r.paidAmount || 0), 0);
+                const fDue = apRows.reduce((s, r) => s + Number(r.balanceDue || 0), 0);
+                const filterLabel = billVatFilter === 'with_vat' ? 'VAT Bills' : billVatFilter === 'without_vat' ? 'Non-VAT Bills' : 'Vendor Bills';
+                return (
+                  <tr className="bg-slate-100 font-black border-t-2 border-slate-400 text-slate-900">
+                    <td className="py-2.5 px-2" colSpan={6}>TOTAL SUMMARY ({apRows.length} {filterLabel})</td>
+                    <td className="py-2.5 px-2 text-right font-mono text-slate-700">{formatCurrency(fSub)}</td>
+                    <td className="py-2.5 px-2 text-right font-mono text-amber-700">{formatCurrency(fSscl)}</td>
+                    <td className="py-2.5 px-2 text-right font-mono text-emerald-700">{formatCurrency(fVat)}</td>
+                    <td className="py-2.5 px-2 text-right font-mono font-black">{formatCurrency(fGross)}</td>
+                    <td className="py-2.5 px-2 text-right font-mono font-bold text-emerald-700">{formatCurrency(fPaid)}</td>
+                    <td className="py-2.5 px-3 text-right font-mono font-black text-amber-700 text-sm">{formatCurrency(fDue)}</td>
+                    <td className="py-2.5 px-2 text-center" colSpan={2}>—</td>
+                  </tr>
+                );
+              })()}
             </tbody>
           </table>
         ) : (
@@ -1717,6 +1810,19 @@ export const FinancialReports: React.FC = () => {
                     </select>
                   </div>
                 )}
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-muted font-medium">VAT:</span>
+                  <select
+                    value={billVatFilter}
+                    onChange={e => setBillVatFilter(e.target.value as 'all' | 'with_vat' | 'without_vat')}
+                    className="text-xs bg-surface border border-theme rounded-lg px-2.5 py-1.5 text-primary font-medium outline-none focus:ring-1 focus:ring-rex-500"
+                  >
+                    <option value="all">All (VAT + Non-VAT)</option>
+                    <option value="with_vat">With VAT Only</option>
+                    <option value="without_vat">Without VAT Only</option>
+                  </select>
+                </div>
+
               </>
             )}
 
@@ -1782,6 +1888,19 @@ export const FinancialReports: React.FC = () => {
                     <option value="partial">Partially Paid</option>
                     <option value="paid">Fully Settled</option>
                     <option value="overdue">Overdue Only</option>
+                  </select>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-muted font-medium">VAT:</span>
+                  <select
+                    value={billVatFilter}
+                    onChange={e => setBillVatFilter(e.target.value as 'all' | 'with_vat' | 'without_vat')}
+                    className="text-xs bg-surface border border-theme rounded-lg px-2.5 py-1.5 text-primary font-medium outline-none focus:ring-1 focus:ring-rex-500"
+                  >
+                    <option value="all">All (VAT + Non-VAT)</option>
+                    <option value="with_vat">With VAT Only</option>
+                    <option value="without_vat">Without VAT Only</option>
                   </select>
                 </div>
 
@@ -2035,6 +2154,83 @@ export const FinancialReports: React.FC = () => {
             <div className="text-lg font-black text-rose-600 mt-1">{formatCurrency(reportData.summary.totalOverdue)}</div>
             <span className="text-[10px] text-muted block mt-0.5">Past Due Date</span>
           </GlassCard>
+        </div>
+      )}
+
+      {/* Vendor Bills VAT vs Non-VAT Split Summary */}
+      {activeTab === 'vendor_bills' && vendorBillVatBreakdown && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 print:hidden">
+          <div
+            onClick={() => setBillVatFilter(billVatFilter === 'with_vat' ? 'all' : 'with_vat')}
+            className={`cursor-pointer transition-all rounded-xl border p-3.5 ${
+              billVatFilter === 'with_vat'
+                ? 'border-emerald-500 bg-emerald-500/10 ring-1 ring-emerald-500/40'
+                : 'border-theme-subtle bg-surface hover:border-emerald-500/50'
+            }`}
+            title="Click to filter With VAT Bills only"
+          >
+            <div className="flex items-center justify-between mb-2">
+              <div className="flex items-center gap-2">
+                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
+                <span className="text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                  Supplier Bills WITH VAT ({vendorBillVatBreakdown.withVat.count})
+                </span>
+              </div>
+              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold">
+                {billVatFilter === 'with_vat' ? 'Filtered ✓' : 'Click to Filter'}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-2 text-xs">
+              <div>
+                <span className="text-[10px] text-muted block">Net Subtotal</span>
+                <span className="font-mono font-bold text-primary">{formatCurrency(vendorBillVatBreakdown.withVat.subtotal)}</span>
+              </div>
+              <div>
+                <span className="text-[10px] text-emerald-600 font-semibold block">VAT Amount</span>
+                <span className="font-mono font-black text-emerald-600">{formatCurrency(vendorBillVatBreakdown.withVat.vat)}</span>
+              </div>
+              <div className="text-right">
+                <span className="text-[10px] text-muted block">Gross Total</span>
+                <span className="font-mono font-black text-primary">{formatCurrency(vendorBillVatBreakdown.withVat.gross)}</span>
+              </div>
+            </div>
+          </div>
+
+          <div
+            onClick={() => setBillVatFilter(billVatFilter === 'without_vat' ? 'all' : 'without_vat')}
+            className={`cursor-pointer transition-all rounded-xl border p-3.5 ${
+              billVatFilter === 'without_vat'
+                ? 'border-blue-500 bg-blue-500/10 ring-1 ring-blue-500/40'
+                : 'border-theme-subtle bg-surface hover:border-blue-500/50'
+            }`}
+            title="Click to filter Without VAT Bills only"
+          >
+            <div className="flex items-center justify-between mb-2">
+              <div className="flex items-center gap-2">
+                <span className="w-2.5 h-2.5 rounded-full bg-blue-500" />
+                <span className="text-xs font-bold uppercase tracking-wider text-blue-700 dark:text-blue-400">
+                  Supplier Bills WITHOUT VAT ({vendorBillVatBreakdown.withoutVat.count})
+                </span>
+              </div>
+              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-blue-500/15 text-blue-700 dark:text-blue-300 font-bold">
+                {billVatFilter === 'without_vat' ? 'Filtered ✓' : 'Click to Filter'}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-2 text-xs">
+              <div>
+                <span className="text-[10px] text-muted block">Total Amount</span>
+                <span className="font-mono font-bold text-primary">{formatCurrency(vendorBillVatBreakdown.withoutVat.gross)}</span>
+              </div>
+              <div>
+                <span className="text-[10px] text-muted block">Paid</span>
+                <span className="font-mono font-semibold text-emerald-600">{formatCurrency(vendorBillVatBreakdown.withoutVat.paid)}</span>
+              </div>
+              <div className="text-right">
+                <span className="text-[10px] text-amber-600 font-semibold block">Balance Due</span>
+                <span className="font-mono font-black text-amber-600">{formatCurrency(vendorBillVatBreakdown.withoutVat.due)}</span>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 

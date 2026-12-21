@@ -514,18 +514,39 @@ export const CreditDebitNotesTab: React.FC = () => {
           parsedGrnItems = typeof g.items === 'string' ? JSON.parse(g.items) : (Array.isArray(g.items) ? g.items : []);
         } catch {}
 
+        const matchedBills = bills.filter((b: any) =>
+          (b.grnId && (String(b.grnId) === String(g.id) || String(b.grnId) === docNo))
+        );
+        const billItems = matchedBills.flatMap((b: any) => {
+          try {
+            return typeof b.items === 'string' ? JSON.parse(b.items) : (Array.isArray(b.items) ? b.items : []);
+          } catch {
+            return [];
+          }
+        });
+
         const mappedItems: NoteLineItem[] = parsedGrnItems.map((gi: any, idx: number) => {
-          const rawQty = gi.qtyReceived !== undefined ? gi.qtyReceived : (gi.qty ?? gi.quantity ?? 1);
+          const rawQty = gi.qtyReceived !== undefined ? gi.qtyReceived : (gi.qty ?? gi.quantity ?? gi.receivedQty ?? 1);
           const qty = Number(rawQty) > 0 ? Number(rawQty) : 1;
+          const giDesc = String(gi.desc || gi.name || gi.description || gi.inventoryName || '').toLowerCase();
           const matchingPoItem = poItems.find((pi: any) =>
             (pi.inventoryId && gi.inventoryId && String(pi.inventoryId) === String(gi.inventoryId)) ||
             (pi.id && gi.id && String(pi.id) === String(gi.id)) ||
-            ((pi.desc || pi.name || pi.description) && (gi.desc || gi.name || gi.description) &&
-              String(pi.desc || pi.name || pi.description).toLowerCase() === String(gi.desc || gi.name || gi.description).toLowerCase())
+            ((pi.desc || pi.name || pi.description) && giDesc &&
+              String(pi.desc || pi.name || pi.description).toLowerCase() === giDesc)
           );
+          const matchingBillItem = billItems.find((bi: any) =>
+            (bi.inventoryId && gi.inventoryId && String(bi.inventoryId) === String(gi.inventoryId)) ||
+            ((bi.desc || bi.name || bi.description) && giDesc &&
+              String(bi.desc || bi.name || bi.description).toLowerCase() === giDesc)
+          ) || billItems[idx];
           const up = Number(
-            gi.unitCost ?? gi.unitPrice ?? gi.price ?? gi.rate ??
-            matchingPoItem?.unitPrice ?? matchingPoItem?.unitCost ?? matchingPoItem?.price ?? 0
+            (Number(gi.unitCost) > 0 ? gi.unitCost : undefined) ??
+            (Number(gi.unitPrice) > 0 ? gi.unitPrice : undefined) ??
+            (Number(gi.price) > 0 ? gi.price : undefined) ??
+            (Number(gi.rate) > 0 ? gi.rate : undefined) ??
+            matchingPoItem?.unitPrice ?? matchingPoItem?.unitCost ?? matchingPoItem?.price ??
+            matchingBillItem?.unitCost ?? matchingBillItem?.unitPrice ?? matchingBillItem?.price ?? 0
           );
           const desc =
             gi.desc ||
