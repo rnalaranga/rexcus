@@ -2144,7 +2144,7 @@ export const Quotations: React.FC = () => {
                   }}
                   className="w-full px-3.5 py-2 text-xs font-semibold text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/40 flex items-center gap-2.5 transition-colors text-left"
                 >
-                  <Edit size={14} className="shrink-0" />
+                  <FileEdit size={14} className="shrink-0" />
                   <span>Change Quotation No (Admin)</span>
                 </button>
                 <button
