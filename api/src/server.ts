@@ -2549,21 +2549,29 @@ app.post('/api/settings/fix-db', async (req, res) => {
   }
 });
 
-async function generateSqlBackupFallback(dbPool: any): Promise<string> {
-  let sql = `-- ========================================================\n`;
-  sql += `-- Rex Industries ERP - Database Backup\n`;
-  sql += `-- Generated: ${new Date().toISOString()}\n`;
-  sql += `-- Database: ${process.env.DB_NAME || 'rex_erp'}\n`;
-  sql += `-- Engine: Node.js Fail-safe Backup Engine\n`;
-  sql += `-- ========================================================\n\n`;
-  sql += `/*!40101 SET @OLD_CHARACTER_SET_CLIENT=@@CHARACTER_SET_CLIENT */;\n`;
-  sql += `/*!40101 SET @OLD_CHARACTER_SET_RESULTS=@@CHARACTER_SET_RESULTS */;\n`;
-  sql += `/*!40101 SET @OLD_COLLATION_CONNECTION=@@COLLATION_CONNECTION */;\n`;
-  sql += `/*!50503 SET NAMES utf8mb4 */;\n`;
-  sql += `/*!40014 SET @OLD_UNIQUE_CHECKS=@@UNIQUE_CHECKS, UNIQUE_CHECKS=0 */;\n`;
-  sql += `/*!40014 SET @OLD_FOREIGN_KEY_CHECKS=@@FOREIGN_KEY_CHECKS, FOREIGN_KEY_CHECKS=0 */;\n`;
-  sql += `/*!40101 SET @OLD_SQL_MODE=@@SQL_MODE, SQL_MODE='NO_AUTO_VALUE_ON_ZERO' */;\n`;
-  sql += `/*!40111 SET @OLD_SQL_NOTES=@@SQL_NOTES, SQL_NOTES=0 */;\n\n`;
+async function generateSqlBackupFallback(dbPool: any, streamRes?: any): Promise<string> {
+  const chunks: string[] = [];
+  const emit = (str: string) => {
+    if (streamRes) {
+      streamRes.write(str);
+    } else {
+      chunks.push(str);
+    }
+  };
+  emit(`-- ========================================================\n` +
+    `-- Rex Industries ERP - Database Backup\n` +
+    `-- Generated: ${new Date().toISOString()}\n` +
+    `-- Database: ${process.env.DB_NAME || 'rex_erp'}\n` +
+    `-- Engine: Node.js Fail-safe Backup Engine\n` +
+    `-- ========================================================\n\n` +
+    `/*!40101 SET @OLD_CHARACTER_SET_CLIENT=@@CHARACTER_SET_CLIENT */;\n` +
+    `/*!40101 SET @OLD_CHARACTER_SET_RESULTS=@@CHARACTER_SET_RESULTS */;\n` +
+    `/*!40101 SET @OLD_COLLATION_CONNECTION=@@COLLATION_CONNECTION */;\n` +
+    `/*!50503 SET NAMES utf8mb4 */;\n` +
+    `/*!40014 SET @OLD_UNIQUE_CHECKS=@@UNIQUE_CHECKS, UNIQUE_CHECKS=0 */;\n` +
+    `/*!40014 SET @OLD_FOREIGN_KEY_CHECKS=@@FOREIGN_KEY_CHECKS, FOREIGN_KEY_CHECKS=0 */;\n` +
+    `/*!40101 SET @OLD_SQL_MODE=@@SQL_MODE, SQL_MODE='NO_AUTO_VALUE_ON_ZERO' */;\n` +
+    `/*!40111 SET @OLD_SQL_NOTES=@@SQL_NOTES, SQL_NOTES=0 */;\n\n`);
 
   const [tables]: any = await dbPool.query('SHOW FULL TABLES WHERE Table_type = "BASE TABLE"');
   for (const row of tables) {
@@ -2571,19 +2579,19 @@ async function generateSqlBackupFallback(dbPool: any): Promise<string> {
     try {
       const [createRes]: any = await dbPool.query(`SHOW CREATE TABLE \`${tableName}\``);
       if (createRes && createRes[0] && createRes[0]['Create Table']) {
-        sql += `--\n-- Table structure for table \`${tableName}\`\n--\n\n`;
-        sql += `DROP TABLE IF EXISTS \`${tableName}\`;\n`;
-        sql += `/*!40101 SET @saved_cs_client     = @@character_set_client */;\n`;
-        sql += `/*!50503 SET character_set_client = utf8mb4 */;\n`;
-        sql += `${createRes[0]['Create Table']};\n`;
-        sql += `/*!40101 SET character_set_client = @saved_cs_client */;\n\n`;
+        emit(`--\n-- Table structure for table \`${tableName}\`\n--\n\n` +
+          `DROP TABLE IF EXISTS \`${tableName}\`;\n` +
+          `/*!40101 SET @saved_cs_client     = @@character_set_client */;\n` +
+          `/*!50503 SET character_set_client = utf8mb4 */;\n` +
+          `${createRes[0]['Create Table']};\n` +
+          `/*!40101 SET character_set_client = @saved_cs_client */;\n\n`);
       }
 
       const [rows]: any = await dbPool.query(`SELECT * FROM \`${tableName}\``);
       if (rows && rows.length > 0) {
-        sql += `--\n-- Dumping data for table \`${tableName}\`\n--\n\n`;
-        sql += `LOCK TABLES \`${tableName}\` WRITE;\n`;
-        sql += `/*!40000 ALTER TABLE \`${tableName}\` DISABLE KEYS */;\n`;
+        emit(`--\n-- Dumping data for table \`${tableName}\`\n--\n\n` +
+          `LOCK TABLES \`${tableName}\` WRITE;\n` +
+          `/*!40000 ALTER TABLE \`${tableName}\` DISABLE KEYS */;\n`);
 
         const batchSize = 100;
         for (let i = 0; i < rows.length; i += batchSize) {
@@ -2603,25 +2611,25 @@ async function generateSqlBackupFallback(dbPool: any): Promise<string> {
             });
             return `(${values.join(', ')})`;
           });
-          sql += `INSERT INTO \`${tableName}\` VALUES \n  ${insertRows.join(',\n  ')};\n`;
+          emit(`INSERT INTO \`${tableName}\` VALUES \n  ${insertRows.join(',\n  ')};\n`);
         }
-        sql += `/*!40000 ALTER TABLE \`${tableName}\` ENABLE KEYS */;\n`;
-        sql += `UNLOCK TABLES;\n\n`;
+        emit(`/*!40000 ALTER TABLE \`${tableName}\` ENABLE KEYS */;\n` +
+          `UNLOCK TABLES;\n\n`);
       }
     } catch (tblErr: any) {
       console.warn(`Error dumping table ${tableName}:`, tblErr.message);
     }
   }
 
-  sql += `/*!40101 SET SQL_MODE=@OLD_SQL_MODE */;\n`;
-  sql += `/*!40014 SET FOREIGN_KEY_CHECKS=@OLD_FOREIGN_KEY_CHECKS */;\n`;
-  sql += `/*!40014 SET UNIQUE_CHECKS=@OLD_UNIQUE_CHECKS */;\n`;
-  sql += `/*!40101 SET CHARACTER_SET_CLIENT=@OLD_CHARACTER_SET_CLIENT */;\n`;
-  sql += `/*!40101 SET CHARACTER_SET_RESULTS=@OLD_CHARACTER_SET_RESULTS */;\n`;
-  sql += `/*!40101 SET COLLATION_CONNECTION=@OLD_COLLATION_CONNECTION */;\n`;
-  sql += `/*!40111 SET SQL_NOTES=@OLD_SQL_NOTES */;\n\n`;
-  sql += `-- Dump completed at ${new Date().toISOString()}\n`;
-  return sql;
+  emit(`/*!40101 SET SQL_MODE=@OLD_SQL_MODE */;\n` +
+    `/*!40014 SET FOREIGN_KEY_CHECKS=@OLD_FOREIGN_KEY_CHECKS */;\n` +
+    `/*!40014 SET UNIQUE_CHECKS=@OLD_UNIQUE_CHECKS */;\n` +
+    `/*!40101 SET CHARACTER_SET_CLIENT=@OLD_CHARACTER_SET_CLIENT */;\n` +
+    `/*!40101 SET CHARACTER_SET_RESULTS=@OLD_CHARACTER_SET_RESULTS */;\n` +
+    `/*!40101 SET COLLATION_CONNECTION=@OLD_COLLATION_CONNECTION */;\n` +
+    `/*!40111 SET SQL_NOTES=@OLD_SQL_NOTES */;\n\n` +
+    `-- Dump completed at ${new Date().toISOString()}\n`);
+  return streamRes ? '' : chunks.join('');
 }
 
 app.get(['/api/settings/backup-db', '/api/database/backup'], async (req, res) => {
@@ -2692,8 +2700,8 @@ app.get(['/api/settings/backup-db', '/api/database/backup'], async (req, res) =>
             res.setHeader('Content-Type', 'application/sql; charset=utf-8');
             res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
           }
-          const fallbackSql = await generateSqlBackupFallback(db);
-          res.end(fallbackSql);
+          await generateSqlBackupFallback(db, res);
+          res.end();
         } catch (fbErr: any) {
           if (!res.headersSent) res.status(500).json({ error: fbErr.message });
           else res.end();
@@ -2726,8 +2734,8 @@ app.get(['/api/settings/backup-db', '/api/database/backup'], async (req, res) =>
     }
 
     // Pure JS fallback if no binary exists
-    const fallbackSql = await generateSqlBackupFallback(db);
-    res.send(fallbackSql);
+    await generateSqlBackupFallback(db, res);
+    res.end();
   } catch (error: any) {
     console.error('Backup error:', error);
     if (!res.headersSent) {

@@ -166,6 +166,9 @@ export const Quotations: React.FC = () => {
   const [cloneCountdown, setCloneCountdown] = useState(5)
   const [cloneChecked, setCloneChecked] = useState(false)
   const [changeCustomerTarget, setChangeCustomerTarget] = useState<{ quoNo: string; currentName: string; ids: string[]; currentCustomerId: string } | null>(null)
+  const [changeQuoteNoTarget, setChangeQuoteNoTarget] = useState<{ quoNo: string; ids: string[] } | null>(null)
+  const [newQuoteNoInput, setNewQuoteNoInput] = useState('')
+  const [savingQuoteNoChange, setSavingQuoteNoChange] = useState(false)
   const [newCustomerId, setNewCustomerId] = useState<string>('')
   const [newCustomerObj, setNewCustomerObj] = useState<any>(null)
   const [savingCustomerChange, setSavingCustomerChange] = useState(false)
@@ -2126,6 +2129,23 @@ export const Quotations: React.FC = () => {
                 >
                   <Building2 size={14} className="shrink-0" />
                   <span>Change Customer (Admin)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenActionId(null);
+                    setActionCoords(null);
+                    const allIds = Array.from(new Set([...group.main, ...group.job, ...group.customer].map((q: any) => q.id).filter(Boolean)));
+                    setNewQuoteNoInput(group.quoNo || '');
+                    setChangeQuoteNoTarget({
+                      quoNo: group.quoNo,
+                      ids: allIds
+                    });
+                  }}
+                  className="w-full px-3.5 py-2 text-xs font-semibold text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/40 flex items-center gap-2.5 transition-colors text-left"
+                >
+                  <Edit size={14} className="shrink-0" />
+                  <span>Change Quotation No (Admin)</span>
                 </button>
                 <button
                   type="button"
@@ -4964,6 +4984,73 @@ export const Quotations: React.FC = () => {
       )}
 
       {/* Admin-Only Change Customer Modal */}
+      {isAdmin && changeQuoteNoTarget && (
+        <Modal
+          isOpen={!!changeQuoteNoTarget}
+          onClose={() => !savingQuoteNoChange && setChangeQuoteNoTarget(null)}
+          title={`Change Quotation No — ${changeQuoteNoTarget.quoNo}`}
+          size="sm"
+        >
+          <div className="space-y-4">
+            <div className="p-3 bg-surface2 border border-theme-subtle text-xs space-y-1">
+              <div className="text-muted">Current Quotation No:</div>
+              <div className="font-mono font-bold text-primary text-sm">{changeQuoteNoTarget.quoNo}</div>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-primary mb-1">New Quotation Number *</label>
+              <input
+                type="text"
+                value={newQuoteNoInput}
+                onChange={e => setNewQuoteNoInput(e.target.value)}
+                placeholder="e.g. 26DEC_REX_00958"
+                className="w-full px-3 py-2 bg-background border border-theme-subtle text-xs font-mono font-bold text-primary outline-none focus:border-amber-500"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-theme-subtle">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={savingQuoteNoChange}
+                onClick={() => setChangeQuoteNoTarget(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                disabled={savingQuoteNoChange || !newQuoteNoInput.trim()}
+                onClick={async () => {
+                  const cleanNo = newQuoteNoInput.trim();
+                  if (!cleanNo || !changeQuoteNoTarget) return;
+                  setSavingQuoteNoChange(true);
+                  try {
+                    const apiBase = import.meta.env.VITE_API_URL || '/api';
+                    for (const qid of changeQuoteNoTarget.ids) {
+                      const res = await fetch(`${apiBase}/quotations/${encodeURIComponent(qid)}`, {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ quotationNo: cleanNo })
+                      });
+                      if (!res.ok) {
+                        const err = await res.json().catch(() => ({}));
+                        throw new Error(err.error || 'Failed to update quotation number');
+                      }
+                    }
+                    toast(`Quotation number updated to ${cleanNo}`, 'success');
+                    setChangeQuoteNoTarget(null);
+                    refetch();
+                  } catch (err: any) {
+                    toast(err.message || 'Failed to update quotation number', 'error');
+                  } finally {
+                    setSavingQuoteNoChange(false);
+                  }
+                }}
+              >
+                {savingQuoteNoChange ? 'Saving...' : 'Save Quotation No'}
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
       {isAdmin && changeCustomerTarget && (
         <Modal
           isOpen={!!changeCustomerTarget}
