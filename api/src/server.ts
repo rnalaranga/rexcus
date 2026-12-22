@@ -10917,6 +10917,40 @@ app.delete('/api/purchasing/mrs/:id', async (req, res) => {
   } catch (error: any) { res.status(500).json({ error: error.message }); }
 });
 
+app.put('/api/quotations/:id/quotation-no', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { quotationNo } = req.body;
+    const cleanNo = String(quotationNo || '').trim();
+    if (!cleanNo) return res.status(400).json({ error: 'quotationNo is required' });
+
+    const [rows]: any = await db.query('SELECT data FROM quotations WHERE id = ? LIMIT 1', [id]);
+    if (!rows || rows.length === 0) return res.status(404).json({ error: 'Quotation not found' });
+
+    let parsedData: any = null;
+    try {
+      parsedData = typeof rows[0].data === 'string' ? JSON.parse(rows[0].data) : rows[0].data;
+      if (parsedData && typeof parsedData === 'object') {
+        parsedData.quotationNo = cleanNo;
+      }
+    } catch (_) {}
+
+    if (parsedData) {
+      await db.query('UPDATE quotations SET quotationNo = ?, data = ? WHERE id = ?', [
+        cleanNo,
+        JSON.stringify(parsedData),
+        id
+      ]);
+    } else {
+      await db.query('UPDATE quotations SET quotationNo = ? WHERE id = ?', [cleanNo, id]);
+    }
+
+    res.json({ success: true, quotationNo: cleanNo });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
 // PO ROUTES
 app.get('/api/purchasing/pos', async (req, res) => {
   try {
@@ -11527,6 +11561,40 @@ app.delete('/api/purchasing/pos/:id', async (req, res) => {
 
     res.json({ success: true });
   } catch (error: any) { res.status(500).json({ error: error.message }); }
+});
+
+app.put('/api/quotations/:id/quotation-no', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { quotationNo } = req.body;
+    const cleanNo = String(quotationNo || '').trim();
+    if (!cleanNo) return res.status(400).json({ error: 'quotationNo is required' });
+
+    const [rows]: any = await db.query('SELECT data FROM quotations WHERE id = ? LIMIT 1', [id]);
+    if (!rows || rows.length === 0) return res.status(404).json({ error: 'Quotation not found' });
+
+    let parsedData: any = null;
+    try {
+      parsedData = typeof rows[0].data === 'string' ? JSON.parse(rows[0].data) : rows[0].data;
+      if (parsedData && typeof parsedData === 'object') {
+        parsedData.quotationNo = cleanNo;
+      }
+    } catch (_) {}
+
+    if (parsedData) {
+      await db.query('UPDATE quotations SET quotationNo = ?, data = ? WHERE id = ?', [
+        cleanNo,
+        JSON.stringify(parsedData),
+        id
+      ]);
+    } else {
+      await db.query('UPDATE quotations SET quotationNo = ? WHERE id = ?', [cleanNo, id]);
+    }
+
+    res.json({ success: true, quotationNo: cleanNo });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
 });
 
 // GRN ROUTES
