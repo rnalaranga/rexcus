@@ -20,6 +20,7 @@ import { RecordBillPaymentModal } from '@/components/purchasing/RecordBillPaymen
 import { MultiBillSettlementModal } from '@/components/purchasing/MultiBillSettlementModal';
 import { ViewVendorBillModal } from '@/components/purchasing/ViewVendorBillModal';
 import { PaymentVoucherPrintModal } from '@/components/finance/PaymentVoucherPrintModal';
+import { CreateOpeningPayableModal } from '@/components/finance/CreateOpeningPayableModal';
 import { deleteBill, getPaymentVouchers } from '@/lib/api';
 import { useDialog } from '@/components/ui/DialogProvider';
 import { PageHelpButton } from '@/components/help/PageHelpButton';
@@ -32,6 +33,7 @@ type SourceFilter = 'all' | 'grn' | 'manual';
 
 export const VendorBills: React.FC = () => {
   const navigate = useNavigate();
+  const [isOpeningModalOpen, setIsOpeningModalOpen] = useState(false);
   const { showConfirm, toast } = useDialog();
   const { user, can } = useAuth();
   const isAdmin = Boolean(
@@ -836,6 +838,18 @@ export const VendorBills: React.FC = () => {
             <Button
               variant="outline"
               size="sm"
+              icon={Plus}
+              onClick={() => setIsOpeningModalOpen(true)}
+              className="border-amber-500/30 text-amber-500 hover:bg-amber-500/10 text-xs font-semibold"
+              title="Add Supplier Opening Balance (Historical Unpaid Bill)"
+            >
+              + Add Opening Balance
+            </Button>
+          )}
+          {canManageBills && (
+            <Button
+              variant="outline"
+              size="sm"
               icon={RefreshCw}
               onClick={handleSyncGL}
               loading={isSyncingGL}
@@ -1262,6 +1276,11 @@ export const VendorBills: React.FC = () => {
         </div>,
         document.body
       )}
+      <CreateOpeningPayableModal
+        isOpen={isOpeningModalOpen}
+        onClose={() => setIsOpeningModalOpen(false)}
+        onSuccess={() => refetch()}
+      />
     </div>
   );
 };

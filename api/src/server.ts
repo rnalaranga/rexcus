@@ -2639,7 +2639,11 @@ app.get(['/api/settings/backup-db', '/api/database/backup'], async (req, res) =>
       process.env.MYSQLDUMP_PATH,
       '/opt/homebrew/bin/mysqldump',
       '/usr/local/bin/mysqldump',
-      '/usr/bin/mysqldump'
+      '/usr/bin/mysqldump',
+      'C:\\Program Files\\MySQL\\MySQL Server 8.0\\bin\\mysqldump.exe',
+      'C:\\Program Files\\MySQL\\MySQL Server 8.4\\bin\\mysqldump.exe',
+      'C:\\xampp\\mysql\\bin\\mysqldump.exe',
+      'C:\\wamp64\\bin\\mysql\\mysql8.0.31\\bin\\mysqldump.exe'
     ].filter(Boolean) as string[];
 
     let mysqldumpBin: string | null = null;
@@ -2684,11 +2688,11 @@ app.get(['/api/settings/backup-db', '/api/database/backup'], async (req, res) =>
 
       const runFallback = async () => {
         try {
-          const fallbackSql = await generateSqlBackupFallback(db);
           if (!res.headersSent) {
             res.setHeader('Content-Type', 'application/sql; charset=utf-8');
             res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
           }
+          const fallbackSql = await generateSqlBackupFallback(db);
           res.end(fallbackSql);
         } catch (fbErr: any) {
           if (!res.headersSent) res.status(500).json({ error: fbErr.message });
@@ -12177,6 +12181,46 @@ async function syncBillGLEntry(billData: any, ledgerDate: string) {
       let lineCounter = 1;
       let totalDebits = 0;
 
+      const isOpeningBill = Boolean(
+        billData.isOpeningBalance ||
+        billData.billType === 'opening' ||
+        String(billData.billCategory || '').toLowerCase() === 'opening'
+      );
+
+      if (isOpeningBill) {
+        const openingAmt = Number(billData.amount || billData.total || subtotal || 0);
+        if (openingAmt <= 0) return;
+
+        let equityId = 'acc_3900';
+        try {
+          const [eqSetting]: any = await db.query('SELECT val FROM settings WHERE id = "default_opening_equity_account_id" LIMIT 1');
+          if (eqSetting && eqSetting.length > 0 && eqSetting[0].val) {
+            equityId = eqSetting[0].val;
+          } else {
+            const [eqAcc]: any = await db.query('SELECT id FROM chart_of_accounts WHERE (id = "acc_3900" OR code = "3900" OR type = "Equity") LIMIT 1');
+            if (eqAcc && eqAcc.length > 0) equityId = eqAcc[0].id;
+          }
+        } catch (e) {}
+
+        lines.push([`JL-${Date.now().toString().slice(-6)}${lineCounter++}`, jeId, equityId, openingAmt, 0, `Opening Balance Equity - ${supplierLabel} (${billData.invoiceNo || billData.id})`, null, null]);
+        await db.query('UPDATE chart_of_accounts SET balance = balance - ? WHERE id = ?', [openingAmt, equityId]);
+
+        lines.push([`JL-${Date.now().toString().slice(-6)}${lineCounter++}`, jeId, apAccId, 0, openingAmt, `Accounts Payable (Opening) - ${supplierLabel} (${billData.invoiceNo || billData.id})`, billData.supplierId, 'Supplier']);
+        await db.query('UPDATE chart_of_accounts SET balance = balance + ? WHERE id = ?', [openingAmt, apAccId]);
+
+        await db.query('INSERT INTO journal_entries SET ?', {
+          id: jeId,
+          date: ledgerDate,
+          reference: billData.invoiceNo || billData.id,
+          description: `Auto GL: Supplier Opening Payable (${billData.invoiceNo || billData.id}) - ${supplierLabel}`,
+          totalAmount: openingAmt,
+          status: 'posted'
+        });
+
+        await db.query('INSERT INTO journal_lines (id, entryId, accountId, debit, credit, description, partyId, partyType) VALUES ?', [lines]);
+        return;
+      }
+
       if (validItemLines.length > 0) {
         const rawItemsSum = validItemLines.reduce(
           (s, it) => s + (Number(it.total) || (Number(it.qty || 1) * Number(it.unitCost || 0))),
@@ -20715,7 +20759,7 @@ app.put('/api/finance/cheques/:id/realize', async (req, res) => {
       const prevDesc = String(existingJe.description || '').trim();
       const hasRealised = /\(realis?ed\b/i.test(prevDesc);
       const updatedDesc = hasRealised ? prevDesc : `${prevDesc ? prevDesc + ' ' : ''}(Realised)`;
-      await conn.query('UPDATE journal_entries SET description = ? WHERE id = ?', [updatedDesc, jeId]);
+      await conn.query('UPDATE journal_entries SET date = ?, description = ? WHERE id = ?', [actualRealizedDate, updatedDesc, jeId]);
     } else {
       // Standalone cheque with no prior GL entry -> create GL entry now with (Realised)
       const jeData = {

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { 
   X, Check, Building2, Calendar, FileText, AlertCircle, 
@@ -22,11 +22,20 @@ export const ChequeRealizationModal: React.FC<ChequeRealizationModalProps> = ({
   onConfirmRealize
 }) => {
   const { data: accounts = [] } = useAccounts();
-  const [realizedDate, setRealizedDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [realizedDate, setRealizedDate] = useState(() => cheque?.realizedDate ? String(cheque.realizedDate).slice(0, 10) : new Date().toISOString().slice(0, 10));
   const [selectedAccountId, setSelectedAccountId] = useState(() => cheque?.targetAccountId || '');
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isOpen && cheque) {
+      setRealizedDate(cheque.realizedDate ? String(cheque.realizedDate).slice(0, 10) : new Date().toISOString().slice(0, 10));
+      setSelectedAccountId(cheque.realizedAccountId || cheque.targetAccountId || '');
+      setNotes('');
+      setErrorMsg(null);
+    }
+  }, [isOpen, cheque]);
 
   if (!isOpen || !cheque) return null;
 
