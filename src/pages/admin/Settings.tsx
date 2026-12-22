@@ -166,27 +166,14 @@ export const Settings = () => {
     setDownloadingBackup(true);
     try {
       toast('Preparing SQL database backup...', 'info');
-      const res = await fetch(`${import.meta.env.VITE_API_URL || '/api'}/settings/backup-db`);
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || 'Failed to download backup');
-      }
-      const blob = await res.blob();
-      const url = window.URL.createObjectURL(blob);
+      const url = `${import.meta.env.VITE_API_URL || '/api'}/settings/backup-db`;
       const a = document.createElement('a');
       a.href = url;
-      const contentDisposition = res.headers.get('Content-Disposition');
-      let fileName = `rex_erp_backup_${new Date().toISOString().slice(0, 10)}.sql`;
-      if (contentDisposition) {
-        const match = contentDisposition.match(/filename="?([^";]+)"?/);
-        if (match && match[1]) fileName = match[1];
-      }
-      a.download = fileName;
+      a.download = `rex_erp_backup_${new Date().toISOString().slice(0, 10)}.sql`;
       document.body.appendChild(a);
       a.click();
-      window.URL.revokeObjectURL(url);
       document.body.removeChild(a);
-      toast('SQL Database backup downloaded successfully!', 'success');
+      toast('SQL Database backup download started!', 'success');
     } catch (err: any) {
       console.error(err);
       toast(err.message || 'Error downloading database backup', 'error');
