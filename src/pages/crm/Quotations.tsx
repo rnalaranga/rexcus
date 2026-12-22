@@ -5025,7 +5025,7 @@ export const Quotations: React.FC = () => {
                   try {
                     const apiBase = import.meta.env.VITE_API_URL || '/api';
                     for (const qid of changeQuoteNoTarget.ids) {
-                      const res = await fetch(`${apiBase}/quotations/${encodeURIComponent(qid)}`, {
+                      const res = await fetch(`${apiBase}/quotations/update/${encodeURIComponent(qid)}`, {
                         method: 'PUT',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ quotationNo: cleanNo })
