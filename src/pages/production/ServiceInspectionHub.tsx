@@ -17,6 +17,7 @@ import { Badge } from '@/components/ui/Badge'
 import { Modal } from '@/components/ui/Modal'
 import { CustomerAutocomplete } from '@/components/ui/CustomerAutocomplete'
 import { GatePassPrintModal } from '@/components/GatePassPrintModal'
+import { TraceabilityDropdown, TraceNode } from '@/components/TraceabilityDropdown'
 import { useDialog } from '@/components/ui/DialogProvider'
 import { useCustomers } from '@/hooks/useData'
 import { formatCurrency } from '@/lib/utils'
@@ -855,77 +856,101 @@ export const ServiceInspectionHub: React.FC = () => {
     },
     {
       key: 'traceability',
-      header: 'Traceability Documents',
-      render: (_, job) => (
-        <div className="space-y-1 text-xs">
-          {job.inwardGatePassNo && (
-            <div className="flex items-center gap-1.5 text-secondary">
-              <span className="text-[10px] px-1 py-0.2 rounded-none bg-surface2 text-muted border border-theme-subtle font-mono">IN-GP</span>
-              <span className="font-mono text-amber-600 dark:text-amber-400 font-semibold">{job.inwardGatePassNo}</span>
-            </div>
-          )}
-          {(job.dismantleWorkOrderNo || job.inspectionWorkOrderId) && (
-            <div className="flex items-center gap-1.5 text-secondary">
-              <span className="text-[10px] px-1 py-0.2 rounded-none bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20 font-mono">DIS-WO</span>
-              <span className="font-mono text-purple-600 dark:text-purple-400 font-semibold">{job.dismantleWorkOrderNo || job.inspectionWorkOrderId}</span>
-            </div>
-          )}
-          {job.quotationNo && (
-            <div className="flex items-center gap-1.5 text-secondary">
-              <span className="text-[10px] px-1 py-0.2 rounded-none bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20 font-mono">QUO</span>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  navigate('/crm/quotations');
-                }}
-                className="font-mono text-blue-600 dark:text-blue-400 font-semibold hover:underline cursor-pointer"
-                title="Open Quotations"
-              >
-                {job.quotationNo}
-              </button>
-              <span className="text-muted">({formatCurrency(job.quotationAmount || 0)})</span>
-            </div>
-          )}
-          {job.salesOrderNo && (
-            <div className="flex items-center gap-1.5 text-secondary">
-              <span className="text-[10px] px-1 py-0.2 rounded-none bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 font-mono">SO</span>
-              <span className="font-mono text-emerald-600 dark:text-emerald-400 font-semibold">{job.salesOrderNo}</span>
-            </div>
-          )}
-          {job.repairWorkOrderId && (
-            <div className="flex items-center gap-1.5 text-secondary">
-              <span className="text-[10px] px-1 py-0.2 rounded-none bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20 font-mono">REP-WO</span>
-              <span className="font-mono text-indigo-600 dark:text-indigo-400 font-semibold">{job.repairWorkOrderId}</span>
-            </div>
-          )}
-          {job.finalInvoiceNo && (
-            <div className="flex items-center gap-1.5 text-secondary">
-              <span className="text-[10px] px-1 py-0.2 rounded-none bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 font-mono">INV</span>
-              <span className="font-mono text-emerald-600 dark:text-emerald-400 font-semibold">{job.finalInvoiceNo}</span>
-            </div>
-          )}
-          {job.dispatchMode === 'foc' && (
-            <div className="flex items-center gap-1.5 text-secondary">
-              <span className="text-[10px] px-1 py-0.2 rounded-none bg-teal-500/10 text-teal-600 dark:text-teal-400 border border-teal-500/20 font-mono">FOC</span>
-              <span className="text-[11px] text-teal-600 dark:text-teal-400 font-semibold">Dispatch Note Only</span>
-            </div>
-          )}
-          {job.inspectionInvoiceNo && (
-            <div className="flex items-center gap-1.5 text-secondary">
-              <span className="text-[10px] px-1 py-0.2 rounded-none bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20 font-mono">FEE INV</span>
-              <span className="font-mono text-rose-600 dark:text-rose-400 font-semibold">{job.inspectionInvoiceNo}</span>
-              <span className="text-muted">({formatCurrency(job.inspectionFee || 0)})</span>
-            </div>
-          )}
-          {job.outwardGatePassNo && (
-            <div className="flex items-center gap-1.5 text-secondary">
-              <span className="text-[10px] px-1 py-0.2 rounded-none bg-green-500/10 text-green-600 dark:text-green-400 border border-green-500/20 font-mono">OUT-GP</span>
-              <span className="font-mono text-green-600 dark:text-green-400 font-semibold">{job.outwardGatePassNo}</span>
-            </div>
-          )}
-        </div>
-      )
+      header: 'Traceability',
+      render: (_, job) => {
+        const traces: TraceNode[] = []
+        if (job.inwardGatePassNo) {
+          traces.push({
+            type: 'gate_pass',
+            title: 'Inward Gate Pass',
+            reference: job.inwardGatePassNo,
+            statusBadge: { label: 'Inward', variant: 'warning' },
+            navigateUrl: '/inventory/gate-passes'
+          })
+        }
+        if (job.dismantleWorkOrderNo || job.inspectionWorkOrderId) {
+          traces.push({
+            type: 'work_order',
+            title: 'Dismantle / Inspection WO',
+            reference: (job.dismantleWorkOrderNo || job.inspectionWorkOrderId)!,
+            statusBadge: { label: 'Inspection', variant: 'info' },
+            navigateUrl: '/production/work-orders'
+          })
+        }
+        if (job.quotationNo) {
+          traces.push({
+            type: 'quotation',
+            title: 'Quotation',
+            reference: job.quotationNo,
+            subtitle: formatCurrency(job.quotationAmount || 0),
+            statusBadge: { label: 'Quoted', variant: 'info' },
+            navigateUrl: '/crm/quotations'
+          })
+        }
+        if (job.salesOrderNo) {
+          traces.push({
+            type: 'order',
+            title: 'Sales Order',
+            reference: job.salesOrderNo,
+            statusBadge: { label: 'Confirmed', variant: 'success' },
+            navigateUrl: `/crm/sales-orders?search=${encodeURIComponent(job.salesOrderNo)}`
+          })
+        }
+        if (job.repairWorkOrderId) {
+          traces.push({
+            type: 'work_order',
+            title: 'Repair Work Order',
+            reference: job.repairWorkOrderId,
+            statusBadge: { label: 'Repair', variant: 'info' },
+            navigateUrl: '/production/work-orders'
+          })
+        }
+        if (job.finalInvoiceNo) {
+          traces.push({
+            type: 'invoice',
+            title: 'Final Invoice',
+            reference: job.finalInvoiceNo,
+            statusBadge: { label: 'Invoiced', variant: 'success' },
+            navigateUrl: '/finance/invoices'
+          })
+        }
+        if (job.inspectionInvoiceNo) {
+          traces.push({
+            type: 'invoice',
+            title: 'Inspection Fee Invoice',
+            reference: job.inspectionInvoiceNo,
+            subtitle: formatCurrency(job.inspectionFee || 0),
+            statusBadge: { label: 'Fee Invoiced', variant: 'danger' },
+            navigateUrl: '/finance/invoices'
+          })
+        }
+        if (job.dispatchMode === 'foc') {
+          traces.push({
+            type: 'other',
+            title: 'FOC Dispatch',
+            reference: 'Dispatch Note Only',
+            statusBadge: { label: 'FOC', variant: 'neutral' }
+          })
+        }
+        if (job.outwardGatePassNo) {
+          traces.push({
+            type: 'gate_pass',
+            title: 'Outward Gate Pass',
+            reference: job.outwardGatePassNo,
+            statusBadge: { label: 'Dispatched', variant: 'success' },
+            navigateUrl: '/inventory/gate-passes'
+          })
+        }
+        return (
+          <div className="flex justify-center" onClick={(e) => e.stopPropagation()}>
+            <TraceabilityDropdown
+              title={`Job #${job.jobNo}`}
+              traces={traces}
+              compact
+            />
+          </div>
+        )
+      }
     },
     {
       key: 'costs',

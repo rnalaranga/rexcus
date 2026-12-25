@@ -282,6 +282,7 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
     }
   }, [])
   const [statusFilter, setStatusFilter] = useState<string>('all')
+  const [orderTypeTab, setOrderTypeTab] = useState<'all' | 'standard' | 'rework' | 'service'>('all')
   const [dateRangePreset, setDateRangePreset] = useState<string>('all')
   const [customFromDate, setCustomFromDate] = useState<string>('')
   const [customToDate, setCustomToDate] = useState<string>('')
@@ -2537,8 +2538,31 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
   };
 
   // Filtered Orders with search, status, customer, date preset, custom range, and PO status
+  const getOrderTypeCategory = (ord: any): 'rework' | 'service' | 'standard' => {
+    if (Boolean(ord.isRework) || /^SO-RE-/i.test(String(ord.orderNo || ''))) return 'rework';
+    if (
+      Boolean(ord.serviceJobId || ord.serviceJobNo || ord.isServiceOrder) ||
+      /^SO-SER-/i.test(String(ord.orderNo || '')) ||
+      String(ord.orderType || '').toLowerCase().includes('service')
+    ) {
+      return 'service';
+    }
+    return 'standard';
+  };
+
+  const orderTypeCounts = useMemo(() => {
+    const counts = { all: orders.length, standard: 0, rework: 0, service: 0 };
+    orders.forEach(ord => {
+      counts[getOrderTypeCategory(ord)] += 1;
+    });
+    return counts;
+  }, [orders]);
+
   const filteredOrders = useMemo(() => {
     return orders.filter(ord => {
+      if (orderTypeTab !== 'all' && getOrderTypeCategory(ord) !== orderTypeTab) {
+        return false;
+      }
       const q = search.trim().toLowerCase();
       const matchesSearch = !q || (
         (ord.orderNo && ord.orderNo.toLowerCase().includes(q)) ||
@@ -2602,7 +2626,7 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
 
       return matchesSearch && matchesStatus && matchesCustomer && matchesPoFilter && matchesDate;
     });
-  }, [orders, search, statusFilter, customerFilter, poFilter, dateRangePreset, customFromDate, customToDate]);
+  }, [orders, orderTypeTab, search, statusFilter, customerFilter, poFilter, dateRangePreset, customFromDate, customToDate]);
 
   const isAnyFilterActive = Boolean(
     statusFilter !== 'all' ||
@@ -3807,6 +3831,38 @@ export const FinishedGoodsOrdersView: React.FC<FinishedGoodsOrdersViewProps> = (
           </button>
         </div>
       </div>
+
+      {/* Sales Order Type Tabs */}
+      {activeViewTab === 'orders' && (
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-theme-subtle pb-2.5">
+          {[
+            { id: 'all', label: 'All Orders', count: orderTypeCounts.all },
+            { id: 'standard', label: 'Standard', count: orderTypeCounts.standard },
+            { id: 'rework', label: 'Rework', count: orderTypeCounts.rework },
+            { id: 'service', label: 'Service & Inspection', count: orderTypeCounts.service },
+          ].map(tab => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setOrderTypeTab(tab.id as any)}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-none border transition-all flex items-center gap-1.5 ${
+                orderTypeTab === tab.id
+                  ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                  : 'bg-surface2/50 text-secondary border-theme-subtle hover:text-primary hover:bg-surface2'
+              }`}
+            >
+              <span>{tab.label}</span>
+              <span className={`text-[10px] px-1.5 py-0.2 rounded-none font-mono ${
+                orderTypeTab === tab.id
+                  ? 'bg-white/20 text-white'
+                  : 'bg-surface text-muted'
+              }`}>
+                {tab.count}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Header, Search & Comprehensive Filters */}
       <div className="space-y-2.5">
